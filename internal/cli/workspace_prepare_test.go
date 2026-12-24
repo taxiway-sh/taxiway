@@ -244,7 +244,9 @@ func TestWorkspaceRefreshLeavesNamesTheFilesystemConfuses(t *testing.T) {
 		t.Run(names[0]+" "+names[1], func(t *testing.T) {
 			r := newWorkspaceRemotes(t, "")
 			first := gitOutput(t, r.source, "rev-parse", "HEAD")
-			// Packed refs hold both names whatever the filesystem of this machine.
+			// Packed refs hold both names whatever the filesystem of this machine;
+			// the files of reflogs would not.
+			gitOutput(t, r.source, "config", "core.logAllRefUpdates", "false")
 			for _, name := range names {
 				gitOutput(t, r.source, "branch", name)
 				gitOutput(t, r.source, "pack-refs", "--all")

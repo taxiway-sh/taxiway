@@ -104,8 +104,9 @@ func prepareWorkspaceRepository(ctx context.Context, state *RootState, ref *conf
 	}
 	requested := "requested/" + strings.TrimPrefix(target, "refs/")
 	if _, err := runWorkspaceGit(ctx, hostBareRepo, "", "fetch", "--refmap=", "--no-tags", "--no-prune", "origin", "+"+name+":"+workspaceSourceRefs+requested); err != nil {
+		// Clones can check out only a branch or a tag.
 		for _, candidate := range possible {
-			if refs[candidate] != "" {
+			if isWorkspaceBranchOrTag(strings.TrimPrefix(candidate, "refs/")) && refs[candidate] != "" {
 				fmt.Fprintf(os.Stderr, "WARN: could not fetch %s from the source; using the lab's %s: %v\n", name, candidate, err)
 				return nil
 			}
