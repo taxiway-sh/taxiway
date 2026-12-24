@@ -98,13 +98,20 @@ remotes.
 
 When the workspace phase runs again, Taxiway brings source updates into that
 local remote without discarding what the lab pushed. A branch or tag that the
-lab changed is kept, with a warning when the source moved it differently. The
-source version stays available in the lab under `refs/taxiway/source/`, for
-example `git fetch origin refs/taxiway/source/heads/main`. A ref selected with
+lab changed is kept, even if the source deletes it, with a warning when the
+source moves it differently. One that the lab deleted stays deleted, unless
+`--repo-ref` selects it. The source version stays available in the lab under
+`refs/taxiway/source/`, for example
+`git fetch origin refs/taxiway/source/heads/main`. A ref selected with
 `--repo-ref`, such as `pull/1/head`, follows the source in the same way. Other
 refs, such as notes, keep the value of the first clone. On a filesystem that
 ignores case, as on most Macs, branches and tags whose names or folders differ
 only by case are not updated, and Taxiway names them in a warning.
+
+In a lab created with v0.4.0 or earlier, Taxiway cannot tell which branches the
+lab changed. It then only adds newer source commits to existing branches, and
+deletes none. To follow the source fully, save the lab's work elsewhere, then
+delete the lab with `taxiway rm` and create it again.
 
 Useful options:
 

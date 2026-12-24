@@ -239,6 +239,83 @@ func TestWorkspaceRefreshLeavesABranchTheLabDeleted(t *testing.T) {
 	require.Empty(t, r.bareRef(t, "refs/heads/topic"))
 }
 
+func TestWorkspaceRefBringsBackABranchTheLabDeleted(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	gitOutput(t, r.source, "branch", "topic")
+	r.ref.Workspace.Ref = "topic"
+	r.prepare(t)
+	gitOutput(t, r.agent, "push", "-q", "origin", ":topic")
+
+	r.prepare(t)
+
+	require.Equal(t, gitOutput(t, r.source, "rev-parse", "topic"), r.bareRef(t, "refs/heads/topic"))
+}
+
+func TestWorkspaceRefreshFollowsTheDefaultBranch(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	gitOutput(t, r.source, "branch", "-m", "main", "trunk")
+	updated := commitFile(t, r.source, "source-work")
+
+	r.prepare(t)
+
+	clone := filepath.Join(t.TempDir(), "clone")
+	gitOutput(t, "", "clone", "-q", r.bare, clone)
+	require.Equal(t, "trunk", gitOutput(t, clone, "symbolic-ref", "--short", "HEAD"))
+	require.Equal(t, updated, gitOutput(t, clone, "rev-parse", "HEAD"))
+}
+
+func TestWorkspaceRefreshFollowsARenameThatOnlyChangesCase(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	gitOutput(t, r.source, "branch", "Feature")
+	r.prepare(t)
+	gitOutput(t, r.bare, "config", "core.ignorecase", "true")
+	updated := commitFile(t, r.source, "source-work")
+	gitOutput(t, r.source, "branch", "-D", "Feature")
+	gitOutput(t, r.source, "branch", "feature")
+
+	r.prepare(t)
+
+	names := gitOutput(t, r.bare, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
+	require.Contains(t, names, "refs/heads/feature "+updated)
+	require.NotContains(t, names, "refs/heads/Feature ")
+}
+
+func TestWorkspaceIgnoresTheUsersRemoteName(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	require.NoError(t, os.RemoveAll(r.bare))
+	gitOutput(t, r.source, "config", "--global", "clone.defaultRemoteName", "upstream")
+	r.prepare(t)
+	updated := commitFile(t, r.source, "source-work")
+
+	r.prepare(t)
+
+	require.Equal(t, updated, r.bareRef(t, "refs/heads/main"))
+}
+
+// A mirror without applied refs, as v0.4.0 made it: nothing shows which refs the
+// lab changed, so none may lose commits.
+func TestWorkspaceRefreshOnlyAddsCommitsToAPlainMirror(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	for _, branch := range []string{"rewritten", "deleted"} {
+		gitOutput(t, r.source, "branch", branch)
+	}
+	first := gitOutput(t, r.source, "rev-parse", "HEAD")
+	require.NoError(t, os.RemoveAll(r.bare))
+	gitOutput(t, "", "clone", "-q", "--mirror", r.source, r.bare)
+	gitOutput(t, r.source, "checkout", "-q", "--orphan", "unrelated")
+	commitFile(t, r.source, "rewritten-history")
+	gitOutput(t, r.source, "branch", "-f", "rewritten")
+	gitOutput(t, r.source, "branch", "-D", "deleted")
+	gitOutput(t, r.source, "checkout", "-q", "main")
+	updated := commitFile(t, r.source, "source-work")
+
+	r.prepare(t)
+
+	require.Equal(t, updated, r.bareRef(t, "refs/heads/main"))
+	require.Equal(t, first, r.bareRef(t, "refs/heads/rewritten"))
+	require.Equal(t, first, r.bareRef(t, "refs/heads/deleted"))
+}
+
 func TestWorkspaceRefreshLeavesNamesTheFilesystemConfuses(t *testing.T) {
 	for _, names := range [][2]string{{"Fix", "fix"}, {"Fix/a", "fix/b"}, {"Topic", "topic/a"}} {
 		t.Run(names[0]+" "+names[1], func(t *testing.T) {
