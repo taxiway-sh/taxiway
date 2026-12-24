@@ -120,8 +120,29 @@ func addDryRunFlag(cmd *cobra.Command, state *RootState) {
 // The initial workspace Git clone inherits the caller's directory. Check it
 // before provisioning, rather than reporting a later Git error.
 func validateWorkingDirectory() error {
-	if _, err := os.Getwd(); err != nil {
+	dir, err := os.Getwd()
+	if err == nil {
+		err = sameDirectory(dir, ".")
+	}
+	if err != nil {
 		return fmt.Errorf("current working directory is unavailable; change to an existing directory with cd, then rerun the command: %w", err)
+	}
+	return nil
+}
+
+// sameDirectory catches a deleted working directory on macOS, where os.Getwd
+// still returns its former path, and one recreated under the same name.
+func sameDirectory(path, current string) error {
+	pathInfo, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	currentInfo, err := os.Stat(current)
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(pathInfo, currentInfo) {
+		return fmt.Errorf("%s was replaced by another directory", path)
 	}
 	return nil
 }

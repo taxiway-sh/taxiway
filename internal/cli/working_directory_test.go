@@ -17,7 +17,7 @@ import (
 )
 
 func TestCommandsFromDeletedWorkingDirectory(t *testing.T) {
-	for _, name := range []string{"up", "workspace", "existing-up", "existing-up-profile", "existing-run", "workspace-new-repo", "cached-up", "mirror-workspace", "prepare", "create", "no-workspace", "skip-workspace", "version", "help", "create-dry-run", "up-dry-run", "workspace-dry-run", "prepare-only", "from-auth", "from-start", "relative-state"} {
+	for _, name := range []string{"up", "recreated-directory", "workspace", "existing-up", "existing-up-profile", "existing-run", "workspace-new-repo", "cached-up", "mirror-workspace", "prepare", "create", "no-workspace", "skip-workspace", "version", "help", "create-dry-run", "up-dry-run", "workspace-dry-run", "prepare-only", "from-auth", "from-start", "relative-state"} {
 		t.Run(name, func(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestWorkingDirectoryProcess$")
 			cmd.Env = append(os.Environ(), "TAXIWAY_TEST_WORKING_DIRECTORY="+name)
@@ -87,12 +87,15 @@ func TestWorkingDirectoryProcess(t *testing.T) {
 	defer func() { require.NoError(t, os.Chdir(original)) }()
 	if name != "relative-state" {
 		require.NoError(t, os.Remove(cwd))
-		_, err = os.Getwd()
-		require.Error(t, err, "the regression must start from a genuinely deleted cwd")
+		require.NoDirExists(t, cwd)
+	}
+	if name == "recreated-directory" {
+		require.NoError(t, os.Mkdir(cwd, 0700))
 	}
 	args := []string{name, "demo"}
 	switch name {
-	case "up":
+	case "up", "recreated-directory":
+		args[0] = "up"
 		args = append(args, "--repo", "https://github.com/example/project.git", "--skip-auth-check", "--skip-gateway")
 	case "existing-up":
 		args = []string{"up", "demo", "--repo", "https://github.com/example/project.git", "--set", "codex-version=new", "--skip-auth-check", "--skip-gateway"}
@@ -135,7 +138,7 @@ func TestWorkingDirectoryProcess(t *testing.T) {
 	}
 	_, _, err = execRoot(t, root, stdout, stderr, args...)
 	fmt.Println(workingDirectoryCaseDone + name)
-	wantError := name == "up" || name == "workspace" || strings.HasPrefix(name, "existing-") || name == "workspace-new-repo"
+	wantError := name == "up" || name == "recreated-directory" || name == "workspace" || strings.HasPrefix(name, "existing-") || name == "workspace-new-repo"
 	if !wantError {
 		require.NoError(t, err)
 		if name == "relative-state" {
