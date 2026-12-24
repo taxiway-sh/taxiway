@@ -100,8 +100,11 @@ When the workspace phase runs again, Taxiway brings source updates into that
 local remote without discarding what the lab pushed. A branch or tag that the
 lab changed is kept, with a warning when the source moved it differently. The
 source version stays available in the lab under `refs/taxiway/source/`, for
-example `git fetch origin refs/taxiway/source/heads/main`. Other refs, such as
-notes, keep the value of the first clone.
+example `git fetch origin refs/taxiway/source/heads/main`. A ref selected with
+`--repo-ref`, such as `pull/1/head`, follows the source in the same way. Other
+refs, such as notes, keep the value of the first clone. On a filesystem that
+ignores case, as on most Macs, branches and tags whose names or folders differ
+only by case are not updated, and Taxiway names them in a warning.
 
 Useful options:
 

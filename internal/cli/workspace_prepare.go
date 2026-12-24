@@ -80,7 +80,7 @@ func prepareWorkspaceRepository(ctx context.Context, state *RootState, ref *conf
 	} else if err != nil {
 		return fmt.Errorf("inspect workspace bare repo: %w", err)
 	}
-	refs, err := syncWorkspaceBareRepo(ctx, hostBareRepo)
+	refs, sourceRefs, err := syncWorkspaceBareRepo(ctx, hostBareRepo)
 	if err != nil {
 		return fmt.Errorf("update workspace bare repo: %w", err)
 	}
@@ -90,18 +90,41 @@ func prepareWorkspaceRepository(ctx context.Context, state *RootState, ref *conf
 		return nil
 	}
 	short := strings.TrimPrefix(name, "refs/")
-	for _, synced := range []string{short, "heads/" + name, "tags/" + name} {
-		if refs[workspaceSourceRefs+synced] != "" {
+	possible := []string{"refs/" + short, "refs/heads/" + name, "refs/tags/" + name}
+	for _, candidate := range possible {
+		if sourceRefs[candidate] != "" {
 			return nil
 		}
 	}
 	// Neither a branch nor a tag of the source: a commit ID or another ref such
 	// as pull/1/head, which clones can only check out as a branch.
-	if _, err := runWorkspaceGit(ctx, hostBareRepo, "", "fetch", "--refmap=", "--no-tags", "--no-prune", "origin", name+":"+name); err != nil {
-		if refs["refs/"+short] == "" && refs["refs/heads/"+name] == "" {
-			return fmt.Errorf("fetch workspace ref into local remote: %w", err)
+	target := "refs/heads/" + name
+	if short != name || isWorkspaceBranchOrTag(name) {
+		target = "refs/" + short
+	}
+	requested := "requested/" + strings.TrimPrefix(target, "refs/")
+	if _, err := runWorkspaceGit(ctx, hostBareRepo, "", "fetch", "--refmap=", "--no-tags", "--no-prune", "origin", "+"+name+":"+workspaceSourceRefs+requested); err != nil {
+		for _, candidate := range possible {
+			if refs[candidate] != "" {
+				fmt.Fprintf(os.Stderr, "WARN: could not fetch %s from the source; using the lab's %s: %v\n", name, candidate, err)
+				return nil
+			}
 		}
-		fmt.Fprintf(os.Stderr, "WARN: kept the lab's %s: %v\n", name, err)
+		return fmt.Errorf("fetch workspace ref into local remote: %w", err)
+	}
+	if refs, err = workspaceRefs(ctx, hostBareRepo); err != nil {
+		return err
+	}
+	appliedRef := workspaceAppliedRefs + requested
+	if applied := refs[appliedRef]; applied != "" && refs[target] == "" {
+		// The user asks for this ref, so bring it back if the lab deleted it.
+		if err := updateWorkspaceRefs(ctx, hostBareRepo, deleteWorkspaceRef(appliedRef, applied)); err != nil {
+			return fmt.Errorf("update workspace ref: %w", err)
+		}
+		delete(refs, appliedRef)
+	}
+	if err := followWorkspaceSource(ctx, hostBareRepo, refs, target, workspaceSourceRefs+requested, appliedRef); err != nil {
+		return fmt.Errorf("update workspace ref: %w", err)
 	}
 	return nil
 }
@@ -151,38 +174,47 @@ func recordClonedWorkspaceRefs(ctx context.Context, bareRepo string) error {
 	return updateWorkspaceRefs(ctx, bareRepo, updates.String())
 }
 
-// syncWorkspaceBareRepo brings source updates into the lab's origin and returns
-// its refs. Agents push their work to that same repository, so a ref follows
-// the source only while the lab has not changed it; after that, a branch may
-// only be fast-forwarded.
-func syncWorkspaceBareRepo(ctx context.Context, bareRepo string) (map[string]string, error) {
+// syncWorkspaceBareRepo brings source updates into the lab's origin. It returns
+// the refs of that origin and the source's branches and tags. Agents push their
+// work to that same repository, so a ref follows the source only while the lab
+// has not changed it; after that, a branch may only be fast-forwarded.
+func syncWorkspaceBareRepo(ctx context.Context, bareRepo string) (refs, sourceRefs map[string]string, err error) {
 	listed, err := runWorkspaceGit(ctx, bareRepo, "", "ls-remote", "--refs", "--heads", "--tags", "origin")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	sourceRefs := map[string]string{}
+	sourceRefs = map[string]string{}
 	for _, line := range strings.Split(listed, "\n") {
 		if id, ref, ok := strings.Cut(line, "\t"); ok {
 			sourceRefs[ref] = id
 		}
 	}
-	ambiguous, err := caseAmbiguousWorkspaceRefs(ctx, bareRepo, sourceRefs)
+	if refs, err = workspaceRefs(ctx, bareRepo); err != nil {
+		return nil, nil, err
+	}
+	ambiguous, err := caseAmbiguousWorkspaceRefs(ctx, bareRepo, sourceRefs, refs)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// The empty refmap keeps Git from also applying the mirror's forced refspec.
 	fetch := []string{"fetch", "--refmap=", "--no-tags", "--prune", "origin",
 		"+refs/heads/*:" + workspaceSourceRefs + "heads/*", "+refs/tags/*:" + workspaceSourceRefs + "tags/*"}
+	var skipped []string
 	for name := range ambiguous {
-		fetch = append(fetch, "^refs/"+name)
-		fmt.Fprintf(os.Stderr, "WARN: refs/%s is not updated from the source: another ref differs only by case, which this filesystem cannot hold\n", name)
+		if sourceRefs["refs/"+name] != "" {
+			skipped = append(skipped, "refs/"+name)
+			fetch = append(fetch, "^refs/"+name)
+		}
+	}
+	if len(skipped) > 0 {
+		sort.Strings(skipped)
+		fmt.Fprintf(os.Stderr, "WARN: not updated from the source, because this filesystem confuses names that differ only by case: %s\n", strings.Join(skipped, ", "))
 	}
 	if _, err := runWorkspaceGit(ctx, bareRepo, "", fetch...); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	refs, err := workspaceRefs(ctx, bareRepo)
-	if err != nil {
-		return nil, err
+	if refs, err = workspaceRefs(ctx, bareRepo); err != nil {
+		return nil, nil, err
 	}
 	seen := map[string]bool{}
 	var names []string
@@ -209,7 +241,7 @@ func syncWorkspaceBareRepo(ctx context.Context, bareRepo string) (map[string]str
 			updates += deleteWorkspaceRef(ref, lab)
 		}
 		if err := updateWorkspaceRefs(ctx, bareRepo, updates); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		delete(refs, appliedRef)
 		if lab == applied {
@@ -217,54 +249,61 @@ func syncWorkspaceBareRepo(ctx context.Context, bareRepo string) (map[string]str
 		}
 	}
 	for _, name := range names {
-		ref, sourceRef, appliedRef := "refs/"+name, workspaceSourceRefs+name, workspaceAppliedRefs+name
-		lab, source, applied := refs[ref], refs[sourceRef], refs[appliedRef]
-		if source == "" || source == lab {
-			continue
+		if err := followWorkspaceSource(ctx, bareRepo, refs, "refs/"+name, workspaceSourceRefs+name, workspaceAppliedRefs+name); err != nil {
+			return nil, nil, err
 		}
-		if lab == applied {
-			if lab == "" && workspaceRefBlocked(refs, ref) {
-				fmt.Fprintf(os.Stderr, "WARN: could not create %s: a lab branch or tag uses a conflicting name; the source version is %s\n", ref, sourceRef)
-				continue
-			}
-			if err := updateWorkspaceRefs(ctx, bareRepo, setWorkspaceRef(ref, source, lab)+setWorkspaceRef(appliedRef, source, applied)); err != nil {
-				return nil, err
-			}
-			refs[ref], refs[appliedRef] = source, source
-			continue
-		}
-		// The lab changed or deleted this ref. Leave it alone, except to add
-		// newer source commits on top of the lab's.
-		if lab == "" || source == applied {
-			continue
-		}
-		contained, ahead := false, false
-		if strings.HasPrefix(ref, "refs/heads/") {
-			if contained, err = workspaceIsAncestor(ctx, bareRepo, lab, source); err != nil {
-				return nil, err
-			}
-			if ahead, err = workspaceIsAncestor(ctx, bareRepo, source, lab); err != nil {
-				return nil, err
-			}
-		}
-		if ahead {
-			continue
-		}
-		if !contained {
-			fmt.Fprintf(os.Stderr, "WARN: kept the lab's %s, which differs from the source; to get the source version in the lab: git fetch origin %s\n", ref, sourceRef)
-			continue
-		}
-		// The applied value stays behind, so the ref still counts as the lab's.
-		if err := updateWorkspaceRefs(ctx, bareRepo, setWorkspaceRef(ref, source, lab)); err != nil {
-			return nil, err
-		}
-		refs[ref] = source
 	}
-	// Keep the added refs out of thousands of small files, slow to list from a lab.
+	// Keep the added refs out of thousands of small files, slow to list from a
+	// lab. The refs are already up to date, so a failure only costs speed.
 	if _, err := runWorkspaceGit(ctx, bareRepo, "", "pack-refs", "--all"); err != nil {
-		return nil, err
+		fmt.Fprintf(os.Stderr, "WARN: could not pack the refs of the workspace repository: %v\n", err)
 	}
-	return refs, nil
+	return refs, sourceRefs, nil
+}
+
+// followWorkspaceSource gives a lab ref the source's value, unless the lab
+// changed that ref. It keeps refs up to date.
+func followWorkspaceSource(ctx context.Context, bareRepo string, refs map[string]string, ref, sourceRef, appliedRef string) error {
+	lab, source, applied := refs[ref], refs[sourceRef], refs[appliedRef]
+	if source == "" || source == lab {
+		return nil
+	}
+	if lab == applied {
+		if lab == "" && workspaceRefBlocked(refs, ref) {
+			fmt.Fprintf(os.Stderr, "WARN: could not create %s: a lab branch or tag uses a conflicting name; the source version is %s\n", ref, sourceRef)
+			return nil
+		}
+		if err := updateWorkspaceRefs(ctx, bareRepo, setWorkspaceRef(ref, source, lab)+setWorkspaceRef(appliedRef, source, applied)); err != nil {
+			return err
+		}
+		refs[ref], refs[appliedRef] = source, source
+		return nil
+	}
+	// The lab changed or deleted this ref. Leave it alone, except to add newer
+	// source commits on top of the lab's.
+	if lab == "" || source == applied {
+		return nil
+	}
+	contained := false
+	if strings.HasPrefix(ref, "refs/heads/") {
+		ahead, err := workspaceIsAncestor(ctx, bareRepo, source, lab)
+		if err != nil || ahead {
+			return err
+		}
+		if contained, err = workspaceIsAncestor(ctx, bareRepo, lab, source); err != nil {
+			return err
+		}
+	}
+	if !contained {
+		fmt.Fprintf(os.Stderr, "WARN: kept the lab's %s, which differs from the source; to get the source version in the lab: git fetch origin %s\n", ref, sourceRef)
+		return nil
+	}
+	// The applied value stays behind, so the ref still counts as the lab's.
+	if err := updateWorkspaceRefs(ctx, bareRepo, setWorkspaceRef(ref, source, lab)); err != nil {
+		return err
+	}
+	refs[ref] = source
+	return nil
 }
 
 func isWorkspaceBranchOrTag(name string) bool {
@@ -272,8 +311,10 @@ func isWorkspaceBranchOrTag(name string) bool {
 }
 
 // caseAmbiguousWorkspaceRefs returns the branches and tags, without "refs/",
-// whose names differ only by case, when the repository's filesystem ignores it.
-func caseAmbiguousWorkspaceRefs(ctx context.Context, bareRepo string, refs map[string]string) (map[string]bool, error) {
+// that the repository's filesystem may confuse with another one, because it
+// ignores case and their names or folders differ only by it: "Fix" and "fix",
+// "Fix/a" and "fix/b", "Topic" and "topic/a".
+func caseAmbiguousWorkspaceRefs(ctx context.Context, bareRepo string, refSets ...map[string]string) (map[string]bool, error) {
 	ignoreCase, err := runWorkspaceGit(ctx, bareRepo, "", "config", "--type=bool", "--default=false", "--get", "core.ignorecase")
 	if err != nil {
 		return nil, err
@@ -282,16 +323,30 @@ func caseAmbiguousWorkspaceRefs(ctx context.Context, bareRepo string, refs map[s
 	if strings.TrimSpace(ignoreCase) != "true" {
 		return ambiguous, nil
 	}
-	byFoldedName := map[string]string{}
-	for ref := range refs {
-		name := strings.TrimPrefix(ref, "refs/")
-		if !isWorkspaceBranchOrTag(name) {
-			continue
+	names := map[string]bool{}
+	spellings := map[string]map[string]bool{}
+	for _, refs := range refSets {
+		for ref := range refs {
+			name := strings.TrimPrefix(ref, "refs/")
+			if !isWorkspaceBranchOrTag(name) || names[name] {
+				continue
+			}
+			names[name] = true
+			for prefix := name; prefix != "."; prefix = path.Dir(prefix) {
+				folded := strings.ToLower(prefix)
+				if spellings[folded] == nil {
+					spellings[folded] = map[string]bool{}
+				}
+				spellings[folded][prefix] = true
+			}
 		}
-		if other, ok := byFoldedName[strings.ToLower(name)]; ok {
-			ambiguous[name], ambiguous[other] = true, true
+	}
+	for name := range names {
+		for prefix := name; prefix != "."; prefix = path.Dir(prefix) {
+			if len(spellings[strings.ToLower(prefix)]) > 1 {
+				ambiguous[name] = true
+			}
 		}
-		byFoldedName[strings.ToLower(name)] = name
 	}
 	return ambiguous, nil
 }

@@ -239,24 +239,56 @@ func TestWorkspaceRefreshLeavesABranchTheLabDeleted(t *testing.T) {
 	require.Empty(t, r.bareRef(t, "refs/heads/topic"))
 }
 
-func TestWorkspaceRefreshHandlesNamesThatDifferOnlyByCase(t *testing.T) {
+func TestWorkspaceRefreshLeavesNamesTheFilesystemConfuses(t *testing.T) {
+	for _, names := range [][2]string{{"Fix", "fix"}, {"Fix/a", "fix/b"}, {"Topic", "topic/a"}} {
+		t.Run(names[0]+" "+names[1], func(t *testing.T) {
+			r := newWorkspaceRemotes(t, "")
+			first := gitOutput(t, r.source, "rev-parse", "HEAD")
+			// Packed refs hold both names whatever the filesystem of this machine.
+			for _, name := range names {
+				gitOutput(t, r.source, "branch", name)
+				gitOutput(t, r.source, "pack-refs", "--all")
+			}
+			require.NoError(t, os.RemoveAll(r.bare))
+			r.prepare(t)
+			gitOutput(t, r.bare, "config", "core.ignorecase", "true")
+			updated := commitFile(t, r.source, "source-work")
+			gitOutput(t, r.source, "branch", "-f", names[1])
+
+			r.prepare(t)
+
+			require.Equal(t, updated, r.bareRef(t, "refs/heads/main"))
+			for _, name := range names {
+				require.Equal(t, first, r.bareRef(t, "refs/heads/"+name), name)
+			}
+		})
+	}
+}
+
+func TestWorkspaceRefreshLeavesASourceNameTheLabUsesInAnotherCase(t *testing.T) {
 	r := newWorkspaceRemotes(t, "")
-	first := gitOutput(t, r.source, "rev-parse", "HEAD")
-	// Packed refs hold both names whatever the filesystem of this machine.
-	gitOutput(t, r.source, "branch", "fix")
-	gitOutput(t, r.source, "pack-refs", "--all")
-	gitOutput(t, r.source, "branch", "Fix")
-	gitOutput(t, r.source, "pack-refs", "--all")
-	require.NoError(t, os.RemoveAll(r.bare))
-	r.prepare(t)
 	gitOutput(t, r.bare, "config", "core.ignorecase", "true")
+	gitOutput(t, r.agent, "checkout", "-q", "-b", "Fix")
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "Fix")
 	updated := commitFile(t, r.source, "source-work")
+	gitOutput(t, r.source, "branch", "fix")
 
 	r.prepare(t)
 
 	require.Equal(t, updated, r.bareRef(t, "refs/heads/main"))
-	require.Equal(t, first, r.bareRef(t, "refs/heads/Fix"))
-	require.Equal(t, first, r.bareRef(t, "refs/heads/fix"))
+	require.Equal(t, pushed, r.bareRef(t, "refs/heads/Fix"))
+	require.Empty(t, r.bareRef(t, "refs/heads/fix"))
+}
+
+func TestWorkspaceRefreshSucceedsWhenRefsCannotBePacked(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	updated := commitFile(t, r.source, "source-work")
+	require.NoError(t, os.WriteFile(filepath.Join(r.bare, "packed-refs.lock"), nil, 0o600))
+
+	r.prepare(t)
+
+	require.Equal(t, updated, r.bareRef(t, "refs/heads/main"))
 }
 
 func TestWorkspaceCloneInterruptedBeforeRecordingStartsAgain(t *testing.T) {
@@ -291,6 +323,51 @@ func TestWorkspaceRefCanBeAPullRequest(t *testing.T) {
 	r.prepare(t)
 
 	require.Equal(t, head, r.bareRef(t, "refs/heads/pull/1/head"))
+}
+
+func TestWorkspacePullRequestFollowsARewriteUnlessTheLabChangedIt(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	const branch = "refs/heads/pull/1/head"
+	rewrite := func(name string) string {
+		gitOutput(t, r.source, "checkout", "-q", "--orphan", name)
+		id := commitFile(t, r.source, name)
+		gitOutput(t, r.source, "update-ref", "refs/pull/1/head", id)
+		gitOutput(t, r.source, "checkout", "-q", "main")
+		return id
+	}
+	rewrite("one")
+	r.ref.Workspace.Ref = "pull/1/head"
+	r.prepare(t)
+
+	second := rewrite("two")
+	r.prepare(t)
+	require.Equal(t, second, r.bareRef(t, branch), "untouched by the lab")
+
+	gitOutput(t, r.agent, "fetch", "-q", "origin", branch)
+	gitOutput(t, r.agent, "checkout", "-q", "FETCH_HEAD")
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "HEAD:"+branch)
+	rewrite("three")
+	r.prepare(t)
+	require.Equal(t, pushed, r.bareRef(t, branch), "changed by the lab")
+
+	gitOutput(t, r.source, "update-ref", "-d", "refs/pull/1/head")
+	r.prepare(t)
+	require.Equal(t, pushed, r.bareRef(t, branch), "gone from the source")
+}
+
+func TestWorkspaceRefKeepsATagTheLabMovedAndTheSourceDeleted(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	gitOutput(t, r.source, "tag", "v1")
+	r.ref.Workspace.Ref = "v1"
+	r.prepare(t)
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "-f", "origin", "HEAD:refs/tags/v1")
+	gitOutput(t, r.source, "tag", "-d", "v1")
+
+	r.prepare(t)
+
+	require.Equal(t, pushed, r.bareRef(t, "refs/tags/v1"))
 }
 
 func TestWorkspaceRefCanBeATagOrACommit(t *testing.T) {
