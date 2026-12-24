@@ -280,7 +280,8 @@ declaration-only PR.
 every declaration, or the one `id` requested; machine declarations only get a
 [pointer](#plan). It needs a Claude Code cloud session, whose session and
 scheduled-task tools it uses; any other session, local Claude Code and Codex
-included, stops and says so. It runs in one of three modes:
+included, gives that pointer when a machine declaration is requested, then
+stops and says so. It runs in one of three modes:
 
 - **install or update** (the default): create what is missing, rename, and
   update what differs from the declarations. Running it again changes nothing

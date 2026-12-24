@@ -20,8 +20,9 @@ is done. Read [`AGENTS.md`](../../../AGENTS.md) first.
   worktree of the base and, as root, the unprivileged user and its copy of
   that tree.
 - Its prompt gives the range, the issue if any, the PR's title and body (the
-  proposed ones before the PR is opened) and this skill, never an expected
-  verdict or claims to confirm. Each review covers one PR.
+  proposed ones before the PR is opened), this skill and any finding the
+  maintainer declined, never an expected verdict or claims to confirm. Each
+  review covers one PR.
 
 ### Running the reviewer
 
@@ -78,11 +79,13 @@ Review adversarially: look for what is wrong, not for confirmation.
   returns, no absence-only checks without a positive counterpart); E2E
   assertions follow [Writing E2E scenarios](../../../docs/contributing/testing.md#writing-e2e-scenarios).
   A regression test fails on the base: the reviewer copies it into a temporary
-  worktree of the base, outside the reviewed tree, and runs it as the
-  unprivileged user CI uses
-  ([root user](../taxiway-testing/references/cloud-environment.md#root-user)),
-  then removes the worktree and any copy of it, or lists the test under the
-  validations it could not run. It never runs
+  worktree of the base, outside the reviewed tree, and runs it as an
+  unprivileged user. In a cloud container, which runs as root, it follows
+  [Root user](../taxiway-testing/references/cloud-environment.md#root-user)
+  with a new directory from `mktemp -d` in place of `/home/e2e/taxiway`, which
+  the implementer may be using. It then removes only the worktree and the
+  directory it created, or lists the test under the validations it could not
+  run. It never runs
   [contributor code](../taxiway-security/SKILL.md#contributor-code). A test that is
   reordered or narrowed to pass skips no state where the product is broken;
   such a state is an issue proposal through
