@@ -945,7 +945,8 @@ func connectProxyToNetwork(state *RootState, network string) error {
 }
 
 // connectProxyToRouteNetworks returns the IDs of the routes it skipped because
-// their Docker network is gone.
+// their Docker network is gone. Each network is tried once, so when several
+// routes share a missing network, only the first of them is returned.
 func connectProxyToRouteNetworks(state *RootState, proxyDir string) (skipped []string, err error) {
 	routes, err := readProxyRoutes(proxyDir)
 	if err != nil {

@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/taxiway-sh/taxiway/internal/config"
 )
 
 func TestDestroyProxyNetworkContextAndPartialStates(t *testing.T) {
@@ -206,11 +208,13 @@ func TestRepairNamesRoutesWhoseNetworkIsMissing(t *testing.T) {
 			t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
 			t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
 			t.Setenv("TAXIWAY_PROXY_DIR", proxyDir)
-			_, err := writeProxyRoutes(proxyDir, []proxyRoute{
-				{ID: "lab:gone", Kind: "lab", Host: "gone.localhost", Upstream: "gone:4000", Network: "gone_default"},
-				{ID: "lab:healthy", Kind: "lab", Host: "healthy.localhost", Upstream: "healthy:4000", Network: "healthy_default"},
-			})
-			require.NoError(t, err)
+			// Repair rebuilds the proxy's lab routes from the lab state.
+			labStateDir := filepath.Join(tmp, "labs")
+			for _, lab := range []string{"gone", "healthy"} {
+				require.NoError(t, writeLabLiteLLMRoute(labStateDir, config.LabRef{Lab: lab, Orch: "codex", Driver: "docker"}, labLiteLLMRoute{
+					Lab: lab, Service: lab, Project: lab,
+				}))
+			}
 			writeFakeDocker(t, fmt.Sprintf(`#!/bin/sh
 if [ "$1 $2" = 'network connect' ] && [ "$5" = gone_default ]; then
   echo 'Error response from daemon: network gone_default not found' >&2; exit 1
@@ -221,7 +225,7 @@ if [ "$1 $2" = 'container inspect' ]; then exit 1; fi
 exit 0
 `, map[bool]string{true: "echo running", false: "exit 1"}[running]))
 			root, state, stdout, _ := buildObserveTestRoot(t, tmp)
-			state.Flags.StateDir = filepath.Join(tmp, "labs")
+			state.Flags.StateDir = labStateDir
 			root.SetArgs([]string{"repair"})
 			captureProxyNetworkWarnings(t, func() { require.NoError(t, root.Execute()) })
 			require.Contains(t, stdout.String(), "  Networks: partial (network missing for lab:gone)")
