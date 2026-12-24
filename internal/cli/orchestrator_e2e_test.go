@@ -593,14 +593,20 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		routeID := "lab:" + lab + "-removed-peer"
 		out, err := exec.Command("docker", "network", "create", network).CombinedOutput()
 		require.NoError(t, err, string(out))
-		restoreRemovedPeerRoute = sync.OnceFunc(func() {
+		restored := false
+		restoreRemovedPeerRoute = func() {
+			if restored {
+				return
+			}
 			_, err := removeProxyRoute(proxy.StateDir, routeID)
 			require.NoError(scenarioT, err)
 			if e2eDockerNetworkExists(scenarioT, network) {
 				out, err := exec.Command("docker", "network", "rm", network).CombinedOutput()
 				require.NoError(scenarioT, err, string(out))
 			}
-		})
+			// Set last, so that the cleanup retries a restore that failed.
+			restored = true
+		}
 		scenarioT.Cleanup(restoreRemovedPeerRoute)
 		_, err = upsertProxyRoute(proxy.StateDir, proxyRoute{
 			ID: routeID, Kind: "lab", Host: lab + "-removed-peer.litellm.localhost",
