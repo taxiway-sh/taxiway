@@ -3,6 +3,7 @@ package modelupdate
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -47,6 +48,11 @@ func clone(n *yaml.Node) *yaml.Node {
 	}
 	return &c
 }
+
+// UnreadNoticesHeading opens the report section listing retirement notices that
+// need a person. The workflow looks for it to fail the run after preparing the
+// review.
+const UnreadNoticesHeading = "### Retirement notices to review"
 
 // Prepare never writes files. A source error returns no proposed catalog.
 // Existing order, comments, routes and defaults are retained, including old models.
@@ -96,10 +102,34 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 			templates[value(m, "provider")] = m
 		}
 	}
+	// A model already retired on the ChatGPT route has nothing left to read in
+	// its notice, however the page rewords it.
+	retired := map[string]bool{}
+	for _, m := range models.Content {
+		if value(m, "provider") != "chatgpt" {
+			continue
+		}
+		dt, dateErr := time.Parse("2006-01-02", value(m, "retirement_date"))
+		if value(m, "status") == "retired" || (dateErr == nil && !now.Before(dt)) {
+			retired[value(m, "upstream")] = true
+		}
+	}
+	unread := []UnreadNotice{}
+	for _, n := range d.Unread {
+		if n.settled(retired) {
+			d.Notes = append(d.Notes, "Notice "+n.title()+" not read again: its models are already retired in the catalog.")
+			continue
+		}
+		unread = append(unread, n)
+	}
 	changes := []string{}
 	changed := false
 	for _, c := range d.Candidates {
 		if byName[c.Name] != nil {
+			continue
+		}
+		if c.Provider == "chatgpt" && slices.ContainsFunc(unread, func(n UnreadNotice) bool { return n.concerns(c.Name) }) {
+			d.Notes = append(d.Notes, "Skipped "+c.Name+": an unread retirement notice may concern it.")
 			continue
 		}
 		if r, ok := d.Retirements[c.Name]; ok && r.Status != "active" {
@@ -189,6 +219,13 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 	} else {
 		for _, c := range changes {
 			fmt.Fprintf(&report, "- %s\n", c)
+		}
+		report.WriteString("\n")
+	}
+	if len(unread) > 0 {
+		report.WriteString(UnreadNoticesHeading + "\n\nThe updater could not read these notices and changed no lifecycle from them. Read each one at its source and record the lifecycle of its models in the catalog; a notice whose models are all retired there is no longer reported.\n\n")
+		for _, n := range unread {
+			fmt.Fprintf(&report, "- %s on [ChatGPT models](%s): %s.\n", n.title(), ReferenceURLs["chatgpt"], n.Reason)
 		}
 		report.WriteString("\n")
 	}

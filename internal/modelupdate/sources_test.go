@@ -17,6 +17,39 @@ func fixtureSources() Sources {
 	}
 }
 
+// unreadReasons returns why the ChatGPT notices of s were left unread. Discover
+// must still succeed: an unread notice never stops the rest of the update.
+func unreadReasons(t *testing.T, s Sources) string {
+	t.Helper()
+	d, err := Discover(s)
+	if err != nil {
+		t.Fatalf("unread notice stopped the update: %v", err)
+	}
+	if len(d.Candidates) == 0 {
+		t.Fatal("unread notice lost the candidates")
+	}
+	reasons := []string{}
+	for _, n := range d.Unread {
+		reasons = append(reasons, n.Reason)
+	}
+	return strings.Join(reasons, "\n")
+}
+
+// wantOnlyUnread checks that the page's notice is left unread for the wanted
+// reason and records no ChatGPT retirement.
+func wantOnlyUnread(t *testing.T, s Sources, want string) {
+	t.Helper()
+	if got := unreadReasons(t, s); !strings.Contains(got, want) {
+		t.Fatalf("unread reasons = %q, want %q", got, want)
+	}
+	d, _ := Discover(s)
+	for id, r := range d.Retirements {
+		if r.Scope == "subscription" {
+			t.Fatalf("unread notice recorded a retirement for %s: %#v", id, r)
+		}
+	}
+}
+
 func TestDiscoverPublicTextCandidatesAndScopedRetirement(t *testing.T) {
 	d, err := Discover(fixtureSources())
 	if err != nil {
@@ -74,7 +107,7 @@ func TestDiscoverRejectsTruncatedDocumentsAndLifecycleRows(t *testing.T) {
 func TestDiscoverChecksEveryChatGPTRetirement(t *testing.T) {
 	for _, test := range []struct {
 		name, notice string
-		wantError    bool
+		wantUnread   bool
 	}{
 		{"suffix", "## GPT-6 Sol retirement\nOn November 1, 2026, GPT-6 Sol will retire from ChatGPT, ChatGPT Work, and Codex.\nThis retirement does not apply to the OpenAI API.\n", false},
 		{"missing scope", "## GPT-6 Sol retirement\nOn November 1, 2026, GPT-6 Sol will retire from ChatGPT, ChatGPT Work, and Codex.\n", true},
@@ -84,16 +117,16 @@ func TestDiscoverChecksEveryChatGPTRetirement(t *testing.T) {
 			s := fixtureSources()
 			s.ChatGPT = append(s.ChatGPT, []byte(test.notice)...)
 			d, err := Discover(s)
-			if test.wantError {
-				if err == nil {
-					t.Fatal("partial announcement accepted")
-				}
-				return
-			}
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(d.Retirements) != 3 || d.Retirements["gpt-6-sol"].Date != "2026-11-01" {
+			if test.wantUnread {
+				if len(d.Unread) != 1 || len(d.Retirements) != 2 {
+					t.Fatalf("partial announcement accepted: %#v %#v", d.Unread, d.Retirements)
+				}
+				return
+			}
+			if len(d.Unread) != 0 || len(d.Retirements) != 3 || d.Retirements["gpt-6-sol"].Date != "2026-11-01" {
 				t.Fatalf("announcement silently lost: %#v", d.Retirements)
 			}
 		})
@@ -112,22 +145,23 @@ func TestDiscoverIgnoresHistoricalSummaryLinks(t *testing.T) {
 	}
 }
 
-func TestDiscoverRejectsMixedAnnouncementFormatsInOneSection(t *testing.T) {
+func TestDiscoverLeavesUnreadMixedAnnouncementFormatsInOneSection(t *testing.T) {
 	s := fixtureSources()
 	const exclusion = "This retirement does not apply to the OpenAI API.\n"
 	s.ChatGPT = []byte(strings.Replace(string(s.ChatGPT), exclusion, exclusion+"On November 1, 2026, GPT-6 Sol will be retired from Codex.\n", 1))
-	if _, err := Discover(s); err == nil {
-		t.Fatal("unrecognized second announcement ignored")
-	}
+	wantOnlyUnread(t, s, "unrecognized retirement notice")
 }
 
-// liveRetirementSection is the ChatGPT models page section published once the
-// GPT-5.5 retirement took effect, as the Markdown source wraps it, up to the
-// next heading.
-const liveRetirementSection = "## GPT-5.5 retirement\n\nEffective October 14, 2026, at noon PDT (19:00 UTC), GPT-5.5 retires from\nCodex for users signed in with ChatGPT. The OpenAI API and Codex sessions\nauthenticated with an API key aren't affected.\n\nFor Codex with ChatGPT sign-in, choose an available replacement:\n\n- On Plus, Pro, Business, Enterprise, and Edu plans, choose **GPT-6.1 Sol**\n  (`gpt-6.1-sol`) when available.\n- On Free and Go plans, choose **GPT-6 Luna** (`gpt-6-luna`) in the desktop app\n  when available.\n\nReplace `gpt-5.5` in workspace defaults, saved model settings, managed\nconfigurations, custom agents, scheduled tasks, and scripts that select a model.\n\nSee [workspace model availability](https://learn.chatgpt.com/docs/enterprise/workspace-model-availability#prepare-for-the-gpt-55-retirement)\nfor administrator guidance.\n\n<ContentModeSwitch group=\"codex-surface\" id=\"app\">\n\n\n\n  \n\n\n"
+// liveRetirementSections are the two retirement sections of the ChatGPT models
+// page on 2026-12-24, as the Markdown source wraps them, up to the next heading.
+const liveRetirementSections = "## GPT-5.6 Sol and Terra retirement\n\nOn December 2, 2026, Codex removed GPT-5.6 Sol and GPT-5.6 Terra from the\nmodel picker for most users. Starting December 23, Codex will automatically\nswitch models the next time you send a message in an affected thread.\n\n- GPT-5.6 Sol → **GPT-6.2 Sol**\n- GPT-5.6 Terra → **GPT-6.1 Terra**\n\nThe [Model Release Notes](https://help.openai.com/en/articles/9624314-model-release-notes) list exceptions for Daybreak Blue and workspaces with UAE inference residency.\n\n" +
+	"## GPT-5.5 retirement\n\nOn October 14, 2026, at noon PDT (19:00 UTC), GPT-5.5 retired from\nCodex for users signed in with ChatGPT. The OpenAI API and Codex sessions\nauthenticated with an API key aren't affected.\n\nFor Codex with ChatGPT sign-in, choose an available replacement:\n\n- On Plus, Pro, Business, Enterprise, and Edu plans, choose **GPT-6.2 Sol**\n  (`gpt-6.2-sol`) when available.\n- On Free and Go plans, choose **GPT-6 Luna** (`gpt-6-luna`) in the desktop app\n  when available.\n\nReplace `gpt-5.5` in workspace defaults, saved model settings, managed\nconfigurations, custom agents, scheduled tasks, and scripts that select a model.\n\nSee [workspace model availability](https://learn.chatgpt.com/docs/enterprise/workspace-model-availability#prepare-for-the-gpt-55-retirement)\nfor administrator guidance.\n\n<ContentModeSwitch group=\"codex-surface\" ids=\"app,cli,ide\">\n\n"
 
-// effectiveNotice is a ChatGPT models page holding the live section.
-const effectiveNotice = "# Models\n" + liveRetirementSection + "## Choose a model\nChoose `gpt-6-sol`.\n"
+// liveNotices is a ChatGPT models page holding the live sections.
+const liveNotices = "# Models\n" + liveRetirementSections + "## Choose a model\nChoose `gpt-6-sol`.\n"
+
+// effectiveNotice is a page holding only the effective sentences.
+const effectiveNotice = "# Models\n## GPT-5.5 retirement\n" + effectiveSentences + "## Choose a model\nChoose `gpt-6-sol`.\n"
 
 // effectiveSentences is the effective notice and its API exclusion alone.
 const effectiveSentences = "Effective October 14, 2026, at noon PDT (19:00 UTC), GPT-5.5 retires from Codex for users signed in with ChatGPT. The OpenAI API and Codex sessions authenticated with an API key aren't affected.\n"
@@ -137,7 +171,7 @@ func TestDiscoverReadsEachKnownChatGPTRetirementForm(t *testing.T) {
 		{"announced", string(fixtureSources().ChatGPT)},
 		{"effective", effectiveNotice},
 		{"effective with CRLF", strings.ReplaceAll(effectiveNotice, "\n", "\r\n")},
-		{"effective without guidance", "# Models\n## GPT-5.5 retirement\n" + effectiveSentences + "## Choose a model\nChoose `gpt-6-sol`.\n"},
+		{"past tense", strings.NewReplacer("Effective October", "On October", "retires", "retired").Replace(effectiveNotice)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			s := fixtureSources()
@@ -158,7 +192,7 @@ func TestDiscoverReadsEachKnownChatGPTRetirementForm(t *testing.T) {
 	}
 }
 
-func TestDiscoverRejectsEffectiveNoticeUnderAnotherHeading(t *testing.T) {
+func TestDiscoverLeavesUnreadEffectiveNoticeUnderAnotherHeading(t *testing.T) {
 	for _, test := range []struct{ name, chatgpt string }{
 		{"other heading", "# Models\n## Codex updates\n" + effectiveSentences + "## Choose a model\nchoose `gpt-6-sol` when available.\n"},
 		{"other heading without exclusion", "# Models\n## Codex updates\nEffective October 14, 2026, GPT-5.5 retires from Codex for users signed in\nwith ChatGPT.\n## Choose a model\nchoose `gpt-6-sol` when available.\n"},
@@ -172,9 +206,7 @@ func TestDiscoverRejectsEffectiveNoticeUnderAnotherHeading(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			s := fixtureSources()
 			s.ChatGPT = []byte(test.chatgpt)
-			if _, err := Discover(s); err == nil || !strings.Contains(err.Error(), "unrecognized retirement notice") {
-				t.Fatalf("error = %v, want unrecognized retirement notice", err)
-			}
+			wantOnlyUnread(t, s, "unrecognized retirement notice")
 		})
 	}
 }
@@ -191,7 +223,7 @@ func TestDiscoverReadsHeadingCaseInsensitively(t *testing.T) {
 	}
 }
 
-func TestDiscoverRejectsNearMissEffectiveNoticeUnderAnyHeading(t *testing.T) {
+func TestDiscoverLeavesUnreadNearMissEffectiveNoticeUnderAnyHeading(t *testing.T) {
 	const rest = " retires from Codex for users signed in with ChatGPT. The OpenAI API and Codex sessions authenticated with an API key aren't affected.\n"
 	for _, test := range []struct{ name, section string }{
 		{"a.m. time", "## Codex updates\nEffective October 14, 2026, at 10 a.m. PT, GPT-5.5" + rest},
@@ -205,10 +237,7 @@ func TestDiscoverRejectsNearMissEffectiveNoticeUnderAnyHeading(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			s := fixtureSources()
 			s.ChatGPT = []byte("# Models\n" + test.section + "\n## Choose a model\nchoose `gpt-6-sol` when available.\n")
-			_, err := Discover(s)
-			if err == nil || !strings.Contains(err.Error(), "unrecognized retirement notice") {
-				t.Fatalf("error = %v, want unrecognized retirement notice", err)
-			}
+			wantOnlyUnread(t, s, "unrecognized retirement notice")
 		})
 	}
 }
@@ -250,11 +279,10 @@ func TestDiscoverSkipsDeprecatedModelsSummary(t *testing.T) {
 	}
 }
 
-func TestDiscoverRejectsAmbiguousEffectiveRetirement(t *testing.T) {
+func TestDiscoverLeavesUnreadAmbiguousEffectiveRetirement(t *testing.T) {
 	const notice = "Effective October 14, 2026, at noon PDT (19:00 UTC), GPT-5.5 retires from Codex for users signed in with ChatGPT."
 	const exclusion = " The OpenAI API and Codex sessions authenticated with an API key aren't affected.\n"
 	const announced = "On October 14, 2026, GPT-5.5 will retire from ChatGPT, ChatGPT Work, and Codex.\nThis retirement does not apply to the OpenAI API."
-	_, liveBody, _ := strings.Cut(liveRetirementSection, "\n")
 	const unknown = "unrecognized retirement notice"
 	for _, test := range []struct{ name, section, want string }{
 		{"no sign-in scope", "Effective October 14, 2026, GPT-5.5 retires from Codex." + exclusion, unknown},
@@ -279,8 +307,7 @@ func TestDiscoverRejectsAmbiguousEffectiveRetirement(t *testing.T) {
 		{"qualified announced form", "Update: " + announced + "\n", unknown},
 		{"list", "- " + notice + exclusion, unknown},
 		{"code fence", "```\n" + notice + exclusion + "```\n", unknown},
-		{"changed guidance", strings.Replace(liveBody, "`gpt-6.1-sol`", "`gpt-6-sol`", 1), unknown},
-		{"guidance of another model", "## GPT-6 Sol retirement\n" + strings.Replace(liveBody, "GPT-5.5 retires", "GPT-6 Sol retires", 1), unknown},
+		{"guidance", notice + exclusion + "\nFor Codex with ChatGPT sign-in, choose an available replacement.\n", unknown},
 		{"heading of another model", "## GPT-6 Sol retirement\n" + notice + exclusion, unknown},
 		{"ambiguous date", "Effective mid-October 2026, GPT-5.5 retires from Codex for users signed in with ChatGPT." + exclusion, unknown},
 		{"at the earliest", "Effective October 14, 2026, at the earliest, GPT-5.5 retires from Codex for users signed in with ChatGPT." + exclusion, unknown},
@@ -301,10 +328,7 @@ func TestDiscoverRejectsAmbiguousEffectiveRetirement(t *testing.T) {
 			}
 			s := fixtureSources()
 			s.ChatGPT = []byte("# Models\n" + section + "\n## Choose a model\nchoose `gpt-6-sol` when available.\n")
-			_, err := Discover(s)
-			if err == nil || !strings.Contains(err.Error(), test.want) {
-				t.Fatalf("error = %v, want %q", err, test.want)
-			}
+			wantOnlyUnread(t, s, test.want)
 		})
 	}
 }
