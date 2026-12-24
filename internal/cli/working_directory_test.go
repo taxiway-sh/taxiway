@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,15 +17,18 @@ import (
 )
 
 func TestCommandsFromDeletedWorkingDirectory(t *testing.T) {
-	for _, name := range []string{"up", "workspace", "existing-up", "existing-up-profile", "existing-run", "workspace-new-repo", "cached-up", "mirror-workspace", "prepare", "create", "no-workspace", "skip-workspace", "version", "help", "dry-run", "relative-state"} {
+	for _, name := range []string{"up", "workspace", "existing-up", "existing-up-profile", "existing-run", "workspace-new-repo", "cached-up", "mirror-workspace", "prepare", "create", "no-workspace", "skip-workspace", "version", "help", "create-dry-run", "up-dry-run", "workspace-dry-run", "prepare-only", "from-auth", "from-start", "relative-state"} {
 		t.Run(name, func(t *testing.T) {
 			cmd := exec.Command(os.Args[0], "-test.run=^TestWorkingDirectoryProcess$")
 			cmd.Env = append(os.Environ(), "TAXIWAY_TEST_WORKING_DIRECTORY="+name)
 			out, err := cmd.CombinedOutput()
 			require.NoError(t, err, string(out))
+			require.Contains(t, string(out), workingDirectoryCaseRan+name, "the child test must have run")
 		})
 	}
 }
+
+const workingDirectoryCaseRan = "ran from a deleted working directory: "
 
 // A subprocess owns the cwd mutation so neither parallel tests nor the parent
 // process can observe the deleted directory.
@@ -36,7 +40,8 @@ func TestWorkingDirectoryProcess(t *testing.T) {
 	root, state, mock, stdout, stderr := buildUpTestRoot(t)
 	var gitCommands []string
 	installFakeWorkspaceGit(t, &gitCommands)
-	existing := strings.HasPrefix(name, "existing-") || name == "workspace" || name == "workspace-new-repo" || name == "cached-up" || name == "mirror-workspace"
+	existing := strings.HasPrefix(name, "existing-") || name == "workspace" || name == "workspace-new-repo" || name == "cached-up" || name == "mirror-workspace" ||
+		name == "workspace-dry-run" || name == "from-auth" || name == "from-start"
 	var refBefore []byte
 	markersBefore := map[string][]byte{}
 	if existing {
@@ -109,25 +114,37 @@ func TestWorkingDirectoryProcess(t *testing.T) {
 		args = []string{"up", "demo", "--skip-auth-check", "--skip-gateway"}
 	case "skip-workspace":
 		args = []string{"up", "demo", "--repo", "https://github.com/example/project.git", "--skip-workspace", "--skip-auth-check", "--skip-gateway"}
-	case "dry-run":
+	case "create-dry-run":
 		args = []string{"create", "demo", "--dry-run"}
+	case "up-dry-run":
+		args = []string{"up", "demo", "--repo", "https://github.com/example/project.git", "--dry-run"}
+	case "workspace-dry-run":
+		args = []string{"workspace", "demo", "--dry-run"}
+	case "prepare-only":
+		args = []string{"up", "demo", "--repo", "https://github.com/example/project.git", "--prepare-only"}
+	case "from-auth", "from-start":
+		// --force: a workspace phase already done would not need the check.
+		args = []string{"up", "demo", "--from", strings.TrimPrefix(name, "from-"), "--force", "--skip-auth-check"}
 	case "relative-state":
 		state.Flags.StateDir = "relative-state"
 		state.Driver = driver.NewMockDriver(state.Flags.StateDir)
 		args = []string{"create", "demo"}
 	}
 	_, _, err = execRoot(t, root, stdout, stderr, args...)
+	fmt.Println(workingDirectoryCaseRan + name)
 	wantError := name == "up" || name == "workspace" || strings.HasPrefix(name, "existing-") || name == "workspace-new-repo"
 	if !wantError {
 		require.NoError(t, err)
 		if name == "relative-state" {
 			require.FileExists(t, filepath.Join(cwd, "relative-state", "demo", "ref.json"))
-		} else if name == "version" || name == "help" || name == "dry-run" {
+		} else if name == "version" || name == "help" || name == "create-dry-run" || name == "up-dry-run" {
 			require.NoDirExists(t, filepath.Join(state.Flags.StateDir, "demo"))
 		} else {
 			require.FileExists(t, filepath.Join(state.Flags.StateDir, "demo", "ref.json"))
 		}
-		if name == "mirror-workspace" {
+		if name != "mirror-workspace" {
+			require.Empty(t, gitCommands)
+		} else {
 			require.Len(t, gitCommands, 1)
 			require.Contains(t, gitCommands[0], "git remote update --prune")
 			require.NotContains(t, gitCommands[0], "clone")
