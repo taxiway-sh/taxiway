@@ -57,8 +57,9 @@ step 2 describes, without the Install Plan, session archiving or relayed
 answers, which need a Claude Code cloud session. Text given with the command
 is the maintainer's first message: it sets the conversation language, and a
 subject or request in it answers the opening question. Without it, the
-coordinator writes in English until the maintainer's first reply. It renames its session `Taxiway – coordinator` when it is not
-named so, or asks the maintainer to.
+coordinator writes in English until the maintainer's first reply. It renames
+its session `Taxiway – coordinator` when it is not named so, or asks the
+maintainer to.
 
 1. Read [`taxiway-agents`](../taxiway-agents/SKILL.md) after this skill.
 2. Attach `taxiway-sh/agents` with push (`add_repo`, `access: push`) and clone

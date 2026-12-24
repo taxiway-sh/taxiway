@@ -81,8 +81,8 @@ notices beyond the PR's state, no progress or session narrative, no results of
 other PRs. Context shared by several PRs goes in their common issue, or in a
 comment on it that each PR links. Two owners set their own content and length:
 review rounds follow [`taxiway-review`](../taxiway-review/SKILL.md), and
-replies on external PRs
-[`taxiway-contributions`](../taxiway-contributions/SKILL.md#external-pr).
+comments on external PRs
+[`taxiway-contributions`](../taxiway-contributions/SKILL.md).
 
 ## Never
 
