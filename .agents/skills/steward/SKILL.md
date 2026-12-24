@@ -74,12 +74,15 @@ new checks and their results, checks that are now stale, pending ones.
 
 ## PR comments
 
-Comments speak only of this PR's diff. Post a comment only
-for a new result, a review round, a decision, a reply to a review comment or a
+Comments speak only of this PR's diff. Post a comment only for a new result, a
+review round, a decision, a reply to a review comment or a
 [conflict](#conflicts) flag, in a few lines: no draft or merge-authorization
 notices beyond the PR's state, no progress or session narrative, no results of
 other PRs. Context shared by several PRs goes in their common issue, or in a
-comment on it that each PR links.
+comment on it that each PR links. Two owners set their own content and length:
+review rounds follow [`taxiway-review`](../taxiway-review/SKILL.md), and
+replies on external PRs
+[`taxiway-contributions`](../taxiway-contributions/SKILL.md#external-pr).
 
 ## Never
 

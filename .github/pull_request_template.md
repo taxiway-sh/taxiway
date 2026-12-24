@@ -21,6 +21,7 @@ branch: name the base PR and the merge order.
 Fixes #<issue>
 
 <!--
-Fixes or Refs: see Pull request labels in docs/contributing/issues.md.
+Use Refs #<issue> instead when some acceptance criteria stay open: see Pull
+request labels in docs/contributing/issues.md.
 Optional: Related: #...
 -->

@@ -135,11 +135,16 @@ worktree and feature branch; no separate confirmation is needed.
    [Conflicts](../steward/SKILL.md#conflicts), and rerun affected checks.
 6. For each issue the PR, or a stacked PR merged into its branch, links with
    `Refs` or `Part of`, and each issue they link with `Fixes` or `Closes`,
-   including one the merge closed, reread its acceptance criteria; one closed
-   with criteria unmet is proposed for reopening. When its criteria are met,
-   propose closing it as completed, with a comment that names the PRs that
-   delivered it; otherwise propose ticking the criteria now met, or a comment
-   on an external contributor's issue. These wait for approval under the
+   reread its acceptance criteria:
+   - open, criteria met: propose closing it as completed, with a comment that
+     names the PRs that delivered it;
+   - open, criteria unmet: propose ticking the criteria now met, or a comment
+     on an external contributor's issue;
+   - closed by the merge, criteria met: nothing to do;
+   - closed by the merge, criteria unmet: propose reopening it, the exception
+     that [Issues](../../../docs/contributing/issues.md) allows.
+
+   These wait for approval under the
    [approvals](../taxiway-workflow/SKILL.md#approvals); cleanup is complete
    with them pending. A stacked PR merged into a branch other than `main`
    closes nothing: its issues are rechecked in the cleanup of the PR that

@@ -56,7 +56,9 @@ An issue centers on the problem or the need, with evidence; it carries no
 session narrative and no release-status remarks such as "not blocking the
 release". New facts enrich the existing issue instead of opening a duplicate.
 A defect found in delivered work gets a new issue that links the closed one;
-the closed issue is neither reopened nor commented on.
+the closed issue is neither reopened nor commented on. The one exception is an
+issue that a merge closed while some of its acceptance criteria were unmet: it
+was closed by mistake and is reopened once the maintainer approves.
 
 Reference real commands, files, and symbols. Security-sensitive reports follow
 [public writing](https://github.com/taxiway-sh/taxiway/blob/main/.agents/skills/taxiway-security/SKILL.md#public-writing).

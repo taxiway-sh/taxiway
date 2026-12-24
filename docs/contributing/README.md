@@ -18,7 +18,8 @@ How to set up, build, test, and track work on Taxiway.
 ## At a glance
 
 - Changes land through pull requests; a PR may close one or several issues
-  (`Fixes #NN`).
+  (`Fixes #NN`, or `Refs #NN` when
+  [some criteria stay open](issues.md#pull-request-labels)).
 - Commit messages follow [Conventional Commits](development.md#commit-messages).
 - Open issues through the
   [issue templates](https://github.com/taxiway-sh/taxiway/issues/new/choose);
