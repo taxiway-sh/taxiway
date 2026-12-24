@@ -52,7 +52,9 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
 **Adapter**
 
 - `orchestrators/<name>/manifest.yaml`: name, description, `docs_url`,
-  supported agents and settings (defaults, examples, phases).
+  supported agents and settings (defaults, examples, phases), and
+  `force_drops_workspace` when a confirmed `start --force` deletes the
+  workspace repository.
 - `orchestrators/<name>/install.sh`, `verify.sh`, `workspace.sh`, `start.sh`,
   `doctor.sh`, and `stop.sh` when the adapter starts services; shared helpers
   in `orchestrators/<name>/lib.sh`.

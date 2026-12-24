@@ -29,12 +29,24 @@ gastown_wait_for_free_port() {
     done
 }
 
-# gastown_refuse_unfinished_replacement <hq> fails when a replacement of the HQ
-# was killed halfway: the former HQ is then beside it, and must not be lost.
+# gastown_print_restore <hq> prints how to put back an HQ that was set aside. The
+# partial HQ must go first: mv would move the former one inside it.
+gastown_print_restore() {
+    printf '       To put it back, run in the lab:\n' >&2
+    printf '         rm -rf %q\n         mv %q %q\n' "$1" "$1.previous" "$1" >&2
+}
+
+# gastown_refuse_unfinished_replacement <hq> <marker> fails when a replacement of
+# the HQ was killed halfway: the former HQ is then beside it.
 gastown_refuse_unfinished_replacement() {
-    local hq="$1"
+    local hq="$1" marker="$2"
     [[ -e "$hq.previous" ]] || return 0
     printf 'ERROR: an earlier start --force was interrupted and left the former HQ at %s.\n' "$hq.previous" >&2
-    printf '       Nothing was changed. In the lab, move it back to %s, or delete it.\n' "$hq" >&2
+    if [[ -f "$marker" ]]; then
+        printf '       The HQ at %s is complete. To finish deleting the former one, run in the lab:\n' "$hq" >&2
+        printf '         rm -rf %q\n' "$hq.previous" >&2
+    else
+        gastown_print_restore "$hq"
+    fi
     return 1
 }

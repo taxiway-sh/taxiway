@@ -353,10 +353,11 @@ restore_hq() {
         # mv would move it inside a directory that still exists.
         if [[ ! -e "$HQ_DIR" ]] && mv "$HQ_DIR.previous" "$HQ_DIR"; then
             echo "ERROR: could not create a new HQ; the previous HQ is back at $HQ_DIR" >&2
+            printf '       Its services are stopped. To start them again: taxiway start %s\n' "${TAXIWAY_LAB:-<lab>}" >&2
         else
             echo "ERROR: could not create a new HQ; the previous HQ is at $HQ_DIR.previous" >&2
+            gastown_print_restore "$HQ_DIR"
         fi
-        printf '       Its services are stopped. To start them again: taxiway start %s\n' "${TAXIWAY_LAB:-<lab>}" >&2
     fi
     exit "$status"
 }
@@ -374,7 +375,7 @@ require_litellm_env
 if [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
     echo "HQ already initialized at $HQ_DIR"
 else
-    gastown_refuse_unfinished_replacement "$HQ_DIR"
+    gastown_refuse_unfinished_replacement "$HQ_DIR" "$MARKER"
     replacing=false
     if [[ "$FORCE" == "true" && -d "$HQ_DIR" ]]; then
         set_hq_aside

@@ -355,3 +355,12 @@ func TestValidateLabName_MaxLength(t *testing.T) {
 	require.NoError(t, ValidateLabName(strings.Repeat("a", 48)))
 	require.EqualError(t, ValidateLabName(strings.Repeat("a", 49)), "invalid lab name: must be 48 characters or fewer")
 }
+
+// Only Gas Town keeps the workspace repository inside what start --force deletes.
+func TestForceDropsWorkspaceIsDeclaredByGastownOnly(t *testing.T) {
+	for orch, want := range map[string]bool{"gastown": true, "gascity": false, "codex": false, "claude-code": false} {
+		manifest, err := LoadOrchManifest(filepath.Join("..", ".."), orch)
+		require.NoError(t, err)
+		require.Equal(t, want, manifest.ForceDropsWorkspace, orch)
+	}
+}

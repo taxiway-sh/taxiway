@@ -231,9 +231,17 @@ To run the start phase again without deleting anything:
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 			if force && yes {
-				// A new HQ or city needs these phases again. If this command
-				// fails, the next "taxiway up" must not find them done.
-				for _, phase := range []phases.Phase{phases.PhaseWorkspace, phases.PhaseStart} {
+				// If this command fails, the next "taxiway up" must not find
+				// done what the deletion undid.
+				undone := []phases.Phase{phases.PhaseStart}
+				manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
+				if err != nil {
+					return err
+				}
+				if manifest != nil && manifest.ForceDropsWorkspace {
+					undone = append(undone, phases.PhaseWorkspace)
+				}
+				for _, phase := range undone {
 					if err := phases.Clear(stateDir, id, phase); err != nil {
 						return err
 					}

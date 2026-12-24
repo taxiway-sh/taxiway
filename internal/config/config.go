@@ -295,6 +295,9 @@ type OrchManifest struct {
 	Agents      []string       `yaml:"agents,omitempty"`
 	Shell       *ShellManifest `yaml:"shell,omitempty"`
 	Settings    []OrchSetting  `yaml:"settings,omitempty"`
+	// ForceDropsWorkspace says that a confirmed "start --force" deletes the
+	// workspace repository too, so the workspace phase has to run again.
+	ForceDropsWorkspace bool `yaml:"force_drops_workspace,omitempty"`
 }
 
 // AgentManifest represents agents/<agent>/manifest.yaml.

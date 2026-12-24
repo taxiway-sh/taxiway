@@ -756,20 +756,22 @@ func TestStartPhaseDeletionEnvironment(t *testing.T) {
 func TestStart_ConfirmedForceRunsThePhasesAgain(t *testing.T) {
 	for _, test := range []struct {
 		name            string
+		manifest        string
 		args            []string
 		exitCode        int
 		workspace, done bool
 	}{
-		{"refused without --yes", []string{"--force"}, 1, true, true},
-		{"confirmed, then failed", []string{"--force", "--yes"}, 1, false, false},
-		{"confirmed", []string{"--force", "--yes"}, 0, false, true},
-		{"--yes alone", []string{"--yes"}, 0, true, true},
+		{"refused without --yes", "force_drops_workspace: true", []string{"--force"}, 1, true, true},
+		{"confirmed, then failed", "force_drops_workspace: true", []string{"--force", "--yes"}, 1, false, false},
+		{"confirmed", "force_drops_workspace: true", []string{"--force", "--yes"}, 0, false, true},
+		{"--yes alone", "force_drops_workspace: true", []string{"--yes"}, 0, true, true},
+		{"repository kept, then failed", "name: gascity", []string{"--force", "--yes"}, 1, true, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
-			createAliasLab(t, state, "gastown")
+			id := createAliasLab(t, state, "gastown")
+			require.NoError(t, os.WriteFile(filepath.Join(state.RepoDir, "orchestrators", "gastown", "manifest.yaml"), []byte(test.manifest+"\n"), 0o644))
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-			id := idName("gastown")
 			require.NoError(t, phases.Mark(stateDir, id, phases.PhaseWorkspace))
 			require.NoError(t, phases.Mark(stateDir, id, phases.PhaseStart))
 			mock.ExecResponder = func(string, driver.ExecRequest) driver.MockExecResponse {

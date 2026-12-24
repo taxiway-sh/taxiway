@@ -107,7 +107,7 @@ install_town_settings() {
 
 # Initialisation paresseuse du HQ (workspace tourne AVANT start dans le pipeline)
 if [[ ! -f "$MARKER" ]]; then
-    gastown_refuse_unfinished_replacement "$HQ_DIR"
+    gastown_refuse_unfinished_replacement "$HQ_DIR" "$MARKER"
     echo "Initializing gastown HQ at $HQ_DIR (lazy init from workspace phase)"
     mkdir -p "$HQ_DIR"
     prepare_beads_dir

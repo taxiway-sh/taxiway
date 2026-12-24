@@ -105,7 +105,7 @@ mail. Without `--yes`, the command lists the Git work it would delete and stops.
 The command stops the services of the HQ first, and keeps the HQ if they do not
 stop. It then sets the HQ aside in `/lab/work/gt.previous` until the new one
 exists: if `gt install` fails, the previous HQ comes back, with its services
-stopped.
+stopped. If the lab is stopped halfway, the next command prints how to finish.
 
 The new HQ has no rig. With a repository, add it back afterwards:
 

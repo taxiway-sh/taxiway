@@ -3,6 +3,7 @@ description: Gas Town HQ + workspace shell
 docs_url: https://github.com/gastownhall/gastown
 agents:
   - claude-code
+force_drops_workspace: true
 settings:
   - name: version
     description: Gastown release version/tag to install

@@ -124,6 +124,7 @@ case "${1:-}" in
     ;;
   install)
     mkdir -p "$2/mayor"
+    if [[ "${GT_INSTALL_INTERRUPTED:-}" == 1 ]]; then kill -TERM "$PPID"; fi
     exit "${GT_INSTALL_STATUS:-0}"
     ;;
 esac
@@ -334,8 +335,12 @@ wait "$listener" 2>/dev/null || true
 _expect_kept "puts the HQ back when the new one cannot be created" "the previous HQ is back" GT_INSTALL_STATUS=1
 if [[ ! -e "$force_hq.previous" ]]; then _pass "leaves no copy behind"; else _fail "leaves no copy behind"; fi
 
+_expect_kept "puts the HQ back when the creation is interrupted" "the previous HQ is back" GT_INSTALL_INTERRUPTED=1
+
 mkdir "$force_hq.previous"
-_expect_kept "does not overwrite an HQ set aside earlier" "$force_hq.previous"
+_expect_kept "does not overwrite an HQ set aside earlier" "is complete. To finish deleting the former one"
+_assert_contains "says how to delete the former HQ" "$force_output" "rm -rf $force_hq.previous"
+_assert_not_contains "does not say to replace a complete HQ" "$force_output" "mv "
 _assert_not_contains "stops nothing in that case" "$(cat "$tmp/force-gt.log")" "gt down"
 rmdir "$force_hq.previous"
 
