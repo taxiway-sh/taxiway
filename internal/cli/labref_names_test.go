@@ -33,6 +33,7 @@ func TestNewLabNameMustNotClash(t *testing.T) {
 		} {
 			t.Run(command+" "+name, func(t *testing.T) {
 				root, state, _, stdout, stderr := buildAliasTestRoot(t)
+				root.AddCommand(newPrepareCmd(state))
 				createNamedLab(t, state, "my_lab")
 
 				_, _, err := execAlias(t, root, stdout, stderr, command, name, "--type", "codex")
@@ -75,6 +76,8 @@ func TestDamagedLabDoesNotBlockTheOthers(t *testing.T) {
 
 	_, err := labRefToCreate(context.Background(), state, "new", "codex")
 	require.NoError(t, err)
+	_, err = labRefToCreate(context.Background(), state, "Damaged", "codex")
+	require.ErrorContains(t, err, `"damaged"`)
 	_, _, err = execAlias(t, root, stdout, stderr, "rm", "--yes", "good")
 	require.NoError(t, err)
 }
@@ -87,6 +90,47 @@ func TestExistingLabIsFoundByItsPrefixedName(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "demo", ref.Lab)
+}
+
+func TestLabThatLostItsRefStillClashes(t *testing.T) {
+	_, state, _, _, _ := buildAliasTestRoot(t)
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	require.NoError(t, config.EnsureCreatedAt(stateDir, "my_lab"))
+
+	_, err := labRefToCreate(context.Background(), state, "my-lab", "codex")
+
+	require.ErrorContains(t, err, `lab "my_lab" would share its gateway`)
+}
+
+func TestLabRenamedByItsPrefixGetsItsNameBack(t *testing.T) {
+	_, state, _, _, _ := buildAliasTestRoot(t)
+	createNamedLab(t, state, "taxiway-demo")
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+
+	// Created under this name: its directories are in taxiway-demo.
+	require.NoError(t, os.MkdirAll(filepath.Join(stateDir, "taxiway-demo", "git"), 0o755))
+	ref, err := labRefToCreate(context.Background(), state, "demo", "codex")
+	require.NoError(t, err)
+	require.Equal(t, "taxiway-demo", ref.Lab)
+
+	// Created as demo, then renamed.
+	require.NoError(t, os.MkdirAll(filepath.Join(stateDir, "demo", "git"), 0o755))
+	ref, err = labRefToCreate(context.Background(), state, "taxiway-demo", "codex")
+	require.NoError(t, err)
+	require.Equal(t, "demo", ref.Lab)
+}
+
+func TestRecordingsAreFoundByThePrefixedName(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	root.AddCommand(newRecordCmd(state))
+	createNamedLab(t, state, "demo")
+	store := recording.NewStore(config.StateDir(state.Flags.StateDir, state.RepoDir), "demo")
+	require.NoError(t, store.Save(recording.Index{Sessions: []recording.Session{{ID: "one", Name: "kept", State: recording.StateStopped}}}))
+
+	out, _, err := execAlias(t, root, stdout, stderr, "record", "list", "taxiway-demo")
+
+	require.NoError(t, err)
+	require.Contains(t, out, "kept")
 }
 
 // Written by hand, so that the test does not depend on the disk ignoring case.
@@ -103,6 +147,7 @@ func TestStateOfAnotherLabIsRefused(t *testing.T) {
 		{"rm", "--yes", "mylab"},
 		{"up", "mylab", "--type", "codex"},
 		{"reset", "--yes", "mylab"},
+		{"record", "list", "mylab"},
 		{"record", "rm", "mylab", "--name", "kept"},
 	} {
 		_, _, err := execAlias(t, root, stdout, stderr, args...)

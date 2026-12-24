@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -56,6 +57,7 @@ func labRefToCreate(ctx context.Context, state *RootState, lab, orchType string)
 		return config.LabRef{}, err
 	}
 	id := idName(lab)
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	existing, ok, err := state.Driver.ReadLabRef(ctx, id)
 	if err != nil {
 		return config.LabRef{}, fmt.Errorf("read lab ref for %s: %w", id, err)
@@ -65,19 +67,55 @@ func labRefToCreate(ctx context.Context, state *RootState, lab, orchType string)
 			return config.LabRef{}, err
 		}
 		if existing.Lab != "" {
-			ref.Lab = existing.Lab
+			ref.Lab = nameAtCreation(stateDir, existing.Lab)
 		}
 		return ref, nil
 	}
 	if err := config.ValidateNewLabName(lab); err != nil {
 		return config.LabRef{}, err
 	}
-	for _, other := range readableLabRefs(config.StateDir(state.Flags.StateDir, state.RepoDir)) {
-		if labLiteLLMSlug(other.Lab) == labLiteLLMSlug(lab) {
-			return config.LabRef{}, fmt.Errorf("lab %q cannot be created: lab %q would share its gateway, because names that differ only by case, dashes or underscores give the same one; choose another name", lab, other.Lab)
+	for _, other := range existingLabNames(stateDir) {
+		if other != lab && labLiteLLMSlug(other) == labLiteLLMSlug(lab) {
+			return config.LabRef{}, fmt.Errorf("lab %q cannot be created: lab %q would share its gateway, because names that differ only by case, dashes or underscores give the same one; choose another name", lab, other)
 		}
 	}
 	return ref, nil
+}
+
+// nameAtCreation returns the name whose directories the lab mounts. "up
+// taxiway-demo" used to rename the lab "demo" in its ref.json, while its
+// container kept the directories of "demo".
+func nameAtCreation(stateDir, recorded string) string {
+	short := config.LabDirOf(recorded)
+	if info, err := os.Stat(filepath.Join(stateDir, short, "git")); err == nil && info.IsDir() {
+		return short
+	}
+	return recorded
+}
+
+// existingLabNames returns every lab of the state directory. A lab whose ref.json
+// is lost or damaged is known by its directory.
+func existingLabNames(stateDir string) []string {
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() || config.LabDirOf(name) != name {
+			continue
+		}
+		ref, ok, err := config.ReadLabRef(stateDir, name)
+		if err == nil && ok && ref.Lab != "" {
+			names = append(names, ref.Lab)
+			continue
+		}
+		if _, statErr := os.Stat(config.CreatedAtPath(stateDir, name)); err != nil || statErr == nil {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 // readableLabRefs returns the labs that have a valid ref.json. A damaged lab must
