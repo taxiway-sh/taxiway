@@ -74,9 +74,9 @@ The installer extracts archives without restoring their stored owner/group.
 These jobs do not cover that: none installs as root, and only root can restore
 another owner. `tests/scripts/test_standalone_install.sh` does, with an archive
 that has a foreign owner/group, for the source and the rendered release
-installer; CI also runs it as root. Published archive metadata is normalized to
-`root:root` rather than the CI runner's identity; inspect the snapshot archives
-as described in the [release recipe](release-qualification.md).
+installer; CI also runs it as root. Releases after v0.4.0 store `root:root` in
+their archives; v0.4.0 and earlier store the CI runner's identity. Inspect the
+snapshot archives as described in the [release recipe](release-qualification.md).
 
 ## Installation runners
 
