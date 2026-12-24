@@ -92,6 +92,10 @@ case "${1:-}" in
         touch "${GT_DAEMON_STARTED_FILE:-$GT_LOG.daemon-started}"
         exit 0
         ;;
+      stop)
+        rm -f "${GT_DAEMON_STARTED_FILE:-$GT_LOG.daemon-started}"
+        exit 0
+        ;;
       logs)
         if [[ -f "${GT_DAEMON_STARTED_FILE:-$GT_LOG.daemon-started}" ]]; then
           printf '%s\n' "${GT_DAEMON_LOGS_OUTPUT:-daemon logs}"
@@ -272,9 +276,9 @@ for role in ("boot", "crew", "deacon", "dog", "mayor", "polecat", "refinery", "w
     assert agent["command"] == "/lab/orchestrators/gastown/launch-agent.sh", role
     assert agent["args"] == [hq, "claude", "--model", model, "--dangerously-skip-permissions"], (role, agent["args"])
     assert agent["process_names"] == ["claude", "node"], role
-default = "claude-sonnet" if routing == "budget" else "claude-code-litellm"
-assert settings["default_agent"] == default, settings["default_agent"]
-assert settings["default_agent"] in registry
+# What Gas Town falls back to must stay behind the gateway.
+assert settings["default_agent"] == "claude-code-litellm", settings["default_agent"]
+assert "claude-code-litellm" in registry
 if routing == "budget":
     assert settings["role_effort"]["boot"] == "low"
 PY
@@ -284,12 +288,25 @@ _expect_routing() {
   if _check_routing "$2"; then _pass "$1"; else _fail "$1"; fi
 }
 
+_start_profile_hq
+_expect_routing "without a profile, every role has the single model" single
+
+: > "$gt_log"
 _start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$profile_dir"
 _expect_routing "the budget profile chooses the model of each role" budget
-_start_profile_hq
-_expect_routing "a later start keeps the routing of the profile" budget
+_assert_order "a running daemon restarts to know the new agents" "$(cat "$gt_log")" "gt daemon stop" "gt daemon start"
+
+: > "$gt_log"
 _start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$profile_dir"
 _expect_routing "installing the profile again gives the same routing" budget
+_assert_not_contains "the daemon keeps running when nothing changed" "$(cat "$gt_log")" "gt daemon stop"
+
+: > "$gt_log"
+_start_profile_hq
+_expect_routing "a start without the profile goes back to the single model" single
+_assert_contains "the daemon restarts after that too" "$(cat "$gt_log")" "gt daemon stop"
+
+_start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$profile_dir"
 _start_profile_hq TAXIWAY_ORCH_PROFILE_CLEAR=true
 _expect_routing "removing the profile restores the single model" single
 

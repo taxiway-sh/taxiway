@@ -276,29 +276,23 @@ func TestGastownBudgetProfileIsValidTownSettings(t *testing.T) {
 	require.Equal(t, "claude-sonnet", settings["default_agent"])
 }
 
-func TestGastownTownSettingsInstalledOnlyFromProfile(t *testing.T) {
-	for _, scriptName := range []string{"workspace.sh", "start.sh"} {
-		content, err := os.ReadFile(filepath.Join("..", "..", "orchestrators", "gastown", scriptName))
+// Until start routes them through the gateway, the settings of a profile name
+// agents that a running Gas Town would start with its own Claude command.
+func TestGastownTownSettingsInstalledOnlyByStart(t *testing.T) {
+	read := func(name string) string {
+		content, err := os.ReadFile(filepath.Join("..", "..", "orchestrators", "gastown", name))
 		require.NoError(t, err)
-		script := string(content)
-		require.Contains(t, script, `TAXIWAY_ORCH_PROFILE_DIR`)
-		require.Contains(t, script, `TAXIWAY_ORCH_PROFILE_CLEAR`)
-		require.NotContains(t, script, `SCRIPT_DIR`)
-		require.NotContains(t, script, `orchestrators/gastown/settings/config.json`)
+		return string(content)
 	}
 
-	content, err := os.ReadFile(filepath.Join("..", "..", "orchestrators", "gastown", "workspace.sh"))
-	require.NoError(t, err)
-	workspaceScript := string(content)
-	require.Contains(t, workspaceScript, `$TAXIWAY_ORCH_PROFILE_DIR/settings/config.json`)
-	require.Contains(t, workspaceScript, `$HQ_DIR/settings/config.json`)
+	require.NotContains(t, read("workspace.sh"), "settings/config.json")
 
-	content, err = os.ReadFile(filepath.Join("..", "..", "orchestrators", "gastown", "start.sh"))
-	require.NoError(t, err)
-	startScript := string(content)
+	startScript := read("start.sh")
+	require.Contains(t, startScript, `TAXIWAY_ORCH_PROFILE_CLEAR`)
 	require.Contains(t, startScript, `for file in config.json agents.json`)
 	require.Contains(t, startScript, `${TAXIWAY_ORCH_PROFILE_DIR:-}/settings/$file`)
 	require.Contains(t, startScript, `$HQ_DIR/settings/$file`)
+	require.NotContains(t, startScript, `orchestrators/gastown/settings/config.json`)
 }
 
 func TestGastownStartConfiguresLiteLLMClaudeCodeAgent(t *testing.T) {

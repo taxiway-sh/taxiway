@@ -219,7 +219,7 @@ func newStartCmd(state *RootState) *cobra.Command {
 			if err := preparePortForward(ctx, state, ref, env); err != nil {
 				return err
 			}
-			if err := prepareOrchestratorProfileRuntime(ctx, state, ref, env, false); err != nil {
+			if err := prepareOrchestratorProfileRuntime(state, ref, env, false); err != nil {
 				return err
 			}
 			if err := execScriptWithRef(ctx, state, ref, script, env); err != nil {

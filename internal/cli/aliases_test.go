@@ -741,9 +741,7 @@ func TestStart_InstallsTheProfileOfTheLab(t *testing.T) {
 	}
 	require.NotNil(t, startEnv)
 	require.Equal(t, "budget", startEnv["TAXIWAY_ORCH_PROFILE_NAME"])
-	require.Equal(t, labOrchestratorProfileDir, startEnv["TAXIWAY_ORCH_PROFILE_DIR"])
-	require.Len(t, mock.CopyLog, 1)
-	require.Equal(t, labOrchestratorProfileDir, mock.CopyLog[0].Dst)
+	require.Equal(t, "/lab/orchestrators/gastown/profiles/budget", startEnv["TAXIWAY_ORCH_PROFILE_DIR"])
 }
 
 func TestStart_MissingScript(t *testing.T) {

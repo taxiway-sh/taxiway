@@ -986,7 +986,7 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		if script == "" {
 			return nil // no workspace.sh = skip silently
 		}
-		if err := prepareOrchestratorProfileRuntime(ctx, state, ref, baseEnv, clearProfile); err != nil {
+		if err := prepareOrchestratorProfileRuntime(state, ref, baseEnv, clearProfile); err != nil {
 			return err
 		}
 		if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
@@ -1005,7 +1005,7 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		if err := preparePortForward(ctx, state, ref, baseEnv); err != nil {
 			return err
 		}
-		if err := prepareOrchestratorProfileRuntime(ctx, state, ref, baseEnv, clearProfile); err != nil {
+		if err := prepareOrchestratorProfileRuntime(state, ref, baseEnv, clearProfile); err != nil {
 			return err
 		}
 		return execScriptWithRef(ctx, state, ref, script, baseEnv)

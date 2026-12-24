@@ -46,10 +46,10 @@ func TestApplyProfileSelectionPersistsExistingLab(t *testing.T) {
 	require.Equal(t, "budget", got.OrchestratorProfile.Name)
 }
 
-func TestPrepareOrchestratorProfileRuntimeCopiesProfileAndInjectsEnv(t *testing.T) {
+func TestPrepareOrchestratorProfileRuntimePointsToTheMountedProfile(t *testing.T) {
 	stateDir := t.TempDir()
 	repoDir := t.TempDir()
-	profileDir := addOrchestratorProfileDir(t, repoDir, "gastown", "budget")
+	addOrchestratorProfileDir(t, repoDir, "gastown", "budget")
 	mock := driver.NewMockDriver(stateDir)
 	state := &RootState{RepoDir: repoDir, Flags: GlobalFlags{StateDir: stateDir}, Driver: mock}
 	ref := config.LabRef{
@@ -62,21 +62,19 @@ func TestPrepareOrchestratorProfileRuntimeCopiesProfileAndInjectsEnv(t *testing.
 	}
 	env := map[string]string{}
 
-	err := prepareOrchestratorProfileRuntime(context.Background(), state, ref, env, false)
+	err := prepareOrchestratorProfileRuntime(state, ref, env, false)
 
 	require.NoError(t, err)
 	require.Equal(t, "budget", env["TAXIWAY_ORCH_PROFILE_NAME"])
-	require.Equal(t, "/lab/orchestrator-profile", env["TAXIWAY_ORCH_PROFILE_DIR"])
-	require.Len(t, mock.CopyLog, 1)
-	require.Equal(t, profileDir, mock.CopyLog[0].Src)
-	require.Equal(t, "/lab/orchestrator-profile", mock.CopyLog[0].Dst)
+	require.Equal(t, "/lab/orchestrators/gastown/profiles/budget", env["TAXIWAY_ORCH_PROFILE_DIR"])
+	require.Empty(t, mock.CopyLog, "the adapter's directory is mounted in the lab")
 }
 
 func TestPrepareOrchestratorProfileRuntimeClearOnlyInjectsClearEnv(t *testing.T) {
 	state := &RootState{RepoDir: t.TempDir(), Driver: driver.NewMockDriver(t.TempDir())}
 	env := map[string]string{}
 
-	err := prepareOrchestratorProfileRuntime(context.Background(), state, config.LabRef{Lab: "gastown"}, env, true)
+	err := prepareOrchestratorProfileRuntime(state, config.LabRef{Lab: "gastown"}, env, true)
 
 	require.NoError(t, err)
 	require.Equal(t, "true", env["TAXIWAY_ORCH_PROFILE_CLEAR"])

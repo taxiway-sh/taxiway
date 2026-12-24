@@ -25,7 +25,10 @@ runtime routing keys needed for LiteLLM:
   LiteLLM base URL and authentication headers. The Claude agents of a profile
   move there from `settings/config.json` and use the same launcher.
 - `settings/config.json` sets `default_agent` and known `role_agents` to that
-  preset, except where the profile names one of its own Claude agents.
+  preset, except the roles for which the profile names one of its Claude agents.
+
+When these files change, Taxiway restarts the Gas Town daemon, which reads
+`agents.json` only once.
 
 The preset launches Claude through `orchestrators/gastown/launch-agent.sh`.
 Before each launch, the launcher calls the Claude workspace-trust hook to trust
@@ -58,7 +61,9 @@ taxiway up mylab --type gastown --profile budget
 ```
 
 With this profile, the `model` setting no longer applies to any role. Sonnet and
-Haiku are the versions that the lab's gateway uses by default. Agents that are
+Haiku are the versions that the lab's gateway uses by default. Each start copies
+the profile's settings again, over changes made to `settings/config.json` in the
+lab. Agents that are
 already running keep their model until they are started again.
 
 ## Settings

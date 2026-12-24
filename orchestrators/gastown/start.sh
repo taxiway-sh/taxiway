@@ -92,6 +92,7 @@ configure_litellm_town_settings() {
     GASTOWN_SETTINGS_DIR="$HQ_DIR/settings" \
     GASTOWN_LITELLM_AGENT="$GASTOWN_LITELLM_AGENT" \
     GASTOWN_MODEL="$GASTOWN_MODEL" \
+    GASTOWN_PROFILE_CONFIG="${TAXIWAY_ORCH_PROFILE_DIR:+$TAXIWAY_ORCH_PROFILE_DIR/settings/config.json}" \
     TAXIWAY_LITELLM_BASE_URL="$TAXIWAY_LITELLM_BASE_URL" \
     TAXIWAY_LITELLM_API_KEY="$TAXIWAY_LITELLM_API_KEY" \
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-1}" \
@@ -176,23 +177,47 @@ agents[agent_name] = {
 agent_registry["agents"] = agents
 
 
+# Without a profile, a role that still names one of its agents comes from a
+# profile removed since.
+profile_config = os.environ["GASTOWN_PROFILE_CONFIG"]
+has_profile = bool(profile_config) and os.path.isfile(profile_config)
+
+
 def routed(name):
-    # A later start finds the agents an earlier one moved. Any other agent would
-    # bypass the gateway.
+    # Any agent that does not use the launcher would bypass the gateway.
+    if not has_profile:
+        return agent_name
     agent = agents.get(name) if isinstance(name, str) else None
     return name if isinstance(agent, dict) and agent.get("command") == launcher else agent_name
 
 
-town_settings["default_agent"] = routed(town_settings.get("default_agent"))
+default_role_agent = routed(town_settings.get("default_agent"))
+# Gas Town falls back to default_agent when it does not know a role's agent. The
+# preset is always in agents.json, so a fallback stays behind the gateway.
+town_settings["default_agent"] = agent_name
 role_agents = town_settings.get("role_agents")
 if not isinstance(role_agents, dict):
     role_agents = {}
 for role in ("boot", "crew", "deacon", "dog", "mayor", "polecat", "refinery", "witness"):
-    role_agents[role] = routed(role_agents.get(role))
+    role_agents[role] = routed(role_agents[role]) if role in role_agents else default_role_agent
 town_settings["role_agents"] = role_agents
 write_json(agents_path, agent_registry)
 write_json(config_path, town_settings)
 PY
+}
+
+town_settings_checksum() {
+    { cat "$HQ_DIR/settings/config.json" "$HQ_DIR/settings/agents.json" 2>/dev/null || true; } | cksum
+}
+
+# Gas Town's daemon reads agents.json once. With an old copy, it does not find the
+# agents that config.json now names, and starts them with its own Claude command,
+# outside the gateway.
+restart_daemon_after_settings_change() {
+    [[ "$(town_settings_checksum)" != "$1" ]] || return 0
+    gastown_daemon_is_running || return 0
+    echo "Agent settings changed: restarting the Gas Town daemon"
+    gt daemon stop
 }
 
 start_dashboard() {
@@ -353,10 +378,12 @@ else
     touch "$MARKER"
     echo "HQ initialized at $HQ_DIR"
 fi
+settings_before="$(town_settings_checksum)"
 install_town_settings
 configure_litellm_town_settings
 
 cd "$HQ_DIR"
+restart_daemon_after_settings_change "$settings_before"
 rm -f "$HQ_DIR/.claude/settings.json"
 start_gastown
 if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
