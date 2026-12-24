@@ -21,16 +21,32 @@ func randomSuffix() string {
 	return hex.EncodeToString(b)
 }
 
-func readExistingLabEnvFile(ctx context.Context, d driver.Driver, ref config.LabRef) (string, error) {
-	var stdout bytes.Buffer
-	_, err := d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{
-		Argv:   []string{"/bin/sh", "-c", `cat "$HOME/.config/taxiway/env" 2>/dev/null || true`},
+// runLabCommand runs a shell command in the lab and returns its output. Drivers
+// report a failing command through ExitCode with a nil error, so check both.
+func runLabCommand(ctx context.Context, d driver.Driver, id, command string) (string, error) {
+	var stdout, stderr bytes.Buffer
+	res, err := d.Exec(ctx, id, driver.ExecRequest{
+		Argv:   []string{"/bin/sh", "-c", command},
 		Stdout: &stdout,
+		Stderr: &stderr,
 	})
+	if err != nil {
+		return "", err
+	}
+	if res.ExitCode != 0 {
+		return "", fmt.Errorf("command exited with code %d: %s", res.ExitCode, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.String(), nil
+}
+
+func readExistingLabEnvFile(ctx context.Context, d driver.Driver, ref config.LabRef) (string, error) {
+	// The caller writes the file back: an unreadable one must not pass for empty.
+	existing, err := runLabCommand(ctx, d, idName(ref.Lab),
+		`if [ -e "$HOME/.config/taxiway/env" ]; then cat "$HOME/.config/taxiway/env"; fi`)
 	if err != nil {
 		return "", fmt.Errorf("read existing env file failed: %w", err)
 	}
-	return stdout.String(), nil
+	return existing, nil
 }
 
 func renderManagedEnvBlock(owner, scope string, env map[string]string) string {
@@ -102,9 +118,7 @@ func writeAndCopyEnvContentWithLabel(ctx context.Context, d driver.Driver, ref c
 		`mkdir -p "$HOME/.config/taxiway" && chmod 700 "$HOME/.config/taxiway" && mv %s "$HOME/.config/taxiway/env" && chmod 600 "$HOME/.config/taxiway/env"`,
 		shellQuotePath(remoteTmp),
 	)
-	if _, err := d.Exec(ctx, id, driver.ExecRequest{
-		Argv: []string{"/bin/sh", "-c", moveCmd},
-	}); err != nil {
+	if _, err := runLabCommand(ctx, d, id, moveCmd); err != nil {
 		return fmt.Errorf("%s: install env file failed: %w", label, err)
 	}
 

@@ -329,9 +329,7 @@ func copyAgentAuthCredentialFile(ctx context.Context, d driver.Driver, ref confi
 			mode, shellQuotePath(cred.LabPath),
 		)
 	}
-	if _, err := d.Exec(ctx, id, driver.ExecRequest{
-		Argv: []string{"/bin/sh", "-c", installCmd},
-	}); err != nil {
+	if _, err := runLabCommand(ctx, d, id, installCmd); err != nil {
 		return fmt.Errorf("install lab credential failed: %w", err)
 	}
 	return nil
