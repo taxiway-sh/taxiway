@@ -208,3 +208,20 @@ func TestUpRejectsAnUnknownFromPhaseBeforeSavingAnything(t *testing.T) {
 	}
 	require.Empty(t, mock.ExecLog)
 }
+
+// On Linux os.Getwd already fails in a deleted directory, so the cases above
+// reach this comparison only on macOS.
+func TestSameDirectory(t *testing.T) {
+	tmp := t.TempDir()
+	current := filepath.Join(tmp, "current")
+	other := filepath.Join(tmp, "other")
+	link := filepath.Join(tmp, "link")
+	require.NoError(t, os.Mkdir(current, 0o700))
+	require.NoError(t, os.Mkdir(other, 0o700))
+	require.NoError(t, os.Symlink(current, link))
+
+	require.NoError(t, sameDirectory(current, current))
+	require.NoError(t, sameDirectory(link, current))
+	require.ErrorIs(t, sameDirectory(filepath.Join(tmp, "missing"), current), os.ErrNotExist)
+	require.ErrorContains(t, sameDirectory(other, current), "replaced by another directory")
+}
