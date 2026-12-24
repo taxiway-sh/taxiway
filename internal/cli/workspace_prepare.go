@@ -76,18 +76,37 @@ func prepareWorkspaceRepository(ctx context.Context, state *RootState, ref *conf
 		}
 	} else if err != nil {
 		return fmt.Errorf("inspect workspace bare repo: %w", err)
-	} else {
-		if err := runWorkspaceGit(ctx, hostBareRepo, "remote", "update", "--prune"); err != nil {
-			return fmt.Errorf("update workspace bare repo: %w", err)
-		}
+	} else if err := refreshWorkspaceBareRepo(ctx, hostBareRepo); err != nil {
+		return err
 	}
 
 	if ref.Workspace.Ref != "" {
-		if err := runWorkspaceGit(ctx, hostBareRepo, "fetch", "origin", ref.Workspace.Ref+":"+ref.Workspace.Ref); err != nil {
+		// A branch already in the bare repo is up to date, or holds lab pushes.
+		if err := runWorkspaceGit(ctx, hostBareRepo, "show-ref", "--verify", "--quiet", "refs/heads/"+ref.Workspace.Ref); err == nil {
+			return nil
+		}
+		if err := runWorkspaceGit(ctx, hostBareRepo, "fetch", "--refmap=", "origin", ref.Workspace.Ref+":"+ref.Workspace.Ref); err != nil {
 			return fmt.Errorf("fetch workspace ref into local remote: %w", err)
 		}
 	}
 
+	return nil
+}
+
+// refreshWorkspaceBareRepo brings source updates into the lab's origin. Agents
+// push their work to that same repository, so lab branches and tags are only
+// created or fast-forwarded, never deleted or rewound. The empty refmap keeps
+// Git from also applying the mirror's own forced refspec.
+func refreshWorkspaceBareRepo(ctx context.Context, bareRepo string) error {
+	if err := runWorkspaceGit(ctx, bareRepo, "fetch", "--refmap=", "--no-tags", "--prune", "origin", "+refs/*:refs/source/*"); err != nil {
+		return fmt.Errorf("update workspace bare repo: %w", err)
+	}
+	// The source is already fetched: what fails here is a ref that cannot be
+	// fast-forwarded because the lab moved it.
+	if err := runWorkspaceGit(ctx, bareRepo, "fetch", "--refmap=", "--no-tags", ".",
+		"refs/source/heads/*:refs/heads/*", "refs/source/tags/*:refs/tags/*"); err != nil {
+		fmt.Fprintf(os.Stderr, "WARN: kept the lab's version of refs that differ from the source repository:\n%v\n", err)
+	}
 	return nil
 }
 
