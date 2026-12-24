@@ -103,7 +103,10 @@ func TestPrepareListsAMarkedNoticeUntilItsModelsAreRecorded(t *testing.T) {
 }
 
 func TestPrepareAddsNoModelANoticeMayRetire(t *testing.T) {
-	const catalog = "models:\n  - name: gpt-5.5\n    provider: chatgpt\n    upstream: gpt-5.5\n    status: retired\n"
+	// A new model copies the route of an active one: without gpt-5.4, none could
+	// be added and every case would pass for that reason.
+	const catalog = "models:\n  - name: gpt-5.5\n    provider: chatgpt\n    upstream: gpt-5.5\n    status: retired\n" +
+		"  - name: gpt-5.4\n    provider: chatgpt\n    upstream: gpt-5.4\n    status: active\n"
 	for _, test := range []struct {
 		name, heading, text, mark string
 		added                     bool
