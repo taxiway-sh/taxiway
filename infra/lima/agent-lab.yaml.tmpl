@@ -13,8 +13,9 @@ memory: "8GiB"
 disk: "50GiB"
 
 # Lima installs rootless containerd, BuildKit and Stargz in the guest by default.
-# Labs use none of them, and the install is a large part of the first boot: it
-# downloads an archive, installs packages and opens six login sessions.
+# Labs use the Docker that bootstrap installs instead, and this install is a large
+# part of the first boot: it downloads an archive, installs packages and opens
+# several login sessions.
 containerd:
   system: false
   user: false

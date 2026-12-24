@@ -53,7 +53,8 @@ The template intentionally does not define a top-level Lima `users:` block, so
 Lima keeps its default host-user mapping.
 
 The template turns off the containerd that Lima installs in the guest by
-default, so a lab has no `nerdctl`, BuildKit or container runtime of its own.
+default, along with its `nerdctl` and BuildKit. The bootstrap phase installs
+Docker, which labs use instead.
 
 ## Commands
 
