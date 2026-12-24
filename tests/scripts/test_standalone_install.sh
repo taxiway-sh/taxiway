@@ -179,6 +179,11 @@ else:
     (bindir / "tar").write_text('''#!/usr/bin/env python3
 import os, pathlib, subprocess, sys
 args = sys.argv[1:]
+# Only root can restore another owner, so for any other user the ownership
+# check below cannot fail: check the option too.
+assert "--no-same-owner" in args or any(
+    arg.startswith("-") and not arg.startswith("--") and "o" in arg for arg in args
+), "tar must be told not to restore ownership"
 subprocess.run([os.environ["INSTALL_OWNERSHIP_REAL_TAR"], *args], check=True)
 destination = pathlib.Path(args[args.index("-C") + 1])
 for path in destination.rglob("*"):
