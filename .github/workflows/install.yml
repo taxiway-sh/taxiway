@@ -217,14 +217,15 @@ jobs:
             limactl --debug list --format='{{.Name}} {{.Status}}'
             # Login sessions that block for 120 seconds each have stalled this
             # boot; systemd-logind's state is what tells why.
-            # One session, with time for a login that blocks.
+            # One session, with time for a login that blocks. The journal comes
+            # first: systemctl may hang on the same fault.
             timeout 180 limactl shell --tty=false --workdir=/ "taxiway-$LAB" -- sudo sh -c '
               set -x
+              journalctl --boot --no-pager --lines=200 -u systemd-logind -u dbus -u polkit
+              journalctl --boot --no-pager --lines=100 --grep=pam_systemd
               ps -eo etime,time,pcpu,stat,comm --sort=-pcpu | head -n 15
               systemctl list-jobs --no-pager
               systemctl status --no-pager --lines=0 systemd-logind dbus polkit
-              journalctl --boot --no-pager --lines=200 -u systemd-logind -u dbus -u polkit
-              journalctl --boot --no-pager --lines=100 --grep=pam_systemd
             '
             for log in "$HOME/.lima/taxiway-$LAB"/*.log; do
               test -f "$log" || continue
