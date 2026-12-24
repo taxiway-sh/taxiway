@@ -994,7 +994,11 @@ func initializeTaxiwayRuntime(state *RootState, w io.Writer, printAccess bool) (
 	if err := observabilityComposeCmd(state, observabilityStateDir(state), envPath, observabilityComposeFiles(state), "up", "-d").Run(); err != nil {
 		return taxiwayRuntimeInitResult{}, fmt.Errorf("docker compose up: %w", err)
 	}
-	if err := connectProxyToRouteNetworks(state, proxy.StateDir); err != nil {
+	// This network was just created: without it Langfuse cannot be reached.
+	if err := connectProxyToNetwork(state, runtime.DockerNetwork()); err != nil {
+		return taxiwayRuntimeInitResult{}, err
+	}
+	if _, err := connectProxyToRouteNetworks(state, proxy.StateDir); err != nil {
 		return taxiwayRuntimeInitResult{}, err
 	}
 	proxyConfigUpdated, err := ensureProxyConfigForState(state, labStateDir, proxy.StateDir)
@@ -1447,24 +1451,26 @@ func newRepairCmd(state *RootState) *cobra.Command {
 						if err := refreshProxyPublishedPort(state); err != nil {
 							return err
 						}
-						if err := connectProxyToRouteNetworks(state, proxy.StateDir); err != nil {
+						skipped, err := connectProxyToRouteNetworks(state, proxy.StateDir)
+						if err != nil {
 							return err
 						}
 						if err := reloadProxy(state); err != nil {
 							return err
 						}
 						proxyRepair.Container = "reloaded"
-						proxyRepair.Networks = "connected"
+						proxyRepair.Networks = proxyNetworksSummary(skipped)
 					default:
 						if proxyRuntimePortAvailable(proxy) || len(labRoutes) > 0 || len(proxyRoutes) > 0 {
 							if _, _, err := ensureProxyRunning(state, proxy.StateDir); err != nil {
 								return err
 							}
-							if err := connectProxyToRouteNetworks(state, proxy.StateDir); err != nil {
+							skipped, err := connectProxyToRouteNetworks(state, proxy.StateDir)
+							if err != nil {
 								return err
 							}
 							proxyRepair.Container = "restarted"
-							proxyRepair.Networks = "connected"
+							proxyRepair.Networks = proxyNetworksSummary(skipped)
 						} else {
 							proxyRepair.Container = "skipped (proxy is not initialized)"
 						}
@@ -1499,6 +1505,13 @@ type observabilityRepairResult struct {
 	Env    string
 	Stack  string
 	Routes string
+}
+
+func proxyNetworksSummary(skipped []string) string {
+	if len(skipped) == 0 {
+		return "connected"
+	}
+	return "partial (network missing for " + strings.Join(skipped, ", ") + ")"
 }
 
 func repairObservabilityStack(state *RootState) (observabilityRepairResult, error) {

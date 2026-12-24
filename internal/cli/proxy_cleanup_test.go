@@ -122,6 +122,7 @@ func TestConnectProxyToRouteNetworksMissingNetwork(t *testing.T) {
 	for _, detail := range []string{
 		"Error response from daemon: network gone_default not found",
 		"Error response from daemon: No such network: gone_default",
+		"WARNING: unrelated notice\nError response from daemon: network gone_default not found",
 	} {
 		t.Run(detail, func(t *testing.T) {
 			proxyDir := t.TempDir()
@@ -138,12 +139,14 @@ func TestConnectProxyToRouteNetworksMissingNetwork(t *testing.T) {
 			require.NoError(t, err)
 			writeFakeDocker(t, fmt.Sprintf(`#!/bin/sh
 printf '%%s\n' "$*" >> %q
-if [ "$1 $2" = 'network connect' ] && [ "$5" = gone_default ]; then echo %q >&2; exit 1; fi
+if [ "$1 $2" = 'network connect' ] && [ "$5" = gone_default ]; then printf '%%b\n' %q >&2; exit 1; fi
 if [ "$1 $2" = 'network connect' ] && [ "$5" = healthy_default ]; then exit 0; fi
 exit 2
 `, logPath, detail))
 			warnings := captureProxyNetworkWarnings(t, func() {
-				require.NoError(t, connectProxyToRouteNetworks(state, proxyDir))
+				skipped, err := connectProxyToRouteNetworks(state, proxyDir)
+				require.NoError(t, err)
+				require.Equal(t, []string{"lab:gone"}, skipped)
 			})
 			require.Contains(t, warnings, `Warning: proxy route "lab:gone"`)
 			require.Contains(t, warnings, "taxiway status")
@@ -173,7 +176,7 @@ func TestConnectProxyToRouteNetworksKeepsRealFailures(t *testing.T) {
 			require.NoError(t, err)
 			writeFakeDocker(t, fmt.Sprintf("#!/bin/sh\necho %q >&2\nexit 1\n", detail))
 			warnings := captureProxyNetworkWarnings(t, func() {
-				err := connectProxyToRouteNetworks(&RootState{}, proxyDir)
+				_, err := connectProxyToRouteNetworks(&RootState{}, proxyDir)
 				require.ErrorContains(t, err, detail)
 			})
 			require.Empty(t, warnings)
@@ -192,4 +195,71 @@ func captureProxyNetworkWarnings(t *testing.T, f func()) string {
 	data, err := os.ReadFile(file.Name())
 	require.NoError(t, err)
 	return string(data)
+}
+
+func TestRepairNamesRoutesWhoseNetworkIsMissing(t *testing.T) {
+	for _, running := range []bool{true, false} {
+		t.Run(fmt.Sprintf("running=%v", running), func(t *testing.T) {
+			tmp := t.TempDir()
+			proxyDir := filepath.Join(tmp, "proxy")
+			t.Setenv("TAXIWAY_CONTEXT", "dev")
+			t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
+			t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
+			t.Setenv("TAXIWAY_PROXY_DIR", proxyDir)
+			_, err := writeProxyRoutes(proxyDir, []proxyRoute{
+				{ID: "lab:gone", Kind: "lab", Host: "gone.localhost", Upstream: "gone:4000", Network: "gone_default"},
+				{ID: "lab:healthy", Kind: "lab", Host: "healthy.localhost", Upstream: "healthy:4000", Network: "healthy_default"},
+			})
+			require.NoError(t, err)
+			writeFakeDocker(t, fmt.Sprintf(`#!/bin/sh
+if [ "$1 $2" = 'network connect' ] && [ "$5" = gone_default ]; then
+  echo 'Error response from daemon: network gone_default not found' >&2; exit 1
+fi
+if [ "$1" = port ]; then echo '127.0.0.1:55124'; fi
+if [ "$1 $2" = 'inspect --format' ]; then %s; fi
+if [ "$1 $2" = 'container inspect' ]; then exit 1; fi
+exit 0
+`, map[bool]string{true: "echo running", false: "exit 1"}[running]))
+			root, state, stdout, _ := buildObserveTestRoot(t, tmp)
+			state.Flags.StateDir = filepath.Join(tmp, "labs")
+			root.SetArgs([]string{"repair"})
+			captureProxyNetworkWarnings(t, func() { require.NoError(t, root.Execute()) })
+			require.Contains(t, stdout.String(), "  Networks: partial (network missing for lab:gone)")
+		})
+	}
+}
+
+func TestInitFailsWithoutTheObservabilityNetwork(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TAXIWAY_CONTEXT", "dev")
+	t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
+	t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
+	t.Setenv("TAXIWAY_PROXY_DIR", filepath.Join(tmp, "proxy"))
+	writeFakeDocker(t, `#!/bin/sh
+case "$1 $2" in
+  "network connect") echo "Error response from daemon: network $5 not found" >&2; exit 1 ;;
+  "container inspect") exit 1 ;;
+esac
+if [ "$1" = "port" ]; then echo '127.0.0.1:55124'; fi
+exit 0
+`)
+	require.NoError(t, os.MkdirAll(filepath.Join(tmp, "infra", "observability"), 0o755))
+	root, state, _, _ := buildObserveTestRoot(t, tmp)
+	state.Flags.StateDir = filepath.Join(tmp, "labs")
+	root.SetArgs([]string{"init"})
+
+	var missing *proxyNetworkMissingError
+	require.ErrorAs(t, root.Execute(), &missing)
+}
+
+func TestDisconnectProxyAcceptsANetworkAlreadyRemoved(t *testing.T) {
+	for _, detail := range []string{
+		"Error response from daemon: network gone_default not found",
+		"Error response from daemon: No such network: gone_default",
+	} {
+		writeFakeDocker(t, fmt.Sprintf("#!/bin/sh\necho %q >&2\nexit 1\n", detail))
+		require.NoError(t, disconnectProxyFromNetwork(&RootState{}, "gone_default"), detail)
+	}
+	writeFakeDocker(t, "#!/bin/sh\necho 'permission denied' >&2\nexit 1\n")
+	require.ErrorContains(t, disconnectProxyFromNetwork(&RootState{}, "gone_default"), "permission denied")
 }

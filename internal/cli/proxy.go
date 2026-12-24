@@ -859,7 +859,7 @@ func reconcileProxyLifecycle(state *RootState, proxyDir string) (string, error) 
 		return "", err
 	}
 	if hasRunning {
-		if err := connectProxyToRouteNetworks(state, proxyDir); err != nil {
+		if _, err := connectProxyToRouteNetworks(state, proxyDir); err != nil {
 			return "", err
 		}
 	}
@@ -936,8 +936,7 @@ func connectProxyToNetwork(state *RootState, network string) error {
 	if text != "" {
 		connectionErr := fmt.Errorf("connect proxy %s to network %s: %w\n%s", runtime.Container, network, err, text)
 		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && (text == "Error response from daemon: network "+network+" not found" ||
-			text == "Error response from daemon: No such network: "+network) {
+		if errors.As(err, &exitErr) && dockerNetworkMissing(text, network) {
 			return &proxyNetworkMissingError{connectionErr}
 		}
 		return connectionErr
@@ -945,10 +944,12 @@ func connectProxyToNetwork(state *RootState, network string) error {
 	return fmt.Errorf("connect proxy %s to network %s: %w", runtime.Container, network, err)
 }
 
-func connectProxyToRouteNetworks(state *RootState, proxyDir string) error {
+// connectProxyToRouteNetworks returns the IDs of the routes it skipped because
+// their Docker network is gone.
+func connectProxyToRouteNetworks(state *RootState, proxyDir string) (skipped []string, err error) {
 	routes, err := readProxyRoutes(proxyDir)
 	if err != nil {
-		return err
+		return skipped, err
 	}
 	seen := map[string]struct{}{}
 	for _, route := range routes {
@@ -965,12 +966,26 @@ func connectProxyToRouteNetworks(state *RootState, proxyDir string) error {
 				// Another lab's removal may delete its network after routes were
 				// read. Leave that process's route alone and connect the rest.
 				fmt.Fprintf(os.Stderr, "Warning: proxy route %q has no Docker network; skipping its connection. Check taxiway status.\n", route.ID)
+				skipped = append(skipped, route.ID)
 				continue
 			}
-			return err
+			return skipped, err
 		}
 	}
-	return nil
+	return skipped, nil
+}
+
+// dockerNetworkMissing reports whether Docker says this very network is gone.
+// Docker may print other lines, such as warnings, around that message.
+func dockerNetworkMissing(output, network string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		switch strings.TrimSpace(line) {
+		case "Error response from daemon: network " + network + " not found",
+			"Error response from daemon: No such network: " + network:
+			return true
+		}
+	}
+	return false
 }
 
 func disconnectProxyFromNetwork(state *RootState, network string) error {
@@ -980,7 +995,7 @@ func disconnectProxyFromNetwork(state *RootState, network string) error {
 		return nil
 	}
 	text := strings.TrimSpace(string(out))
-	if strings.Contains(text, "not connected") || strings.Contains(text, "No such container") || strings.Contains(text, "No such network") {
+	if strings.Contains(text, "not connected") || strings.Contains(text, "No such container") || dockerNetworkMissing(text, network) {
 		return nil
 	}
 	if text != "" {
