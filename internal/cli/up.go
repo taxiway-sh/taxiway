@@ -225,10 +225,19 @@ Use --from <phase> to resume from a specific phase.`,
 				}
 			}
 			opts := runUpOpts{
-				force: force, from: fromP, prepareOnly: prepareOnly,
-				skipWorkspace: skipWorkspace, dryRun: state.Flags.DryRun,
-				settingsChanged: len(settingsSel.values) > 0 || len(settingsSel.clears) > 0,
-				profileChanged:  profileSel.set || profileSel.clear,
+				planName:             "up",
+				force:                force,
+				from:                 fromP,
+				prepareOnly:          prepareOnly,
+				skipGateway:          skipGateway,
+				skipWorkspace:        skipWorkspace,
+				dryRun:               state.Flags.DryRun,
+				out:                  cmd.OutOrStdout(),
+				skipAuthCheck:        skipAuthCheck,
+				showPrepareOnlySkips: true,
+				profileChanged:       profileSel.set || profileSel.clear,
+				settingsChanged:      len(settingsSel.values) > 0 || len(settingsSel.clears) > 0,
+				profileClear:         profileSel.clear,
 			}
 			if err := preflightWorkspaceWorkingDirectory(state, ref, id, stateDir, opts); err != nil {
 				return err
@@ -252,30 +261,14 @@ Use --from <phase> to resume from a specific phase.`,
 					}
 				}
 			}
-			settingsChanged, err := applySettingsSelection(ctx, state, id, &ref, settingsSel)
-			if err != nil {
+			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
 				return err
 			}
-			profileChanged, err := applyProfileSelection(ctx, state, id, &ref, profileSel)
-			if err != nil {
+			if opts.profileChanged, err = applyProfileSelection(ctx, state, id, &ref, profileSel); err != nil {
 				return err
 			}
 
-			return runUp(context.Background(), state, ref, id, stateDir, runUpOpts{
-				planName:             "up",
-				force:                force,
-				from:                 fromP,
-				prepareOnly:          prepareOnly,
-				skipGateway:          skipGateway,
-				skipWorkspace:        skipWorkspace,
-				dryRun:               state.Flags.DryRun,
-				out:                  cmd.OutOrStdout(),
-				skipAuthCheck:        skipAuthCheck,
-				showPrepareOnlySkips: true,
-				profileChanged:       profileChanged,
-				settingsChanged:      settingsChanged,
-				profileClear:         profileSel.clear,
-			})
+			return runUp(context.Background(), state, ref, id, stateDir, opts)
 		},
 	}
 
@@ -427,23 +420,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-			if err := preflightWorkspaceWorkingDirectory(state, ref, id, stateDir, runUpOpts{
-				force: force, from: phases.PhaseGateway,
-				skipWorkspace: skipWorkspace, dryRun: state.Flags.DryRun,
-				settingsChanged: len(settingsSel.values) > 0 || len(settingsSel.clears) > 0,
-				profileChanged:  profileSel.set || profileSel.clear,
-			}); err != nil {
-				return err
-			}
-			settingsChanged, err := applySettingsSelection(ctx, state, id, &ref, settingsSel)
-			if err != nil {
-				return err
-			}
-			profileChanged, err := applyProfileSelection(ctx, state, id, &ref, profileSel)
-			if err != nil {
-				return err
-			}
-			return runUp(ctx, state, ref, id, stateDir, runUpOpts{
+			opts := runUpOpts{
 				planName:                "run",
 				force:                   force,
 				from:                    phases.PhaseGateway,
@@ -453,10 +430,20 @@ func newRunCmd(state *RootState) *cobra.Command {
 				dryRun:                  state.Flags.DryRun,
 				out:                     cmd.OutOrStdout(),
 				skipAuthCheck:           skipAuthCheck,
-				profileChanged:          profileChanged,
-				settingsChanged:         settingsChanged,
+				profileChanged:          profileSel.set || profileSel.clear,
+				settingsChanged:         len(settingsSel.values) > 0 || len(settingsSel.clears) > 0,
 				profileClear:            profileSel.clear,
-			})
+			}
+			if err := preflightWorkspaceWorkingDirectory(state, ref, id, stateDir, opts); err != nil {
+				return err
+			}
+			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
+				return err
+			}
+			if opts.profileChanged, err = applyProfileSelection(ctx, state, id, &ref, profileSel); err != nil {
+				return err
+			}
+			return runUp(ctx, state, ref, id, stateDir, opts)
 		},
 	}
 
@@ -502,9 +489,6 @@ func preflightWorkspaceWorkingDirectory(state *RootState, ref config.LabRef, id,
 }
 
 func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDir string, opts runUpOpts) error {
-	if err := preflightWorkspaceWorkingDirectory(state, ref, id, stateDir, opts); err != nil {
-		return err
-	}
 	if opts.out == nil {
 		opts.out = os.Stdout
 	}
