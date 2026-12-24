@@ -104,8 +104,8 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 	// unrecorded holds the catalog's ChatGPT models without a retirement.
 	unrecorded := map[string]bool{}
 	inCatalog := map[string]bool{}
-	known := []string{} // ChatGPT model IDs of the catalog and the candidates
-	for _, c := range d.Candidates {
+	known := []string{} // ChatGPT model IDs of the catalog and the sources
+	for _, c := range slices.Concat(d.Candidates, d.Waiting) {
 		if c.Provider == "chatgpt" {
 			known = append(known, c.Name)
 		}
@@ -133,7 +133,9 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 		}
 	}
 	unread := []UnreadNotice{}
+	onPage := map[string]bool{}
 	for _, n := range d.Unread {
+		onPage[n.key()] = true
 		ids, marked := marks[n.key()]
 		if !marked {
 			unread = append(unread, n)
@@ -149,7 +151,7 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 			case unrecorded[id]:
 				missing = append(missing, id)
 			case inCatalog[id]:
-			case !n.names(id) || isFamily(id, known):
+			case !n.names(id) || isFamily(id, known) || n.namesLonger(id, ids, known):
 				unknown = append(unknown, id)
 			default:
 				note += " " + id + " is not in the catalog and is not added."
@@ -168,6 +170,15 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 			unread = append(unread, n)
 		}
 	}
+	// The page may drop or reword a notice before the catalog records it.
+	unsettled := []string{}
+	for key, ids := range marks {
+		missing := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !unrecorded[id] })
+		if !onPage[key] && len(missing) > 0 {
+			unsettled = append(unsettled, "Key `"+key+"`, marked as read and no longer on the page: the catalog records no retirement for "+strings.Join(missing, ", ")+".")
+		}
+	}
+	sort.Strings(unsettled)
 	changes := []string{}
 	changed := false
 	for _, c := range d.Candidates {
@@ -175,7 +186,7 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 			continue
 		}
 		// An unread notice may retire any ChatGPT model, however it names it.
-		if c.Provider == "chatgpt" && (len(unread) > 0 || retiring[c.Name]) {
+		if c.Provider == "chatgpt" && (len(unread)+len(unsettled) > 0 || retiring[c.Name]) {
 			d.Notes = append(d.Notes, "Skipped "+c.Name+": a retirement notice to review, or marked as retiring it, holds it back.")
 			continue
 		}
@@ -269,10 +280,13 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 		}
 		report.WriteString("\n")
 	}
-	if len(unread) > 0 {
+	if len(unread)+len(unsettled) > 0 {
 		report.WriteString(UnreadNoticesHeading + "\n\nThe updater could not read these notices and changed no lifecycle from them. Read each one at its source. In a pull request of your own, record the retirement of its models in the catalog and add a line to `internal/modelupdate/read-notices.txt`: the key, then the IDs of the models it retires separated by commas, or `none`. Until then, no new ChatGPT model is added.\n\n")
 		for _, n := range unread {
 			fmt.Fprintf(&report, "- %s on [ChatGPT models](%s), under %s, key `%s`: %s.\n", n.title(), ReferenceURLs["chatgpt"], quoted(n.Parent), n.key(), n.Reason)
+		}
+		for _, line := range unsettled {
+			fmt.Fprintf(&report, "- %s\n", line)
 		}
 		report.WriteString("\n")
 	}

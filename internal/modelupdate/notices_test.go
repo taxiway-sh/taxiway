@@ -133,7 +133,8 @@ func TestPrepareRejectsAnAmbiguousListOfReadNotices(t *testing.T) {
 }
 
 func TestPrepareKeepsANoticeListedWhenItsMarkNamesNoSuchModel(t *testing.T) {
-	const catalog = "models:\n  - name: gpt-5.6-sol\n    provider: chatgpt\n    upstream: gpt-5.6-sol\n    status: retired\n"
+	const catalog = "models:\n  - name: gpt-5.6-sol\n    provider: chatgpt\n    upstream: gpt-5.6-sol\n    status: retired\n" +
+		"  - name: gpt-5.6-codex-spark\n    provider: chatgpt\n    upstream: gpt-5.6-codex-spark\n    status: retired\n"
 	notice := UnreadNotice{Parent: "Models", Heading: "GPT-5.6 Sol, Terra, and Codex Spark retirement", Text: "They leave soon, use GPT-6 Sol."}
 	for _, test := range []struct {
 		ids    string
@@ -147,6 +148,7 @@ func TestPrepareKeepsANoticeListedWhenItsMarkNamesNoSuchModel(t *testing.T) {
 		{"gpt-6-terra", true},
 		{"gpt-5-sol", true},
 		{"gpt-5.6", true},
+		{"gpt-5.6-codex", true},
 	} {
 		t.Run(test.ids, func(t *testing.T) {
 			setReadNotices(t, notice.key()+" "+test.ids+"\n")
@@ -166,6 +168,49 @@ func TestPrepareKeepsANoticeListedWhenItsMarkNamesNoSuchModel(t *testing.T) {
 	}
 }
 
+func TestAMarkedModelStaysListedOnceTheNoticeIsGoneUntilItIsRecorded(t *testing.T) {
+	const active = "models:\n  - name: gpt-5.4\n    provider: chatgpt\n    upstream: gpt-5.4\n"
+	for _, test := range []struct {
+		catalog string
+		listed  bool
+	}{
+		{active, true},
+		{active + "    status: deprecated\n", true},
+		{active + "    status: deprecated\n    retirement_date: '2027-01-15'\n", false},
+		{active + "    status: retired\n", false},
+	} {
+		setReadNotices(t, "0123456789ab gpt-5.4 # gone\n")
+		s := fixtureSources()
+		s.ChatGPT = []byte("# Models\n## Choose a model\nChoose `gpt-6-sol`.\n")
+		out, report, _, err := Prepare([]byte(test.catalog), s, december24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(report, UnreadNoticesHeading) && strings.Contains(report, "Key `0123456789ab`"); got != test.listed {
+			t.Fatalf("listed = %v, want %v\n%s\n%s", got, test.listed, test.catalog, report)
+		}
+		if test.listed && strings.Contains(string(out), "gpt-6-sol") {
+			t.Fatalf("model added while a mark is not settled:\n%s", out)
+		}
+	}
+}
+
+func TestATruncatedIDDoesNotSettleANotice(t *testing.T) {
+	notice := UnreadNotice{Heading: "GPT-5.6 Codex Spark retirement"}
+	known := []string{"gpt-5.6-codex-spark"}
+	if !notice.namesLonger("gpt-5.6-codex", []string{"gpt-5.6-codex"}, known) {
+		t.Error("gpt-5.6-codex accepted for GPT-5.6 Codex Spark")
+	}
+	both := UnreadNotice{Heading: "GPT-5.6 Codex and Codex Spark retirement"}
+	if both.namesLonger("gpt-5.6-codex", []string{"gpt-5.6-codex", "gpt-5.6-codex-spark"}, known) {
+		t.Error("both models marked, still rejected")
+	}
+	other := UnreadNotice{Heading: "GPT-5.6 Codex retirement"}
+	if other.namesLonger("gpt-5.6-codex", []string{"gpt-5.6-codex"}, known) {
+		t.Error("rejected for a longer name that the notice does not give")
+	}
+}
+
 func TestANoticeNamesModelsByDisplayNameOrID(t *testing.T) {
 	for _, test := range []struct {
 		notice UnreadNotice
@@ -176,6 +221,7 @@ func TestANoticeNamesModelsByDisplayNameOrID(t *testing.T) {
 		{UnreadNotice{Text: "Replace `gpt-6-sol`."}, "gpt-6-sol", true},
 		{UnreadNotice{Text: "GPT-6 Luna and GPT-6 Sol leave."}, "gpt-6-sol", true},
 		{UnreadNotice{Text: "GPT-5.4-mini and nano leave."}, "gpt-5.4-nano", true},
+		{UnreadNotice{Text: "GPT-6 Sol & Terra leave."}, "gpt-6-terra", true},
 		{UnreadNotice{Text: "GPT-5.2 leaves."}, "gpt-5.2", true},
 		{UnreadNotice{Parent: "Models GPT-6 Sol", Text: "This model leaves."}, "gpt-6-sol", true},
 		{UnreadNotice{Text: "GPT-6 Sol leaves."}, "gpt-6-so", false},

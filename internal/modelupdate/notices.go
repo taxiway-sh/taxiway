@@ -61,7 +61,7 @@ func parseReadNotices(list string) (map[string][]string, error) {
 // give the version once: "GPT-5.6 Sol and Terra" also names gpt-5.6-terra.
 func (n UnreadNotice) names(id string) bool {
 	const item = `[a-z0-9]+(?:-[a-z0-9]+)*`
-	const separator = `(?:, (?:and |or )?| and | or |/)`
+	const separator = `(?:, (?:and |or )?| and | or | & |/)`
 	parts := strings.SplitN(id, "-", 3) // gpt, version, name
 	pattern := regexp.QuoteMeta(parts[0] + "-" + parts[1])
 	if len(parts) == 3 {
@@ -78,6 +78,14 @@ func (n UnreadNotice) names(id string) bool {
 func isFamily(id string, known []string) bool {
 	return strings.Count(id, "-") == 1 && !slices.Contains(known, id) &&
 		slices.ContainsFunc(known, func(k string) bool { return strings.HasPrefix(k, id+"-") })
+}
+
+// namesLonger reports whether the ID is only the start of a known model that
+// the notice names and the mark leaves out: gpt-5.6-codex for "GPT-5.6 Codex Spark".
+func (n UnreadNotice) namesLonger(id string, marked, known []string) bool {
+	return slices.ContainsFunc(known, func(k string) bool {
+		return strings.HasPrefix(k, id+"-") && !slices.Contains(marked, k) && n.names(k)
+	})
 }
 
 // readChatNotice returns the model and date of a notice that is exactly one of

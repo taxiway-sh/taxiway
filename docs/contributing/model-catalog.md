@@ -19,7 +19,7 @@ A ChatGPT retirement notice the updater cannot read does not stop the update. It
 
 To settle a notice, open a pull request of your own, not the automation's: record the retirement of its models in the catalog, and add a line to [`read-notices.txt`](https://github.com/taxiway-sh/taxiway/blob/main/internal/modelupdate/read-notices.txt) with the notice's key from the report, then the IDs of the models it retires separated by commas, or `none`, then an optional `#` comment. A model's ID is its `upstream` in the catalog. For a model the catalog does not have, it is the name in the notice, in lower case with hyphens for spaces: `gpt-5.6-terra` for "GPT-5.6 Sol and Terra".
 
-- The notice stays listed until each of these models is `retired` or has a retirement date in the catalog.
+- The notice stays listed until each of these models is `retired` or has a retirement date in the catalog, even if the page drops or rewords it first.
 - It also stays listed when an ID is in neither the notice nor the catalog, or names a family, such as `gpt-5.6`, instead of one model.
 - A line that does not follow this format, or a second line for the same key, stops the updater, and the unit tests fail.
 - A listed model missing from the catalog is not added, even once the notice has left the page. Keep the line, and delete it only if the retirement is cancelled.
