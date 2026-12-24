@@ -10,9 +10,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../infra/workspace/reinitialize.sh"
 
 log() { printf '\n\033[1;34m[gastown-start]\033[0m %s\n' "$*"; }
 
-# Read before the lab's env file, which must not be able to confirm a deletion.
-FORCE="${TAXIWAY_FORCE:-false}"
-FORCE_CONFIRMED="${TAXIWAY_FORCE_CONFIRMED:-false}"
+# Only the current command may ask for a deletion and confirm it. Its values are
+# read before the lab's env file, which cannot change them.
+readonly _TAXIWAY_COMMAND_FORCE="${TAXIWAY_FORCE:-false}"
+readonly _TAXIWAY_COMMAND_FORCE_CONFIRMED="${TAXIWAY_FORCE_CONFIRMED:-false}"
 
 if [ -f "${HOME}/.config/taxiway/env" ]; then
     set -a
@@ -28,7 +29,8 @@ if ! taxiway_is_plan; then
 fi
 
 HQ_DIR="${TAXIWAY_HQ_DIR:-/lab/work/gt}"
-TAXIWAY_FORCE_CONFIRMED="$FORCE_CONFIRMED"
+FORCE="$_TAXIWAY_COMMAND_FORCE"
+TAXIWAY_FORCE_CONFIRMED="$_TAXIWAY_COMMAND_FORCE_CONFIRMED"
 MARKER="$HQ_DIR/.taxiway-hq-initialized"
 GASTOWN_LITELLM_AGENT="claude-code-litellm"
 GASTOWN_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
@@ -325,7 +327,6 @@ lab_emit_event phase start
 require_litellm_env
 
 # Idempotence check
-rig_removed=false
 if [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
     echo "HQ already initialized at $HQ_DIR"
 else
@@ -333,10 +334,6 @@ else
     if [[ "$FORCE" == "true" ]] && [[ -d "$HQ_DIR" ]]; then
         echo "Removing existing HQ at $HQ_DIR"
         rm -rf "$HQ_DIR"
-        if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
-            rig_removed=true
-            echo "The repository is no longer a rig. To add it back: taxiway workspace ${TAXIWAY_LAB:-<lab>}, then taxiway start ${TAXIWAY_LAB:-<lab>}"
-        fi
     fi
 
     mkdir -p "$HQ_DIR"
@@ -355,8 +352,13 @@ configure_litellm_town_settings
 cd "$HQ_DIR"
 rm -f "$HQ_DIR/.claude/settings.json"
 start_gastown
-if [[ -n "${TAXIWAY_RIG_NAME:-}" && "$rig_removed" == "false" ]]; then
-    gt crew start --rig "$TAXIWAY_RIG_NAME"
+if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
+    if [[ -d "$HQ_DIR/$TAXIWAY_RIG_NAME" ]]; then
+        gt crew start --rig "$TAXIWAY_RIG_NAME"
+    else
+        # The HQ was recreated with --force, which does not add the rig back.
+        echo "The repository is not a rig of this HQ. To add it: taxiway workspace ${TAXIWAY_LAB:-<lab>}, then taxiway start ${TAXIWAY_LAB:-<lab>}"
+    fi
 fi
 gt enable
 gt shell install

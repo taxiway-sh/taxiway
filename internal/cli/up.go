@@ -732,6 +732,10 @@ func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) 
 		"TAXIWAY_ORCH": orch,
 		"TAXIWAY_LAB":  ref.Lab,
 		"TAXIWAY_ID":   idName(ref.Lab),
+		// Always sent, so that no value left in the lab can ask for a deletion.
+		// Only "taxiway start" sets them to true.
+		"TAXIWAY_FORCE":           "false",
+		"TAXIWAY_FORCE_CONFIRMED": "false",
 	}
 	if hqDir := os.Getenv("TAXIWAY_HQ_DIR"); hqDir != "" {
 		env["TAXIWAY_HQ_DIR"] = hqDir

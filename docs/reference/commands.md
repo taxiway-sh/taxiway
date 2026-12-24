@@ -32,7 +32,8 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 
 When there is an HQ or a city, `taxiway start --force` lists what it would
 delete, with the Git repositories that hold uncommitted or unpushed work, and
-stops. Files that Git ignores are not listed. Add `--yes` to delete it. While the
+stops. Files that Git ignores are not listed, and the list says when
+Taxiway cannot tell what is pushed. Add `--yes` to delete it. While the
 lab is running, `--dry-run` shows the same list.
 
 ## Labs

@@ -64,6 +64,19 @@ echo one > "$dir/unborn/one"
 
 mkdir -p "$dir/broken/.git"
 
+# The only copy of what a clone pushed, in the same directory.
+git init -q --bare -b main "$dir/shared.git"
+git clone -q "$dir/shared.git" "$dir/pushed" 2>/dev/null
+commit "$dir/pushed" first
+commit "$dir/pushed" second
+git -C "$dir/pushed" push -q origin HEAD:main
+
+# Git does not track the remote of a bare clone.
+git clone -q --bare "$source_repo" "$dir/untracked.git"
+
+mkdir -p "$dir/broken.git/objects" "$dir/broken.git/refs"
+echo broken > "$dir/broken.git/HEAD"
+
 # A clone kept outside the directory, with work of its own.
 git clone -q "$source_repo" "$kept"
 commit "$kept" second
@@ -84,6 +97,10 @@ check "stash" "$dir/stashed" "uncommitted files: 0, commits not pushed: 0, stash
 check "detached HEAD" "$dir/detached" "uncommitted files: 0, commits not pushed: 1, stashes: 0"
 check "repository without a commit" "$dir/unborn" "uncommitted files: 1, commits not pushed: 0, stashes: 0"
 check "unreadable repository" "$dir/broken" "could not be checked"
+check "clone that pushed to a repository beside it" "$dir/pushed" ""
+check "bare repository with the only copy" "$dir/shared.git" "uncommitted files: 0, commits not pushed: 2, stashes: 0"
+check "bare clone that does not track its remote" "$dir/untracked.git" "uncommitted files: 0, commits not pushed: unknown, stashes: 0"
+check "unreadable bare repository" "$dir/broken.git" "could not be checked"
 check "clean worktree of a kept clone" "$dir/kept-clean" ""
 check "worktree of a kept clone with work" "$dir/kept-detached" "uncommitted files: 1, commits not pushed: 1, stashes: 0"
 

@@ -241,10 +241,12 @@ force_hq="$tmp/force-hq"
 mkdir -p "$force_hq/demo_rig/crew/demo_crew"
 touch "$force_hq/.taxiway-hq-initialized"
 git init -q "$force_hq/demo_rig/crew/demo_crew"
-# A line left in the lab's env file must not confirm the deletion.
+# Lines left in the lab's env file must not ask for the deletion or confirm it.
 force_home="$tmp/force-home"
 mkdir -p "$force_home/.config/taxiway"
-echo "TAXIWAY_FORCE_CONFIRMED=true" > "$force_home/.config/taxiway/env"
+for name in TAXIWAY_FORCE TAXIWAY_FORCE_CONFIRMED FORCE FORCE_CONFIRMED; do
+  echo "$name=true"
+done > "$force_home/.config/taxiway/env"
 echo work > "$force_hq/demo_rig/crew/demo_crew/unsaved.txt"
 
 run_force() {
@@ -256,6 +258,13 @@ run_force() {
   TAXIWAY_RIG_NAME=demo_rig TAXIWAY_CREW_NAME=demo_crew \
   "$@" bash "$START_SH" 2>&1
 }
+
+force_output="$(run_force env TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false)"
+if [[ -f "$force_hq/demo_rig/crew/demo_crew/unsaved.txt" ]]; then
+  _pass "a plain start keeps the HQ whatever the env file says"
+else
+  _fail "a plain start keeps the HQ whatever the env file says" "$force_output"
+fi
 
 : > "$tmp/force-gt.log"
 set +e
@@ -285,6 +294,10 @@ fi
 _assert_contains "creates the HQ again" "$(cat "$tmp/force-gt.log")" "gt install $force_hq --git"
 _assert_not_contains "does not start a crew on the missing rig" "$(cat "$tmp/force-gt.log")" "gt crew start"
 _assert_contains "says how to add the repository back" "$force_output" "taxiway workspace demo, then taxiway start demo"
+
+force_output="$(run_force env TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false)"
+_assert_contains "a later start still says it" "$force_output" "taxiway workspace demo, then taxiway start demo"
+_assert_not_contains "a later start does not start the crew either" "$(cat "$tmp/force-gt.log")" "gt crew start"
 
 echo "=== gastown start logs daemon output when gt up fails ==="
 

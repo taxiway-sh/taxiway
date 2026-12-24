@@ -720,19 +720,20 @@ func TestStart_Force(t *testing.T) {
 }
 
 // Only "start --force" asks an adapter to delete its data, and only --yes
-// confirms it. "up" and "run" run the phase again.
+// confirms it. "up" and "run" run the phase again. Every command sends both
+// answers, because a login shell in the lab may bring values of its own.
 func TestStartPhaseDeletionEnvironment(t *testing.T) {
 	for _, tc := range []struct {
 		args             []string
 		force, confirmed string
 	}{
-		{[]string{"start", "gastown"}, "", ""},
-		{[]string{"start", "gastown", "--yes"}, "", ""},
+		{[]string{"start", "gastown"}, "false", "false"},
+		{[]string{"start", "gastown", "--yes"}, "false", "false"},
 		{[]string{"start", "gastown", "--force"}, "true", "false"},
 		{[]string{"start", "gastown", "--force", "--yes"}, "true", "true"},
 		{[]string{"start", "gastown", "--force", "--dry-run"}, "true", "false"},
-		{[]string{"up", "gastown", "--from", "start", "--force"}, "", ""},
-		{[]string{"run", "gastown", "--force", "--skip-gateway", "--skip-workspace", "--skip-auth-check"}, "", ""},
+		{[]string{"up", "gastown", "--from", "start", "--force"}, "false", "false"},
+		{[]string{"run", "gastown", "--force", "--skip-gateway", "--skip-workspace", "--skip-auth-check"}, "false", "false"},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			root, state, mock, stdout, stderr := buildUpTestRoot(t)
