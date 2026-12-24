@@ -347,9 +347,19 @@ echo "=== gascity start --force deletes the city only when confirmed ==="
 mkdir -p "$city/worktrees/demo"
 git init -q "$city/worktrees/demo"
 echo work > "$city/worktrees/demo/unsaved.txt"
+# Lines left in the lab's env file must not ask for the deletion or confirm it.
+for name in TAXIWAY_FORCE TAXIWAY_FORCE_CONFIRMED FORCE FORCE_CONFIRMED; do
+  echo "$name=true"
+done >> "$home/.config/taxiway/env"
+out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false)"
+if [[ -f "$city/worktrees/demo/unsaved.txt" ]]; then
+  _pass "a plain start keeps the city whatever the env file says"
+else
+  _fail "a plain start keeps the city whatever the env file says" "$out"
+fi
 : > "$tmp/gc.log"
 set +e
-out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=true)"
+out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
 status=$?
 set -e
 if [[ "$status" != 0 && -f "$city/worktrees/demo/unsaved.txt" && -f "$city/city.toml" ]]; then
