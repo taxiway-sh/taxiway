@@ -223,7 +223,7 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 		report.WriteString("\n")
 	}
 	if len(unread) > 0 {
-		report.WriteString(UnreadNoticesHeading + "\n\nThe updater could not read these notices and changed no lifecycle from them. Read each one at its source and record the lifecycle of its models in the catalog; a notice whose models are all retired there is no longer reported.\n\n")
+		report.WriteString(UnreadNoticesHeading + "\n\nThe updater could not read these notices and changed no lifecycle from them. Read each one at its source and record the lifecycle of its models in the catalog; a notice whose models are all retired there is no longer reported, unless it mentions others.\n\n")
 		for _, n := range unread {
 			fmt.Fprintf(&report, "- %s on [ChatGPT models](%s): %s.\n", n.title(), ReferenceURLs["chatgpt"], n.Reason)
 		}

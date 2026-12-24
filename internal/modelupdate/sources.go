@@ -367,11 +367,11 @@ func Discover(s Sources) (Discovery, error) {
 		heading = strings.TrimSpace(whitespace.ReplaceAllString(heading, " "))
 		text := strings.TrimSpace(whitespace.ReplaceAllString(body, " "))
 		// Historical summaries and links are not primary announcements. A
-		// retirement heading, a future announcement or an effective retirement
-		// always requires parsing.
+		// retirement heading, a future announcement or an effective or dated
+		// retirement always requires parsing.
 		effective := (chatEffective.MatchString(heading) && chatRetire.MatchString(heading)) || (chatEffective.MatchString(text) && chatRetire.MatchString(text))
 		lower := strings.ToLower(heading + " " + text)
-		if !effective && !strings.Contains(strings.ToLower(heading), "retirement") && !strings.Contains(lower, "will retire") && !strings.Contains(lower, "will be retired") {
+		if !effective && !strings.Contains(strings.ToLower(heading), "retirement") && !strings.Contains(lower, "will retire") && !strings.Contains(lower, "will be retired") && !announcesRetirement(heading, text) {
 			continue
 		}
 		id, dt, err := readChatNotice(heading, text, seen)

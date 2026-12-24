@@ -122,11 +122,31 @@ func TestUnreadNoticeStaysOpenWhenItMayConcernAnotherModel(t *testing.T) {
 		{"GPT-5.5 retirement", "GPT-5.5 retired. Choose GPT-6 Sol.", true},
 		{"GPT-5.5 retirement", "GPT-5.5 retired. GPT-5.4 retires next month.", false},
 		{"GPT-5.5 retirement", "GPT-5.5 and GPT-6 Sol were removed.", false},
+		{"GPT-5.5 retirement", "The following models also retire: GPT-5.6 Luna.", false},
+		{"GPT-5.5 retirement", "GPT-5.5 retired. GPT-5.6 Luna is next. It leaves on January 10.", false},
+		{"GPT-5.5 retirement", "GPT-5.5 retired. Choose GPT-6 Sol. It retires on January 10.", false},
+		{"GPT-5.5 retirement", "GPT-5.5 Pro also retires on January 10.", false},
+		{"GPT-5.5 retirement", "GPT-5.5 retired. `gpt-5.5-pro` follows.", false},
+		{"GPT-5.5 retirement", "GPT-5.5 and Luna were removed.", false},
+		{"GPT-5.5 retirement", "GPT-5.6 Luna will no longer be available after January 10.", false},
 		{"GPT-5.5 and GPT-5.4 retirement", "Both retired.", false},
 		{"Upcoming retirement", "GPT-5.5 retired.", false},
 	} {
 		if got := (UnreadNotice{Heading: test.heading, Text: test.text}).settled(retired); got != test.want {
 			t.Errorf("%q %q settled = %v, want %v", test.heading, test.text, got, test.want)
 		}
+	}
+}
+
+func TestDiscoverReportsRetirementsInUnknownWordings(t *testing.T) {
+	for _, section := range []string{
+		"## Codex updates\nOn January 15, 2027, GPT-6 Sol retires from Codex for users signed in with ChatGPT.\n",
+		"## Codex updates\nOn January 15, 2027, Codex removed GPT-6 Sol from the model picker.\n",
+		"## Codex updates\nGPT-6 Sol will be removed from Codex in January.\n",
+		"## GPT-6 Sol deprecation\nGPT-6 Sol leaves soon.\n",
+	} {
+		s := fixtureSources()
+		s.ChatGPT = []byte("# Models\n" + section + "## Choose a model\nChoose `gpt-6-sol`.\n")
+		wantOnlyUnread(t, s, "unrecognized retirement notice")
 	}
 }

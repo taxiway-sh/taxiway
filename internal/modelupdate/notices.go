@@ -97,9 +97,39 @@ var sentenceEnd = regexp.MustCompile(`[.!?:;]\s`)
 var lifecycleWord = regexp.MustCompile(`(?i)\b(?:retir|remov|discontinu|deprecat)`)
 var anyModel = regexp.MustCompile(`(?i)\bgpt-[0-9]`)
 
+// announcesRetirement detects the end of a named model in wordings the
+// templates do not cover, so that an unknown one is reported instead of missed:
+// a heading about it, a future removal, or a dated one ("On <date>, ...").
+// Summaries of past retirements put the date last and are not announcements.
+func announcesRetirement(heading, text string) bool {
+	if lifecycleWord.MatchString(heading) && anyModel.MatchString(heading) {
+		return true
+	}
+	for _, sentence := range sentenceEnd.Split(text, -1) {
+		if anyModel.MatchString(sentence) && (futureRemoval.MatchString(sentence) || datedRemoval.MatchString(sentence)) {
+			return true
+		}
+	}
+	return false
+}
+
+var futureRemoval = regexp.MustCompile(`(?i)\bwill (?:be (?:removed|discontinued|deprecated)|no longer be available)\b`)
+var datedRemoval = regexp.MustCompile(`(?i)\bon [a-z]+ [0-9]{1,2}, [0-9]{4},.*\b(?:retire|remove|discontinue|deprecate)[sd]\b`)
+
+// replacement is a model the page tells readers to move to.
+var replacement = regexp.MustCompile("(?:[Cc]hoose|→) [*`]*" + modelName + "[*`]*(?: \\([*`]*" + modelName + "[*`]*\\))?")
+
+const modelName = `(?i:gpt)-[0-9]+(?:\.[0-9]+)*(?:[ -][A-Z][a-z]+|-[a-z]+)*`
+
+// otherModel matches what follows a model's name (replaced by "\x00") when the
+// text means another one: a longer name ("GPT-5.5 Pro") or a list that omits
+// the version ("GPT-5.6 Sol and Luna").
+var otherModel = regexp.MustCompile("\x00[*`]*(?:[ -][A-Z0-9]|-[a-z]|\\.[0-9]| (?:pro|mini|nano|codex)\\b|(?:,|/|,? (?:and|or|&)) ?[*`]*[A-Z])")
+
 // settled reports whether every model the notice is about is already retired in
-// the catalog, so no reading of it could change anything. A sentence about the
-// end of another model keeps the notice open.
+// the catalog, so no reading of it could change anything. Any trace of another
+// model keeps the notice open, unless it is only offered as a replacement: a
+// needless review costs less than a missed retirement.
 func (n UnreadNotice) settled(retired map[string]bool) bool {
 	models := n.models()
 	if len(models) == 0 {
@@ -110,14 +140,17 @@ func (n UnreadNotice) settled(retired map[string]bool) bool {
 			return false
 		}
 	}
-	for _, sentence := range sentenceEnd.Split(linkTarget.ReplaceAllString(n.Text, "]"), -1) {
-		if !lifecycleWord.MatchString(sentence) {
-			continue
-		}
+	for _, sentence := range sentenceEnd.Split(linkTarget.ReplaceAllString(n.Text, "]")+" ", -1) {
 		for _, id := range models {
-			sentence = mention(id).ReplaceAllString(sentence, "")
+			sentence = mention(id).ReplaceAllString(sentence, "\x00")
 		}
-		if anyModel.MatchString(sentence) {
+		if !lifecycleWord.MatchString(sentence) {
+			sentence = replacement.ReplaceAllString(sentence, "")
+		} else if !strings.Contains(sentence, "\x00") {
+			// "It retires on ..." may refer to any model named before it.
+			return false
+		}
+		if anyModel.MatchString(sentence) || otherModel.MatchString(sentence) {
 			return false
 		}
 	}
