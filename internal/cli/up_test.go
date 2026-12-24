@@ -143,7 +143,7 @@ func (d *namedTestDriver) Start(ctx context.Context, id string) error {
 func installFakeWorkspaceGit(t *testing.T, commands *[]string) {
 	t.Helper()
 	origRunWorkspaceGit := runWorkspaceGit
-	runWorkspaceGit = func(_ context.Context, dir string, args ...string) (string, error) {
+	runWorkspaceGit = func(_ context.Context, dir, _ string, args ...string) (string, error) {
 		if commands != nil {
 			*commands = append(*commands, strings.TrimSpace(dir+" git "+strings.Join(args, " ")))
 		}

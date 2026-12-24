@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -172,6 +174,69 @@ func TestWorkspaceRefreshKeepsALabBranchThatBlocksASourceBranch(t *testing.T) {
 
 	require.Equal(t, pushed, r.bareRef(t, "refs/heads/topic"))
 	require.Equal(t, updated, r.bareRef(t, "refs/heads/main"))
+
+	gitOutput(t, r.agent, "push", "-q", "origin", ":topic")
+	r.prepare(t)
+	require.Equal(t, updated, r.bareRef(t, "refs/heads/topic/a"), "no longer blocked")
+}
+
+// A lab push that also reaches the source is still the lab's: what the source
+// does with it later must not remove it from the lab.
+func TestWorkspaceRefreshKeepsLabPushesTheSourceHeldForAWhile(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	first := gitOutput(t, r.source, "rev-parse", "HEAD")
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "main", "main:feature")
+	gitOutput(t, r.source, "pull", "-q", r.agent, "main")
+	gitOutput(t, r.source, "branch", "feature")
+	r.prepare(t)
+
+	gitOutput(t, r.source, "branch", "-D", "feature")
+	gitOutput(t, r.source, "reset", "-q", "--hard", first)
+	commitFile(t, r.source, "source-work")
+	r.prepare(t)
+
+	require.Equal(t, pushed, r.bareRef(t, "refs/heads/feature"))
+	require.Equal(t, pushed, r.bareRef(t, "refs/heads/main"))
+}
+
+func TestWorkspaceRefreshRecoversFromAnInterruptedRun(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	gitOutput(t, r.source, "branch", "deleted")
+	gitOutput(t, r.source, "tag", "latest")
+	r.prepare(t)
+	gitOutput(t, r.source, "branch", "-D", "deleted")
+	updated := commitFile(t, r.source, "source-work")
+	gitOutput(t, r.source, "tag", "-f", "latest")
+
+	runGit := runWorkspaceGit
+	t.Cleanup(func() { runWorkspaceGit = runGit })
+	runWorkspaceGit = func(ctx context.Context, dir, stdin string, args ...string) (string, error) {
+		if args[0] == "update-ref" {
+			return "", errors.New("interrupted")
+		}
+		return runGit(ctx, dir, stdin, args...)
+	}
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "interrupted")
+	runWorkspaceGit = runGit
+	r.prepare(t)
+
+	require.Equal(t, updated, r.bareRef(t, "refs/heads/main"))
+	require.Equal(t, updated, r.bareRef(t, "refs/tags/latest"))
+	require.Empty(t, r.bareRef(t, "refs/heads/deleted"))
+}
+
+func TestWorkspaceRefreshLeavesABranchTheLabDeleted(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	gitOutput(t, r.source, "branch", "topic")
+	r.prepare(t)
+	gitOutput(t, r.agent, "push", "-q", "origin", ":topic")
+	commitFile(t, r.source, "source-work")
+	gitOutput(t, r.source, "branch", "-f", "topic")
+
+	r.prepare(t)
+
+	require.Empty(t, r.bareRef(t, "refs/heads/topic"))
 }
 
 func TestWorkspaceRefCanBeATagOrACommit(t *testing.T) {
