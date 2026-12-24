@@ -443,7 +443,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	// Exercise late observability startup with the real gateway created above.
 	// No fixture edits its keys or Compose configuration.
 	ref := config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()}
-	runE2EStep(t, "taxiway:init[after-gateway]", func(t *testing.T) {
+	runE2EStep(t, e2eCommandStepAt("after-gateway", "init"), func(t *testing.T) {
 		generation := func() []byte {
 			out, err := exec.Command("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", e2eLabLiteLLMContainer(state, ref)).CombinedOutput()
 			require.NoError(t, err, string(out))

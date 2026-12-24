@@ -110,7 +110,7 @@ func TestWarnUntracedLabGateways(t *testing.T) {
 			} else {
 				assert.Contains(t, out.String(), tc.warning)
 				assert.Contains(t, out.String(), `lab "mylab"`)
-				assert.Contains(t, out.String(), "Start the lab if it is stopped")
+				assert.Contains(t, out.String(), "Start the lab if it is stopped, check that taxiway status shows Langfuse running")
 				assert.Contains(t, out.String(), "gateway -- 'mylab'")
 			}
 			assert.NotContains(t, out.String(), "fixture-secret")
