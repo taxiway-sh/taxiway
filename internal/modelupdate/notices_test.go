@@ -158,6 +158,8 @@ func TestDiscoverReportsRetirementsInUnknownWordings(t *testing.T) {
 		"## GPT-6 Sol\nThis model retires from Codex on January 15, 2027.\n",
 		"## Codex updates\nOn January 15, 2027, we will remove GPT-6 Sol from Codex.\n",
 		"## Codex updates\nStarting January 15, 2027, GPT-6 Sol is no longer available in Codex.\n",
+		"## Codex updates\nOn January 15, GPT-6 Sol retires from Codex.\n",
+		"## Codex updates\nStarting January 15, GPT-6 Sol is no longer available.\n",
 	} {
 		s := fixtureSources()
 		s.ChatGPT = []byte("# Models\n" + section + "## Choose a model\nChoose `gpt-6-sol`.\n")
@@ -175,8 +177,8 @@ func TestPrepareDropsANoticeAPersonHasReadUntilItIsReworded(t *testing.T) {
 		reported         bool
 	}{
 		{"not read", "# nothing\n", text, true},
-		{"read", "# comment\n" + UnreadNotice{Heading: "Codex updates", Text: text}.key() + " Codex updates\n", text, false},
-		{"reworded", UnreadNotice{Heading: "Codex updates", Text: text}.key() + " Codex updates\n", "GPT-6 Sol retires from Codex on January 10, 2027.", true},
+		{"read", "# comment\n" + UnreadNotice{Parent: "Models", Heading: "Codex updates", Text: text}.key() + " Codex updates\n", text, false},
+		{"reworded", UnreadNotice{Parent: "Models", Heading: "Codex updates", Text: text}.key() + " Codex updates\n", "GPT-6 Sol retires from Codex on January 10, 2027.", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			readNotices = test.list
@@ -189,9 +191,46 @@ func TestPrepareDropsANoticeAPersonHasReadUntilItIsReworded(t *testing.T) {
 			if got := strings.Contains(report, UnreadNoticesHeading); got != test.reported {
 				t.Fatalf("reported = %v, want %v\n%s", got, test.reported, report)
 			}
-			if key := (UnreadNotice{Heading: "Codex updates", Text: test.text}).key(); !strings.Contains(report, key) {
+			if warned := strings.Contains(report, "It may concern gpt-6-sol"); warned == test.reported {
+				t.Fatalf("model without a retirement date named = %v, want %v\n%s", warned, !test.reported, report)
+			}
+			if key := (UnreadNotice{Parent: "Models", Heading: "Codex updates", Text: test.text}).key(); !strings.Contains(report, key) {
 				t.Fatalf("report does not give the key %s:\n%s", key, report)
 			}
 		})
+	}
+}
+
+func TestDiscoverIgnoresOrdinaryMentionsOfRemovalAndRetirement(t *testing.T) {
+	for _, text := range []string{
+		"When GPT-5.5 retires, threads may switch.",
+		"GPT-6 Sol will remove unused imports.",
+		"GPT-5.5 retired on October 14, 2026, and is no longer available.",
+	} {
+		s := fixtureSources()
+		s.ChatGPT = []byte("# Models\n## Codex updates\n" + text + "\n## Choose a model\nChoose `gpt-6-sol`.\n")
+		d, err := Discover(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d.Unread) != 0 {
+			t.Errorf("%q reported: %#v", text, d.Unread)
+		}
+	}
+}
+
+func TestNoticesWithTheSameWordsUnderDifferentModelsHaveDifferentKeys(t *testing.T) {
+	const same = "### Availability\nThis model retires on January 15, 2027.\n"
+	s := fixtureSources()
+	s.ChatGPT = []byte("# Models\n## GPT-6 Sol\n" + same + "## GPT-6 Luna\n" + same + "## Choose a model\nChoose `gpt-6-sol`.\n")
+	d, err := Discover(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Unread) != 2 || d.Unread[0].key() == d.Unread[1].key() {
+		t.Fatalf("notices = %#v", d.Unread)
+	}
+	if !d.Unread[0].concerns("gpt-6-sol") || d.Unread[0].concerns("gpt-6-luna") {
+		t.Fatalf("notice not tied to its model: %#v", d.Unread[0])
 	}
 }

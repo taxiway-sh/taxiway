@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -128,6 +129,7 @@ func chatSameUTCDay(clock, zone, utc string) error {
 // A section whose heading or body names both "effective" and a retirement is
 // a notice to parse, whatever its heading, so a near-miss notice is reported
 // for review instead of being skipped.
+var chatHeadingMark = regexp.MustCompile(`(?m)^#{1,6} `)
 var chatEffective = regexp.MustCompile(`(?i)\beffective\b`)
 var chatRetire = regexp.MustCompile(`(?i)\bretir`)
 
@@ -355,8 +357,10 @@ func Discover(s Sources) (Discovery, error) {
 	}
 	// Check each Markdown section independently: one understood announcement
 	// must never hide another or lend it an API-scope disclaimer.
-	sections := regexp.MustCompile(`(?m)^#{1,6} `).Split(chatNormalise.Replace(string(s.ChatGPT)), -1)
-	for i, section := range sections {
+	page := chatNormalise.Replace(string(s.ChatGPT))
+	marks := chatHeadingMark.FindAllString(page, -1)
+	headings := [7]string{}
+	for i, section := range chatHeadingMark.Split(page, -1) {
 		// Text before the first heading has no heading of its own.
 		heading, body := "", section
 		if i > 0 {
@@ -365,17 +369,24 @@ func Discover(s Sources) (Discovery, error) {
 		// Markdown wraps sentences at arbitrary points.
 		heading = strings.TrimSpace(whitespace.ReplaceAllString(heading, " "))
 		text := strings.TrimSpace(whitespace.ReplaceAllString(body, " "))
+		parent := ""
+		if i > 0 {
+			level := len(marks[i-1]) - 1
+			clear(headings[level:])
+			parent = strings.Join(strings.Fields(strings.Join(headings[:level], " ")), " ")
+			headings[level] = heading
+		}
 		// Historical summaries and links are not primary announcements. A
 		// retirement heading, a future announcement or an effective or dated
 		// retirement always requires parsing.
 		effective := (chatEffective.MatchString(heading) && chatRetire.MatchString(heading)) || (chatEffective.MatchString(text) && chatRetire.MatchString(text))
 		lower := strings.ToLower(heading + " " + text)
-		if !effective && !strings.Contains(strings.ToLower(heading), "retirement") && !strings.Contains(lower, "will retire") && !strings.Contains(lower, "will be retired") && !announcesRetirement(heading, text) {
+		if !effective && !strings.Contains(strings.ToLower(heading), "retirement") && !strings.Contains(lower, "will retire") && !strings.Contains(lower, "will be retired") && !announcesRetirement(parent, heading, text) {
 			continue
 		}
 		id, dt, err := readChatNotice(heading, text, seen)
 		if err != nil {
-			d.Unread = append(d.Unread, UnreadNotice{Heading: heading, Text: text, Reason: err.Error()})
+			d.Unread = append(d.Unread, UnreadNotice{Parent: parent, Heading: heading, Text: text, Reason: err.Error()})
 			continue
 		}
 		if old, ok := d.Retirements[id]; ok && old.Date != dt {

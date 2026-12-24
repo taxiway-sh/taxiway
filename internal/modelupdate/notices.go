@@ -11,8 +11,8 @@ import (
 
 // UnreadNotice is a ChatGPT retirement notice the parser cannot read
 // unambiguously. It changes no model's lifecycle: a person reads it, and the
-// rest of the update goes on.
-type UnreadNotice struct{ Heading, Text, Reason string }
+// rest of the update goes on. Parent holds the headings above its own.
+type UnreadNotice struct{ Parent, Heading, Text, Reason string }
 
 // readNotices lists the notices a person has read, by key. No wording rule can
 // tell that a person acted on a notice, so without this list one under an
@@ -23,7 +23,7 @@ var readNotices string
 
 // key identifies the notice by its exact words: a reworded notice is new.
 func (n UnreadNotice) key() string {
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(n.Heading+"\n"+n.Text)))[:12]
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(n.Parent+"\n"+n.Heading+"\n"+n.Text)))[:12]
 }
 
 // read reports whether a line of the list starts with the notice's key.
@@ -113,7 +113,7 @@ func (n UnreadNotice) concerns(id string) bool {
 	if models := n.models(); models != nil {
 		return slices.Contains(models, id)
 	}
-	return mention(id).MatchString(n.Heading + " " + n.Text)
+	return mention(id).MatchString(n.Parent + " " + n.Heading + " " + n.Text)
 }
 
 var linkTarget = regexp.MustCompile(`\]\([^)]*\)`)
@@ -125,11 +125,11 @@ var anyModel = regexp.MustCompile(`(?i)\bgpt-[0-9]`)
 // templates do not cover, so that an unknown one is reported instead of missed:
 // a heading about it, or a sentence that dates or plans it. A past retirement
 // with the date last is a summary, not an announcement.
-func announcesRetirement(heading, text string) bool {
+func announcesRetirement(parent, heading, text string) bool {
 	if lifecycleWord.MatchString(heading) && anyModel.MatchString(heading) {
 		return true
 	}
-	named := anyModel.MatchString(heading + " " + text)
+	named := anyModel.MatchString(parent + " " + heading + " " + text)
 	for _, sentence := range sentences(text) {
 		if !anyModel.MatchString(sentence) && !(named && modelReference.MatchString(sentence)) {
 			continue
@@ -148,7 +148,8 @@ func sentences(text string) []string {
 	return sentenceBreak.Split(monthDot.ReplaceAllString(text, "$1")+" ", -1)
 }
 
-const month = `\b(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)[a-z]*\b`
+// month is case-sensitive wherever it is used: "may" is no month.
+const month = `\b(?-i:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\b`
 
 var sentenceBreak = regexp.MustCompile(`[.!?;]\s`)
 var clockDots = regexp.MustCompile(`(?i)\b([ap])\.m\.`)
@@ -158,11 +159,12 @@ var monthDot = regexp.MustCompile(`\b(Jan|Feb|Mar|Apr|Aug|Sept?|Oct|Nov|Dec)\.`)
 var modelReference = regexp.MustCompile(`(?i)^\s*(?:it|they|both)\b|\b(?:this|these|those|both|following) (?:[a-z]+ )?models?\b`)
 
 // plannedRemoval matches a removal to come, whatever its tense.
-var plannedRemoval = regexp.MustCompile(`(?i)\bwill (?:be (?:retired|removed|discontinued|deprecated|unavailable)|no longer be available|retire|remove|discontinue|deprecate)\b` +
+var plannedRemoval = regexp.MustCompile(`(?i)\bwill (?:be (?:retired|removed|discontinued|deprecated|unavailable)|no longer be available|retire)\b` +
+	`|\bwill (?:remove|discontinue|deprecate)\b.*\b(?:gpt-[0-9]|models?\b)` +
 	`|\bretir(?:es?|ing)\b.*` + month +
 	`|\b(?:is|are) (?:being (?:retired|removed|discontinued)|scheduled (?:for (?:removal|retirement)|to (?:retire|be (?:retired|removed|discontinued))))\b`)
-var datedRemoval = regexp.MustCompile(`(?i)\b(?:on|starting|from|after) ` + month + ` [0-9]{1,2}, [0-9]{4},.*\b(?:retire|remove|discontinue|deprecate)[sd]\b` +
-	`|\b(?:starting|from|after) ` + month + ` [0-9]{1,2}, [0-9]{4},.*\bno longer available\b`)
+var datedRemoval = regexp.MustCompile(`(?i)\b(?:on|starting|from|after) ` + month + ` [0-9]{1,2}\b.*\b(?:retire|remove|discontinue|deprecate)[sd]\b` +
+	`|\b(?:starting|from|after) ` + month + ` [0-9]{1,2}\b.*\bno longer available\b`)
 
 // replacement is a model the page tells readers to move to.
 var replacement = regexp.MustCompile("(?:[Cc]hoose|→) [*`]*" + modelName + "[*`]*(?: \\([*`]*" + modelName + "[*`]*\\))?")

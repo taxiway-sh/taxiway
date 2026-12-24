@@ -125,7 +125,14 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 	unread := []UnreadNotice{}
 	for _, n := range d.Unread {
 		if n.read(readNotices) {
-			d.Notes = append(d.Notes, "Notice "+n.title()+" ("+n.key()+") was read by a person.")
+			note := "Notice " + n.title() + " (" + n.key() + ") was read by a person."
+			for _, m := range models.Content {
+				id := value(m, "upstream")
+				if value(m, "provider") == "chatgpt" && !retired[id] && value(m, "retirement_date") == "" && n.concerns(id) {
+					note += " It may concern " + id + ", which has no retirement date in the catalog."
+				}
+			}
+			d.Notes = append(d.Notes, note)
 			continue
 		}
 		if n.settled(retired, modelVariants(names)) {
