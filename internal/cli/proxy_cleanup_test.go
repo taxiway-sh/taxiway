@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -51,13 +52,13 @@ exit 1
 `, proxy.Container, containerFile, proxy.Container, containerFile, proxy.DockerNetwork(), containerFile, networkFile, proxy.StateDir, networkFile, networkFile, proxy.DockerNetwork()))
 
 				var out bytes.Buffer
-				require.NoError(t, destroyTaxiwayRuntime(&out, state))
+				require.NoError(t, destroyForTest(t, &out, state))
 				require.NoFileExists(t, containerFile)
 				require.NoFileExists(t, networkFile)
 				require.FileExists(t, otherFile)
 				require.NoDirExists(t, proxy.StateDir)
 				// Repeating destroy also handles missing state and resources.
-				require.NoError(t, destroyTaxiwayRuntime(&out, state))
+				require.NoError(t, destroyForTest(t, &out, state))
 			})
 		}
 	}
@@ -83,7 +84,7 @@ if [ "$1" = "compose" ]; then exit 0; fi
 exit 1
 `, detail))
 			var out bytes.Buffer
-			err := destroyTaxiwayRuntime(&out, state)
+			err := destroyForTest(t, &out, state)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "taxiway-e2e-cleanup-test-proxy_default")
 			assert.Contains(t, err.Error(), detail)
@@ -116,4 +117,11 @@ exit 1
 	assert.NotContains(t, log, "network rm")
 	assert.NotContains(t, log, "network create")
 	assert.Less(t, strings.Index(log, "rm -f"), strings.Index(log, "run -d"))
+}
+
+func destroyForTest(t *testing.T, w io.Writer, state *RootState) error {
+	t.Helper()
+	scope, err := resolveDestroyScope(state)
+	require.NoError(t, err)
+	return destroyTaxiwayRuntime(w, state, scope)
 }

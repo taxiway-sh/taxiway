@@ -28,7 +28,11 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 	}
 	require.NoError(t, config.WriteLabRef(labStateDir, "demo", config.LabRef{Lab: "taxiway-demo", Orch: "codex", Driver: "docker"}))
 	write("taxiway-demo", "git", "pushed")
-	write("unfinished", "created_at")
+	require.NoError(t, config.EnsureCreatedAt(labStateDir, "unfinished"))
+	foreignDate := write("api", "created_at")
+	foreignRef := write("site", "ref.json")
+	require.NoError(t, os.WriteFile(foreignRef, []byte("{}"), 0o644))
+	require.NoError(t, config.EnsureCreatedAt(labStateDir, "site"))
 	notes := write("notes", "todo.txt")
 	file := write("report.pdf")
 	nested := write("project", "demo", "ref.json")
@@ -41,7 +45,10 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 	require.NoError(t, root.Execute())
 	require.Contains(t, stdout.String(), "Aborted.")
 	require.DirExists(t, filepath.Join(labStateDir, "demo"))
-	for _, text := range []string{"Labs to delete: taxiway-demo", labDeletionScope, labStateDir + " (labs only)", proxyDir, observabilityDir} {
+	for _, text := range []string{"Labs to delete: taxiway-demo", labDeletionScope, filepath.Join(labStateDir, "demo") + "\n", filepath.Join(labStateDir, "taxiway-demo") + "\n",
+		filepath.Join(labStateDir, "unfinished") + "\n", proxyDir, observabilityDir,
+		"Kept in " + labStateDir + ", because they are not labs: api, notes, project, report.pdf, site\n",
+	} {
 		require.Contains(t, stdout.String(), text)
 	}
 
@@ -51,10 +58,41 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 	for _, lab := range []string{"demo", "taxiway-demo", "unfinished"} {
 		require.NoDirExists(t, filepath.Join(labStateDir, lab))
 	}
-	for _, path := range []string{notes, file, nested} {
+	for _, path := range []string{notes, file, nested, foreignDate, foreignRef} {
 		require.FileExists(t, path)
 	}
-	require.Contains(t, stdout.String(), "Kept in "+labStateDir+", because they are not labs: notes, project, report.pdf")
+}
+
+// With --state-dir on the directory that also holds the proxy and Langfuse.
+func TestDestroyScopeDoesNotKeepWhatItDeletes(t *testing.T) {
+	dir := t.TempDir()
+	proxyDir := filepath.Join(dir, "proxy")
+	require.NoError(t, os.MkdirAll(proxyDir, 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "auth"), 0o755))
+
+	scope, err := planDestroy(dir, proxyDir)
+
+	require.NoError(t, err)
+	require.Empty(t, scope.labDirs)
+	require.Equal(t, []string{"auth"}, scope.kept)
+	require.NoError(t, scope.removeLabDirs())
+	require.DirExists(t, filepath.Join(dir, "auth"))
+}
+
+func TestRmDeletesTheDirectoryOfTheFullName(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	createAliasLab(t, state, "gastown")
+	id := idName("gastown")
+	require.NoError(t, state.Driver.WriteLabRef(t.Context(), id, config.LabRef{Lab: "taxiway-gastown", Orch: "gastown", Driver: "mock"}))
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	require.NoError(t, os.MkdirAll(filepath.Join(stateDir, "taxiway-gastown", "recordings"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(stateDir, "taxiway-other"), 0o755))
+
+	_, _, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes")
+
+	require.NoError(t, err)
+	require.NoDirExists(t, filepath.Join(stateDir, "taxiway-gastown"))
+	require.DirExists(t, filepath.Join(stateDir, "taxiway-other"))
 }
 
 func TestRmSaysWhatItDeletesBeforeAsking(t *testing.T) {

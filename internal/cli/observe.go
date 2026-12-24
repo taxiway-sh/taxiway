@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -1243,9 +1244,11 @@ directories first. In the lab state directory, it deletes only labs.`,
 			if err := checkDockerAvailable(); err != nil {
 				return err
 			}
-			if err := printDestroyScope(cmd.OutOrStdout(), state); err != nil {
+			scope, err := resolveDestroyScope(state)
+			if err != nil {
 				return err
 			}
+			scope.print(cmd.OutOrStdout())
 			if !yes {
 				fmt.Fprint(cmd.OutOrStdout(), "Destroy Taxiway runtime? This removes labs, gateways, observability, proxy, and volumes. [y/N] ")
 				scanner := bufio.NewScanner(os.Stdin)
@@ -1255,83 +1258,121 @@ directories first. In the lab state directory, it deletes only labs.`,
 					return nil
 				}
 			}
-			return destroyTaxiwayRuntime(cmd.OutOrStdout(), state)
+			return destroyTaxiwayRuntime(cmd.OutOrStdout(), state, scope)
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "skip confirmation prompt")
 	return cmd
 }
 
-// printDestroyScope names what destroy deletes, and where.
-func printDestroyScope(w io.Writer, state *RootState) error {
-	runtime, err := state.resolveObservabilityRuntime()
-	if err != nil {
-		return err
+// destroyScope is what destroy deletes. It is settled before the question, so
+// that nothing goes that was not named.
+type destroyScope struct {
+	labStateDir string
+	labs        []config.LabRef
+	labDirs     []string // directories of labStateDir that belong to labs
+	kept        []string // its other entries: --state-dir can name any directory
+	otherDirs   []string // proxy and observability
+}
+
+func planDestroy(labStateDir string, otherDirs ...string) (destroyScope, error) {
+	if abs, err := filepath.Abs(labStateDir); err == nil {
+		labStateDir = abs
 	}
-	proxy, err := state.resolveProxyRuntime()
-	if err != nil {
-		return err
+	for i, dir := range otherDirs {
+		if abs, err := filepath.Abs(dir); err == nil {
+			otherDirs[i] = abs
+		}
 	}
-	labStateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	refs, err := collectDestroyLabRefs(labStateDir)
+	scope := destroyScope{labStateDir: labStateDir, otherDirs: otherDirs}
+	labs, err := collectDestroyLabRefs(labStateDir)
 	if err != nil {
-		return err
+		return scope, err
 	}
+	scope.labs = labs
+	entries, err := os.ReadDir(labStateDir)
+	if os.IsNotExist(err) {
+		return scope, nil
+	}
+	if err != nil {
+		return scope, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		switch {
+		case entry.IsDir() && isLabStateDir(labStateDir, name, labs):
+			scope.labDirs = append(scope.labDirs, name)
+		case !slices.Contains(otherDirs, filepath.Join(labStateDir, name)):
+			scope.kept = append(scope.kept, name)
+		}
+	}
+	return scope, nil
+}
+
+// isLabStateDir reports whether a directory belongs to one of the labs, or to a
+// lab whose creation stopped before its ref.json was written.
+func isLabStateDir(labStateDir, name string, labs []config.LabRef) bool {
+	for _, ref := range labs {
+		// The Git repository and the recordings are under the lab's full name.
+		if name == ref.Lab || name == config.LabDirOf(ref.Lab) {
+			return true
+		}
+	}
+	if config.LabDirOf(name) != name {
+		return false
+	}
+	if _, err := os.Lstat(filepath.Join(labStateDir, name, "ref.json")); !os.IsNotExist(err) {
+		return false
+	}
+	_, ok := config.ReadCreatedAt(labStateDir, name)
+	return ok && isRegularFile(config.CreatedAtPath(labStateDir, name))
+}
+
+func (scope destroyScope) print(w io.Writer) {
 	labs := "none"
-	if len(refs) > 0 {
-		names := make([]string, len(refs))
-		for i, ref := range refs {
+	if len(scope.labs) > 0 {
+		names := make([]string, len(scope.labs))
+		for i, ref := range scope.labs {
 			names[i] = ref.Lab
 		}
 		labs = strings.Join(names, ", ")
 	}
 	fmt.Fprintf(w, "Labs to delete: %s\n", labs)
-	if len(refs) > 0 {
+	if len(scope.labDirs) > 0 {
 		fmt.Fprintln(w, "  "+labDeletionScope)
 	}
-	fmt.Fprintf(w, "Directories to delete:\n")
-	fmt.Fprintf(w, "  %s (labs only)\n", labStateDir)
-	fmt.Fprintf(w, "  %s\n", proxy.StateDir)
-	fmt.Fprintf(w, "  %s\n\n", runtime.StateDir)
-	return nil
+	fmt.Fprintln(w, "Directories to delete:")
+	for _, name := range scope.labDirs {
+		fmt.Fprintf(w, "  %s\n", filepath.Join(scope.labStateDir, name))
+	}
+	for _, dir := range scope.otherDirs {
+		fmt.Fprintf(w, "  %s\n", dir)
+	}
+	if len(scope.kept) > 0 {
+		fmt.Fprintf(w, "Kept in %s, because they are not labs: %s\n", scope.labStateDir, strings.Join(scope.kept, ", "))
+	}
+	fmt.Fprintln(w)
 }
 
-// removeLabStateDirs deletes the labs of the lab state directory, then the
-// directory itself if nothing else is in it. --state-dir can name any directory,
-// so whatever is not a lab stays; its names are returned.
-func removeLabStateDirs(labStateDir string, refs []config.LabRef) ([]string, error) {
-	labDirs := map[string]bool{}
-	for _, ref := range refs {
-		// The Git repository and the recordings are under the lab's full name.
-		if config.ValidateLabName(ref.Lab) == nil {
-			labDirs[ref.Lab] = true
+// removeLabDirs deletes the directories of the labs, then the lab state directory
+// if it is empty.
+func (scope destroyScope) removeLabDirs() error {
+	for _, name := range scope.labDirs {
+		if err := os.RemoveAll(filepath.Join(scope.labStateDir, name)); err != nil {
+			return err
 		}
 	}
-	entries, err := os.ReadDir(labStateDir)
+	entries, err := os.ReadDir(scope.labStateDir)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	var kept []string
-	for _, entry := range entries {
-		path := filepath.Join(labStateDir, entry.Name())
-		if entry.IsDir() && (labDirs[entry.Name()] || isRegularFile(filepath.Join(path, "ref.json")) || isRegularFile(filepath.Join(path, "created_at"))) {
-			if err := os.RemoveAll(path); err != nil {
-				return nil, err
-			}
-			continue
-		}
-		kept = append(kept, entry.Name())
+	if len(entries) > 0 {
+		return nil
 	}
-	if len(kept) > 0 {
-		return kept, nil
-	}
-	if err := os.Remove(labStateDir); err != nil && !os.IsNotExist(err) {
-		return nil, err
-	}
-	return nil, nil
+	return os.Remove(scope.labStateDir)
 }
 
 func isRegularFile(path string) bool {
@@ -1339,26 +1380,27 @@ func isRegularFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-func destroyTaxiwayRuntime(w io.Writer, state *RootState) error {
+func resolveDestroyScope(state *RootState) (destroyScope, error) {
 	runtime, err := state.resolveObservabilityRuntime()
 	if err != nil {
-		return err
+		return destroyScope{}, err
 	}
 	proxy, err := state.resolveProxyRuntime()
 	if err != nil {
-		return err
+		return destroyScope{}, err
 	}
 	state.Observability = runtime
 	state.Proxy = proxy
+	return planDestroy(config.StateDir(state.Flags.StateDir, state.RepoDir), proxy.StateDir, runtime.StateDir)
+}
+
+func destroyTaxiwayRuntime(w io.Writer, state *RootState, scope destroyScope) error {
 	labStateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	proxy := state.Proxy
 
 	fmt.Fprintln(w, "Destroying Taxiway runtime")
 
-	labs, err := collectDestroyLabRefs(labStateDir)
-	if err != nil {
-		return err
-	}
-	for _, ref := range labs {
+	for _, ref := range scope.labs {
 		d, err := destroyDriverForRef(state, labStateDir, ref)
 		if err != nil {
 			return err
@@ -1376,14 +1418,10 @@ func destroyTaxiwayRuntime(w io.Writer, state *RootState) error {
 			}
 		}
 	}
-	kept, err := removeLabStateDirs(labStateDir, labs)
-	if err != nil {
+	if err := scope.removeLabDirs(); err != nil {
 		return fmt.Errorf("remove lab state: %w", err)
 	}
 	fmt.Fprintln(w, "Labs: removed")
-	if len(kept) > 0 {
-		fmt.Fprintf(w, "Kept in %s, because they are not labs: %s\n", labStateDir, strings.Join(kept, ", "))
-	}
 
 	if _, err := removeProxyContainer(state); err != nil {
 		return err
@@ -1427,7 +1465,8 @@ func collectDestroyLabRefs(stateDir string) ([]config.LabRef, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ok {
+		// Without a name and a driver, it is not a file of Taxiway.
+		if ok && ref.Driver != "" && config.ValidateLabName(ref.Lab) == nil {
 			refs = append(refs, ref)
 		}
 	}
