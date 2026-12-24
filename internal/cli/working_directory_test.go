@@ -23,12 +23,12 @@ func TestCommandsFromDeletedWorkingDirectory(t *testing.T) {
 			cmd.Env = append(os.Environ(), "TAXIWAY_TEST_WORKING_DIRECTORY="+name)
 			out, err := cmd.CombinedOutput()
 			require.NoError(t, err, string(out))
-			require.Contains(t, string(out), workingDirectoryCaseRan+name, "the child test must have run")
+			require.Contains(t, string(out), workingDirectoryCaseDone+name, "the child test must have run")
 		})
 	}
 }
 
-const workingDirectoryCaseRan = "ran from a deleted working directory: "
+const workingDirectoryCaseDone = "working directory case ran: "
 
 // A subprocess owns the cwd mutation so neither parallel tests nor the parent
 // process can observe the deleted directory.
@@ -117,7 +117,8 @@ func TestWorkingDirectoryProcess(t *testing.T) {
 	case "create-dry-run":
 		args = []string{"create", "demo", "--dry-run"}
 	case "up-dry-run":
-		args = []string{"up", "demo", "--repo", "https://github.com/example/project.git", "--dry-run"}
+		// The start phase of a dry run needs an orchestrator with start.sh.
+		args = []string{"up", "demo", "--type", "gastown", "--repo", "https://github.com/example/project.git", "--dry-run"}
 	case "workspace-dry-run":
 		args = []string{"workspace", "demo", "--dry-run"}
 	case "prepare-only":
@@ -127,11 +128,13 @@ func TestWorkingDirectoryProcess(t *testing.T) {
 		args = []string{"up", "demo", "--from", strings.TrimPrefix(name, "from-"), "--force", "--skip-auth-check"}
 	case "relative-state":
 		state.Flags.StateDir = "relative-state"
-		state.Driver = driver.NewMockDriver(state.Flags.StateDir)
-		args = []string{"create", "demo"}
+		relative := driver.NewMockDriver(state.Flags.StateDir)
+		relative.RepoDir = state.RepoDir
+		state.Driver = relative
+		args = []string{"up", "demo", "--repo", "https://github.com/example/project.git", "--skip-auth-check", "--skip-gateway"}
 	}
 	_, _, err = execRoot(t, root, stdout, stderr, args...)
-	fmt.Println(workingDirectoryCaseRan + name)
+	fmt.Println(workingDirectoryCaseDone + name)
 	wantError := name == "up" || name == "workspace" || strings.HasPrefix(name, "existing-") || name == "workspace-new-repo"
 	if !wantError {
 		require.NoError(t, err)
@@ -142,7 +145,10 @@ func TestWorkingDirectoryProcess(t *testing.T) {
 		} else {
 			require.FileExists(t, filepath.Join(state.Flags.StateDir, "demo", "ref.json"))
 		}
-		if name != "mirror-workspace" {
+		if name == "relative-state" {
+			require.NotEmpty(t, gitCommands)
+			require.Contains(t, gitCommands[0], "git clone --mirror")
+		} else if name != "mirror-workspace" {
 			require.Empty(t, gitCommands)
 		} else {
 			require.Len(t, gitCommands, 1)
@@ -175,4 +181,27 @@ func TestWorkingDirectoryProcess(t *testing.T) {
 	} else {
 		require.NoDirExists(t, filepath.Join(state.Flags.StateDir, "demo"), "preflight must precede provisioning")
 	}
+}
+
+func TestUpRejectsAnUnknownFromPhaseBeforeSavingAnything(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	createCLITestLabWithOrch(t, state, "demo", "claude-code")
+	refPath := filepath.Join(state.Flags.StateDir, "demo", "ref.json")
+	refBefore, err := os.ReadFile(refPath)
+	require.NoError(t, err)
+	for _, phase := range phases.Order {
+		require.NoError(t, phases.Mark(state.Flags.StateDir, idName("demo"), phase))
+	}
+
+	_, _, err = execRoot(t, root, stdout, stderr, "up", "demo",
+		"--repo", "https://github.com/example/project.git", "--set", "codex-version=new", "--from", "nope")
+
+	require.ErrorContains(t, err, `unknown phase "nope"`)
+	refAfter, err := os.ReadFile(refPath)
+	require.NoError(t, err)
+	require.Equal(t, string(refBefore), string(refAfter))
+	for _, phase := range phases.Order {
+		require.True(t, phases.Done(state.Flags.StateDir, idName("demo"), phase), "marker of %s", phase)
+	}
+	require.Empty(t, mock.ExecLog)
 }
