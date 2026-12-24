@@ -330,7 +330,6 @@ func TestGastownStartPreservesProfileSettingsWhenAddingLiteLLMOverlay(t *testing
 	require.Contains(t, script, `town_settings = load_json(config_path)`)
 	require.Contains(t, script, `town_settings.setdefault("type", "town-settings")`)
 	require.Contains(t, script, `town_settings.setdefault("version", 1)`)
-	require.Contains(t, script, `town_settings["default_agent"] = agent_name`)
 	require.Contains(t, script, `role_agents = town_settings.get("role_agents")`)
 	require.Contains(t, script, `agent_registry = load_json(agents_path)`)
 	require.Contains(t, script, `agents = agent_registry.get("agents")`)

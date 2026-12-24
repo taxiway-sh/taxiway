@@ -236,6 +236,63 @@ PY
   fi
 done
 
+echo "=== gastown start routes roles to the models of the profile ==="
+profile_dir="$SCRIPT_DIR/../../../../orchestrators/gastown/profiles/budget"
+hq_profile="$tmp/hq-profile"
+mkdir -p "$hq_profile/.claude"
+touch "$hq_profile/.taxiway-hq-initialized"
+
+_start_profile_hq() {
+  env PATH="$fake_bin:$PATH" HOME="$home" GT_LOG="$gt_log" TMUX_LOG="$tmux_log" \
+    GT_DAEMON_STATUS_AFTER_START_OUTPUT="Daemon is running. Last heartbeat: now" \
+    GT_DAEMON_LOGS_OUTPUT="Heartbeat complete (#1)" \
+    TAXIWAY_HQ_DIR="$hq_profile" TAXIWAY_LITELLM_API_KEY="test-key" TAXIWAY_SET_MODEL="test-selected-claude-model" \
+    ANTHROPIC_DEFAULT_SONNET_MODEL="test-sonnet" ANTHROPIC_DEFAULT_HAIKU_MODEL="test-haiku" \
+    "$@" bash "$START_SH" >/dev/null
+}
+
+# _check_routing <models>: "budget", or "single" for the preset alone.
+_check_routing() {
+  python3 - "$hq_profile" "$1" <<'PY'
+import json
+import sys
+
+hq, routing = sys.argv[1:]
+settings = json.load(open(f"{hq}/settings/config.json"))
+registry = json.load(open(f"{hq}/settings/agents.json"))["agents"]
+low = {"boot", "dog"}
+for role in ("boot", "crew", "deacon", "dog", "mayor", "polecat", "refinery", "witness"):
+    name = settings["role_agents"][role]
+    # Gas Town prefers an agent of config.json, which would bypass the launcher.
+    assert name not in settings.get("agents", {}), role
+    agent = registry[name]
+    model = "test-selected-claude-model"
+    if routing == "budget":
+        model = "test-haiku" if role in low else "test-sonnet"
+    assert agent["command"] == "/lab/orchestrators/gastown/launch-agent.sh", role
+    assert agent["args"] == [hq, "claude", "--model", model, "--dangerously-skip-permissions"], (role, agent["args"])
+    assert agent["process_names"] == ["claude", "node"], role
+default = "claude-sonnet" if routing == "budget" else "claude-code-litellm"
+assert settings["default_agent"] == default, settings["default_agent"]
+assert settings["default_agent"] in registry
+if routing == "budget":
+    assert settings["role_effort"]["boot"] == "low"
+PY
+}
+
+_expect_routing() {
+  if _check_routing "$2"; then _pass "$1"; else _fail "$1"; fi
+}
+
+_start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$profile_dir"
+_expect_routing "the budget profile chooses the model of each role" budget
+_start_profile_hq
+_expect_routing "a later start keeps the routing of the profile" budget
+_start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$profile_dir"
+_expect_routing "installing the profile again gives the same routing" budget
+_start_profile_hq TAXIWAY_ORCH_PROFILE_CLEAR=true
+_expect_routing "removing the profile restores the single model" single
+
 echo "=== gastown start logs daemon output when gt up fails ==="
 
 tmp_failure="$(mktemp -d)"

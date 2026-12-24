@@ -104,6 +104,7 @@ settings_dir = Path(os.environ["GASTOWN_SETTINGS_DIR"])
 config_path = settings_dir / "config.json"
 agents_path = settings_dir / "agents.json"
 agent_name = os.environ["GASTOWN_LITELLM_AGENT"]
+launcher = "/lab/orchestrators/gastown/launch-agent.sh"
 model = os.environ["GASTOWN_MODEL"]
 base_url = os.environ["TAXIWAY_LITELLM_BASE_URL"].rstrip("/")
 api_key = os.environ["TAXIWAY_LITELLM_API_KEY"]
@@ -125,33 +126,47 @@ def write_json(path, value):
 town_settings = load_json(config_path)
 town_settings.setdefault("type", "town-settings")
 town_settings.setdefault("version", 1)
-town_settings["default_agent"] = agent_name
-
-role_agents = town_settings.get("role_agents")
-if not isinstance(role_agents, dict):
-    role_agents = {}
-for role in ("boot", "crew", "deacon", "dog", "mayor", "polecat", "refinery", "witness"):
-    role_agents[role] = agent_name
-town_settings["role_agents"] = role_agents
-write_json(config_path, town_settings)
 
 agent_registry = load_json(agents_path)
 agent_registry.setdefault("version", 1)
 agents = agent_registry.get("agents")
 if not isinstance(agents, dict):
     agents = {}
+
+
+def launched(args):
+    return {
+        "provider": "claude",
+        "command": launcher,
+        "args": [str(settings_dir.parent), "claude", *args],
+        # The launcher execs Claude: liveness checks must not look for the script.
+        "process_names": ["claude", "node"],
+    }
+
+
+def full_model(args):
+    # The gateway's model list holds full names, not aliases.
+    args = list(args)
+    for i, arg in enumerate(args[:-1]):
+        if arg == "--model":
+            args[i + 1] = os.environ.get(f"ANTHROPIC_DEFAULT_{args[i + 1].upper()}_MODEL") or args[i + 1]
+    return args
+
+
+# The Claude agents of a profile run through the launcher too, which loads the
+# gateway settings. They move to agents.json: Gas Town reads config.json first
+# and starts its own Claude command for some roles when it finds them there.
+town_agents = town_settings.get("agents")
+if isinstance(town_agents, dict):
+    for name, agent in list(town_agents.items()):
+        if isinstance(agent, dict) and agent.get("command") == "claude":
+            agents[name] = {**agent, **launched(full_model(agent.get("args") or []))}
+            del town_agents[name]
+    if not town_agents:
+        del town_settings["agents"]
+
 agents[agent_name] = {
-    "provider": "claude",
-    "command": "/lab/orchestrators/gastown/launch-agent.sh",
-    "args": [
-        str(settings_dir.parent),
-        "claude",
-        "--model",
-        model,
-        "--dangerously-skip-permissions",
-    ],
-    # The launcher execs Claude: liveness checks must not look for the script.
-    "process_names": ["claude", "node"],
+    **launched(["--model", model, "--dangerously-skip-permissions"]),
     "env": {
         "ANTHROPIC_BASE_URL": base_url,
         "ANTHROPIC_CUSTOM_HEADERS": f"x-litellm-api-key: Bearer {api_key}",
@@ -159,7 +174,24 @@ agents[agent_name] = {
     },
 }
 agent_registry["agents"] = agents
+
+
+def routed(name):
+    # A later start finds the agents an earlier one moved. Any other agent would
+    # bypass the gateway.
+    agent = agents.get(name) if isinstance(name, str) else None
+    return name if isinstance(agent, dict) and agent.get("command") == launcher else agent_name
+
+
+town_settings["default_agent"] = routed(town_settings.get("default_agent"))
+role_agents = town_settings.get("role_agents")
+if not isinstance(role_agents, dict):
+    role_agents = {}
+for role in ("boot", "crew", "deacon", "dog", "mayor", "polecat", "refinery", "witness"):
+    role_agents[role] = routed(role_agents.get(role))
+town_settings["role_agents"] = role_agents
 write_json(agents_path, agent_registry)
+write_json(config_path, town_settings)
 PY
 }
 
