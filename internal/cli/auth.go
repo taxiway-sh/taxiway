@@ -288,13 +288,26 @@ func bootstrapAgentAuthCredential(ctx context.Context, d driver.Driver, ref conf
 }
 
 func labAuthCredentialFilePresent(ctx context.Context, d driver.Driver, ref config.LabRef, labPath string) (bool, error) {
-	// A failed check must not pass for a missing file: the caller would replace
-	// the lab's credential. So the command prints its answer and exits with 0.
-	out, err := runLabCommand(ctx, d, idName(ref.Lab), fmt.Sprintf("if [ -s %s ]; then echo present; fi", labPathShellExpr(labPath)))
+	// Only a clear "absent" lets the caller write the lab's credential. The answer
+	// has a line of its own, because a login profile may print text around it.
+	const present, absent = "taxiway-credential-present", "taxiway-credential-absent"
+	dir := labPathShellExpr(path.Dir(labPath))
+	out, err := runLabCommand(ctx, d, idName(ref.Lab), fmt.Sprintf(
+		`if [ -d %s ] && [ ! -x %s ]; then exit 1; fi; if [ -s %s ]; then printf '\n%s\n'; else printf '\n%s\n'; fi`,
+		dir, dir, labPathShellExpr(labPath), present, absent))
 	if err != nil {
 		return false, fmt.Errorf("check lab credential file %s: %w", labPath, err)
 	}
-	return strings.TrimSpace(out) == "present", nil
+	answer := ""
+	for _, line := range strings.Split(out, "\n") {
+		if line = strings.TrimSpace(line); line == present || line == absent {
+			answer = line
+		}
+	}
+	if answer == "" {
+		return false, fmt.Errorf("check lab credential file %s: the lab gave no answer; check it with: taxiway doctor %s", labPath, ref.Lab)
+	}
+	return answer == present, nil
 }
 
 func copyAgentAuthCredentialFile(ctx context.Context, d driver.Driver, ref config.LabRef, agent, src string, cred config.AgentAuthCredentialFile) error {

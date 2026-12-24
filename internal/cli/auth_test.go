@@ -187,7 +187,10 @@ auth:
 	hostCredential := filepath.Join(home, ".claude", ".credentials.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(hostCredential), 0755))
 	require.NoError(t, os.WriteFile(hostCredential, []byte(`{"ok":true}`), 0600))
-	mock.ExecResponder = func(_ string, _ driver.ExecRequest) driver.MockExecResponse {
+	mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+		if strings.Contains(strings.Join(req.Argv, " "), "[ -s ") {
+			return driver.MockExecResponse{Stdout: "taxiway-credential-absent\n"}
+		}
 		return driver.MockExecResponse{ExitCode: 0}
 	}
 
@@ -225,7 +228,7 @@ auth:
 	require.NoError(t, os.WriteFile(hostCredential, []byte(`{"ok":true}`), 0600))
 	mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
 		if strings.Contains(strings.Join(req.Argv, " "), "[ -s ") {
-			return driver.MockExecResponse{Stdout: "present\n"}
+			return driver.MockExecResponse{Stdout: "taxiway-credential-present\n"}
 		}
 		return driver.MockExecResponse{ExitCode: 0}
 	}
@@ -255,7 +258,10 @@ auth:
 `)
 
 	t.Setenv("HOME", t.TempDir())
-	mock.ExecResponder = func(_ string, _ driver.ExecRequest) driver.MockExecResponse {
+	mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+		if strings.Contains(strings.Join(req.Argv, " "), "[ -s ") {
+			return driver.MockExecResponse{Stdout: "taxiway-credential-absent\n"}
+		}
 		return driver.MockExecResponse{ExitCode: 0}
 	}
 

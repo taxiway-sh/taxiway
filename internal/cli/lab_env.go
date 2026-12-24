@@ -39,7 +39,11 @@ func runLabCommand(ctx context.Context, d driver.Driver, id, command string) (st
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("the command exited with code %d in the lab; to look into it: taxiway shell %s", res.ExitCode, config.LabDirOf(id))
+		lab := config.LabDirOf(id)
+		if running, err := d.Running(ctx, id); err == nil && !running {
+			return "", fmt.Errorf("lab %q is not running; start it with: taxiway up %s", lab, lab)
+		}
+		return "", fmt.Errorf("the command exited with code %d in the lab; check it with: taxiway doctor %s", res.ExitCode, lab)
 	}
 	return stdout.String(), nil
 }

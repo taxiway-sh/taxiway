@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +29,7 @@ func failCommandsContaining(mock *driver.MockDriver, fragment string) {
 func requireLabCommandError(t *testing.T, err error) {
 	t.Helper()
 	require.ErrorContains(t, err, "exited with code 1")
-	require.ErrorContains(t, err, "taxiway shell mylab")
+	require.ErrorContains(t, err, "taxiway doctor mylab")
 	require.NotContains(t, err.Error(), "raw output")
 }
 
@@ -90,11 +91,49 @@ func TestAgentCredentialIsNotReplacedWhenItsCheckFails(t *testing.T) {
 	require.Empty(t, mock.CopyLog)
 }
 
+// A login profile in the lab may print text around the answer.
+func TestAgentCredentialIsCopiedOnlyWhenTheLabHasNone(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stdout  string
+		copies  int
+		wantErr string
+	}{
+		"present":              {"taxiway-credential-present\n", 0, ""},
+		"present after banner": {"Welcome\n\ntaxiway-credential-present\n", 0, ""},
+		"absent after banner":  {"Welcome\n\ntaxiway-credential-absent\nBye\n", 1, ""},
+		"no answer":            {"Welcome\n", 0, "gave no answer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mock := driver.NewMockDriver(t.TempDir())
+			require.NoError(t, mock.Create(testCtx(t), idName("mylab"), driver.CreateOptions{}))
+			mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+				if strings.Contains(strings.Join(req.Argv, " "), "[ -s ") {
+					return driver.MockExecResponse{Stdout: tc.stdout}
+				}
+				return driver.MockExecResponse{}
+			}
+			src := filepath.Join(t.TempDir(), "credential")
+			require.NoError(t, os.WriteFile(src, []byte("placeholder"), 0o600))
+
+			err := bootstrapAgentAuthCredential(testCtx(t), mock, config.LabRef{Lab: "mylab"}, "codex",
+				config.AgentAuthCredentialFile{HostPath: src, LabPath: "~/.codex/auth.json"})
+
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+			}
+			require.Len(t, mock.CopyLog, tc.copies)
+		})
+	}
+}
+
 // The mock driver runs these commands in a real shell.
 func TestLabAuthCredentialFilePresent(t *testing.T) {
 	mock := driver.NewMockDriver(t.TempDir())
 	require.NoError(t, mock.Create(testCtx(t), idName("mylab"), driver.CreateOptions{}))
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "agent")
+	require.NoError(t, os.Mkdir(dir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "filled"), []byte("placeholder"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "empty"), nil, 0o600))
 	for name, want := range map[string]bool{"filled": true, "empty": false, "missing": false} {
@@ -102,6 +141,29 @@ func TestLabAuthCredentialFilePresent(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, want, present, name)
 	}
+
+	if os.Geteuid() == 0 {
+		t.Skip("root can search any directory")
+	}
+	require.NoError(t, os.Chmod(dir, 0o600))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	_, err := labAuthCredentialFilePresent(testCtx(t), mock, config.LabRef{Lab: "mylab"}, filepath.Join(dir, "filled"))
+	requireLabCommandError(t, err)
+}
+
+type stoppedLabDriver struct{ *driver.MockDriver }
+
+func (stoppedLabDriver) Running(context.Context, string) (bool, error) { return false, nil }
+
+// Docker answers a command for a stopped container with an exit code.
+func TestLabCommandErrorSaysWhenTheLabIsNotRunning(t *testing.T) {
+	mock := driver.NewMockDriver(t.TempDir())
+	require.NoError(t, mock.Create(testCtx(t), idName("mylab"), driver.CreateOptions{}))
+	failCommandsContaining(mock, "cat ")
+
+	_, err := readExistingLabEnvFile(testCtx(t), stoppedLabDriver{mock}, config.LabRef{Lab: "mylab"})
+
+	require.ErrorContains(t, err, "is not running; start it with: taxiway up mylab")
 }
 
 func TestReadLabEnvFileFailsWhenItsDirectoryCannotBeSearched(t *testing.T) {
