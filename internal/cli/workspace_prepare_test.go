@@ -439,6 +439,7 @@ func TestWorkspaceIgnoresTaxiwayRefsOfTheSource(t *testing.T) {
 	r.prepare(t)
 
 	require.Equal(t, updated, r.bareRef(t, "refs/heads/main"))
+	require.Empty(t, r.bareRef(t, "refs/taxiway/source/taxiway/source/heads/main"))
 }
 
 func TestWorkspaceRefreshSucceedsWhenRefsCannotBePacked(t *testing.T) {
