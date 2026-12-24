@@ -298,7 +298,7 @@ func recordedLabName(stateDir, lab string) (string, error) {
 	if err := checkRefNamesLab(ref, idName(lab)); err != nil {
 		return "", err
 	}
-	return ref.Lab, nil
+	return nameAtCreation(stateDir, ref.Lab), nil
 }
 
 func runRecordStart(cmd *cobra.Command, state *RootState, lab, name string) error {
@@ -326,7 +326,7 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 	}
 
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	lab = ref.Lab
+	lab = nameAtCreation(stateDir, ref.Lab)
 	store := recording.NewStore(stateDir, lab)
 	idx, err := store.Load()
 	if err != nil {
@@ -386,7 +386,7 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 	}
 
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	lab = ref.Lab
+	lab = nameAtCreation(stateDir, ref.Lab)
 	store := recording.NewStore(stateDir, lab)
 	idx, err := store.Load()
 	if err != nil {

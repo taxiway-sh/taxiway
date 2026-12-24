@@ -131,6 +131,15 @@ func TestRecordingsAreFoundByThePrefixedName(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Contains(t, out, "kept")
+
+	// The lab "demo", renamed in its ref.json only.
+	require.NoError(t, os.MkdirAll(filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), "demo", "git"), 0o755))
+	createNamedLab(t, state, "taxiway-demo")
+
+	out, _, err = execAlias(t, root, stdout, stderr, "record", "list", "demo")
+
+	require.NoError(t, err)
+	require.Contains(t, out, "kept")
 }
 
 // Written by hand, so that the test does not depend on the disk ignoring case.
