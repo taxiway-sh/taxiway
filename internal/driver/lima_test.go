@@ -209,6 +209,28 @@ func TestRealLimaTemplateUsesMinimalRuntimeMounts(t *testing.T) {
 	require.NotContains(t, rendered, `mountPoint: "/lab/observability"`)
 }
 
+// Lima installs rootless containerd unless a template turns it off. Labs do not
+// use it, and its install made slow hosts miss the startup deadline.
+func TestRealLimaTemplateDisablesGuestContainerd(t *testing.T) {
+	outPath := filepath.Join(t.TempDir(), "rendered.yaml")
+	tmplPath := filepath.Join(findRepoRoot(t), "infra", "lima", "agent-lab.yaml.tmpl")
+	require.NoError(t, renderLimaYAML(tmplPath, LimaTemplateData{Orch: "codex"}, outPath))
+	raw, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+
+	var rendered struct {
+		Containerd struct {
+			System *bool `yaml:"system"`
+			User   *bool `yaml:"user"`
+		} `yaml:"containerd"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &rendered))
+	require.NotNil(t, rendered.Containerd.System)
+	require.NotNil(t, rendered.Containerd.User)
+	require.False(t, *rendered.Containerd.System)
+	require.False(t, *rendered.Containerd.User)
+}
+
 func TestRealLimaTemplateMapsObservabilityHost(t *testing.T) {
 	repoRoot := findRepoRoot(t)
 	tmplPath := filepath.Join(repoRoot, "infra", "lima", "agent-lab.yaml.tmpl")
