@@ -146,7 +146,9 @@ ingestion settings, naming the lab and the `taxiway gateway <lab>` command to
 run. This includes gateways created before observability was started.
 
 Run the suggested command to create the lab's Langfuse project and ingestion
-keys and refresh its sidecar. Until then, its model calls remain untraced;
+keys and refresh its sidecar. The lab must be running: start a stopped one with
+`taxiway up <lab>` first. Langfuse must be running too, or the command leaves
+tracing out. Until then, its model calls remain untraced;
 earlier calls cannot be recovered as traces. Starting observability leaves
 existing gateways running rather than restarting them automatically.
 

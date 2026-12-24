@@ -110,6 +110,7 @@ func TestWarnUntracedLabGateways(t *testing.T) {
 			} else {
 				assert.Contains(t, out.String(), tc.warning)
 				assert.Contains(t, out.String(), `lab "mylab"`)
+				assert.Contains(t, out.String(), "Start the lab if it is stopped")
 				assert.Contains(t, out.String(), "gateway -- 'mylab'")
 			}
 			assert.NotContains(t, out.String(), "fixture-secret")
@@ -1247,6 +1248,7 @@ exit 0
 			state.Flags.StateDir = labStateDir
 			// The rendered configuration is the sidecar's input. Keys that were
 			// written to gateway/env later must not hide an unconfigured sidecar.
+			composeFiles := map[string]string{}
 			for _, lab := range []string{"-untraced", "traced"} {
 				ref := config.LabRef{Lab: lab, Orch: "codex", Driver: "docker"}
 				require.NoError(t, writeLabGatewayEnv(labStateDir, ref, map[string]string{
@@ -1257,7 +1259,9 @@ exit 0
 				if lab == "traced" {
 					compose += "      LANGFUSE_PUBLIC_KEY: pk-fixture\n      LANGFUSE_SECRET_KEY: sk-fixture\n      LANGFUSE_OTEL_HOST: http://langfuse.internal\n"
 				}
-				require.NoError(t, os.WriteFile(filepath.Join(labGatewayDir(labStateDir, ref), "litellm.compose.yml"), []byte(compose), 0o600))
+				path := filepath.Join(labGatewayDir(labStateDir, ref), "litellm.compose.yml")
+				require.NoError(t, os.WriteFile(path, []byte(compose), 0o600))
+				composeFiles[path] = compose
 			}
 			root.SetArgs(args)
 
@@ -1268,13 +1272,17 @@ exit 0
 				assert.Contains(t, stdout.String(), "Taxiway runtime initialized.")
 				assert.Contains(t, stdout.String(), "Create your first lab with `taxiway up mylab --type codex`")
 			}
-			assert.Contains(t, stdout.String(), `lab "-untraced" gateway is not configured to send Langfuse traces. Run: taxiway --state-dir `+shellQuote(labStateDir)+` gateway -- '-untraced'`)
+			assert.Contains(t, stdout.String(), `lab "-untraced" gateway is not configured to send Langfuse traces. `+untracedGatewayFix+`taxiway --state-dir `+shellQuote(labStateDir)+` gateway -- '-untraced'`)
 			assert.NotContains(t, stdout.String(), `lab "traced" gateway is not configured`)
 			assert.NotContains(t, stdout.String(), "fixture-gateway-key")
 			assert.NotContains(t, stdout.String(), "pk-fixture")
 			assert.NotContains(t, stdout.String(), "sk-fixture")
 			// The warning must leave existing gateways untouched.
-			assert.FileExists(t, filepath.Join(labStateDir, "-untraced", "gateway", "litellm.compose.yml"))
+			for path, before := range composeFiles {
+				after, err := os.ReadFile(path)
+				require.NoError(t, err)
+				assert.Equal(t, before, string(after))
+			}
 			assert.Contains(t, stdout.String(), "✓ Proxy started")
 			assert.Empty(t, stderr.String())
 			caddy, err := os.ReadFile(proxyConfigStatePath(proxyDir))
@@ -1300,7 +1308,7 @@ exit 0
 			var hint string
 			for _, line := range strings.Split(stdout.String(), "\n") {
 				if strings.Contains(line, `lab "-untraced"`) {
-					_, hint, _ = strings.Cut(line, "Run: ")
+					_, hint, _ = strings.Cut(line, "then run: ")
 				}
 			}
 			require.NotEmpty(t, hint)

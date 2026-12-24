@@ -1022,6 +1022,10 @@ func initializeTaxiwayRuntime(state *RootState, w io.Writer, printAccess bool) (
 	return taxiwayRuntimeInitResult{Observability: runtime, Proxy: proxy, EnvPath: envPath}, nil
 }
 
+// The gateway command copies settings into the lab, which must be running, and
+// leaves tracing out while Langfuse is not.
+const untracedGatewayFix = "Start the lab if it is stopped, check that taxiway status shows Langfuse running, then run: "
+
 // Inspect the rendered sidecar configuration: ingestion keys in gateway/env
 // alone do not mean an existing sidecar was configured to use them.
 func warnUntracedLabGateways(w io.Writer, state *RootState) {
@@ -1044,12 +1048,12 @@ func warnUntracedLabGateways(w io.Writer, state *RootState) {
 		data, err := os.ReadFile(sidecar.ComposePath)
 		if err != nil || yaml.Unmarshal(data, &compose) != nil {
 			// Do not print parser errors: the source includes gateway secrets.
-			fmt.Fprintf(w, "Warning: could not check Langfuse tracing for lab %q. Run: %s gateway -- %s\n", sidecar.Lab, command, shellQuote(sidecar.Lab))
+			fmt.Fprintf(w, "Warning: could not check Langfuse tracing for lab %q. "+untracedGatewayFix+"%s gateway -- %s\n", sidecar.Lab, command, shellQuote(sidecar.Lab))
 			continue
 		}
 		env := compose.Services["litellm"].Environment
 		if env[labLangfuseProjectPublicKeyEnv] == "" || env[labLangfuseProjectSecretKeyEnv] == "" || env["LANGFUSE_OTEL_HOST"] == "" {
-			fmt.Fprintf(w, "Warning: lab %q gateway is not configured to send Langfuse traces. Run: %s gateway -- %s\n", sidecar.Lab, command, shellQuote(sidecar.Lab))
+			fmt.Fprintf(w, "Warning: lab %q gateway is not configured to send Langfuse traces. "+untracedGatewayFix+"%s gateway -- %s\n", sidecar.Lab, command, shellQuote(sidecar.Lab))
 		}
 	}
 }
