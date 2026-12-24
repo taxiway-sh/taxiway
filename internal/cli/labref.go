@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -46,6 +47,68 @@ func makeLabRef(lab, orchType string) (config.LabRef, error) {
 	return config.LabRef{Lab: lab, Orch: orchType}, nil
 }
 
+// labRefToCreate returns the ref of the lab that a command creates or reuses.
+// An existing lab keeps the name in its ref.json; a new one must have a name
+// that no other lab, container or gateway already uses.
+func labRefToCreate(ctx context.Context, state *RootState, lab, orchType string) (config.LabRef, error) {
+	ref, err := makeLabRef(lab, orchType)
+	if err != nil {
+		return config.LabRef{}, err
+	}
+	id := idName(lab)
+	existing, ok, err := state.Driver.ReadLabRef(ctx, id)
+	if err != nil {
+		return config.LabRef{}, fmt.Errorf("read lab ref for %s: %w", id, err)
+	}
+	if ok {
+		if err := checkRefNamesLab(existing, id); err != nil {
+			return config.LabRef{}, err
+		}
+		if existing.Lab != "" {
+			ref.Lab = existing.Lab
+		}
+		return ref, nil
+	}
+	if err := config.ValidateNewLabName(lab); err != nil {
+		return config.LabRef{}, err
+	}
+	for _, other := range readableLabRefs(config.StateDir(state.Flags.StateDir, state.RepoDir)) {
+		if labLiteLLMSlug(other.Lab) == labLiteLLMSlug(lab) {
+			return config.LabRef{}, fmt.Errorf("lab %q cannot be created: lab %q would share its gateway, because names that differ only by case, dashes or underscores give the same one; choose another name", lab, other.Lab)
+		}
+	}
+	return ref, nil
+}
+
+// readableLabRefs returns the labs that have a valid ref.json. A damaged lab must
+// not block the commands on the others.
+func readableLabRefs(stateDir string) []config.LabRef {
+	entries, err := os.ReadDir(stateDir)
+	if err != nil {
+		return nil
+	}
+	var refs []config.LabRef
+	for _, entry := range entries {
+		if !entry.IsDir() || config.LabDirOf(entry.Name()) != entry.Name() {
+			continue
+		}
+		if ref, ok, err := config.ReadLabRef(stateDir, entry.Name()); err == nil && ok && ref.Lab != "" {
+			refs = append(refs, ref)
+		}
+	}
+	return refs
+}
+
+// checkRefNamesLab refuses a ref.json that belongs to another lab. On a disk
+// that ignores case, "mylab" finds the state of "MyLab", while the containers
+// of the two names are different.
+func checkRefNamesLab(ref config.LabRef, id string) error {
+	if ref.Lab == "" || idName(ref.Lab) == id {
+		return nil
+	}
+	return fmt.Errorf("lab %q does not exist; its state directory belongs to lab %q: use that name", config.LabDirOf(id), ref.Lab)
+}
+
 // loadLabRef reads the required LabRef sidecar for id.
 func loadLabRef(ctx context.Context, state *RootState, id string) (config.LabRef, error) {
 	ref, ok, err := state.Driver.ReadLabRef(ctx, id)
@@ -55,6 +118,9 @@ func loadLabRef(ctx context.Context, state *RootState, id string) (config.LabRef
 	if ok {
 		if ref.Driver == "" {
 			return config.LabRef{}, fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
+		}
+		if err := checkRefNamesLab(ref, id); err != nil {
+			return config.LabRef{}, err
 		}
 		return ref, nil
 	}
@@ -78,7 +144,7 @@ func validateLabArg(lab string) error {
 }
 
 func labNameHelpText() string {
-	return fmt.Sprintf("Lab names must be %d characters or fewer and contain only letters, numbers, dashes, or underscores.", config.MaxLabNameLength)
+	return fmt.Sprintf("Lab names must be %d characters or fewer and contain only letters, numbers, dashes, or underscores.\nA new name starts and ends with a letter or a number, has no two dashes or underscores in a row, and differs from existing names by more than case, dashes or underscores.", config.MaxLabNameLength)
 }
 
 // completeActiveLabs returns a completion function for active lab names.

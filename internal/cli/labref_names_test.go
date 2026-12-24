@@ -1,0 +1,142 @@
+package cli
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/taxiway-sh/taxiway/internal/config"
+	"github.com/taxiway-sh/taxiway/internal/driver"
+	"github.com/taxiway-sh/taxiway/internal/phases"
+	"github.com/taxiway-sh/taxiway/internal/recording"
+)
+
+func createNamedLab(t *testing.T, state *RootState, lab string) string {
+	t.Helper()
+	id := idName(lab)
+	require.NoError(t, state.Driver.Create(context.Background(), id, driver.CreateOptions{}))
+	require.NoError(t, state.Driver.WriteLabRef(context.Background(), id, config.LabRef{Lab: lab, Orch: "codex", Driver: "mock"}))
+	return id
+}
+
+func TestNewLabNameMustNotClash(t *testing.T) {
+	for _, command := range []string{"up", "prepare", "create"} {
+		for name, message := range map[string]string{
+			"My-Lab":       `lab "my_lab" would share its gateway`,
+			"my-lab":       `lab "my_lab" would share its gateway`,
+			"proxy":        "reserved for the Taxiway proxy",
+			"taxiway-demo": `use "demo"`,
+			"my--lab":      "single dashes or underscores",
+		} {
+			t.Run(command+" "+name, func(t *testing.T) {
+				root, state, _, stdout, stderr := buildAliasTestRoot(t)
+				createNamedLab(t, state, "my_lab")
+
+				_, _, err := execAlias(t, root, stdout, stderr, command, name, "--type", "codex")
+
+				require.ErrorContains(t, err, message)
+				exists, err := state.Driver.Exists(context.Background(), idName(name))
+				require.NoError(t, err)
+				require.False(t, exists)
+			})
+		}
+	}
+}
+
+func TestExistingLabsKeepTheirNames(t *testing.T) {
+	for _, name := range []string{"proxy", "my--lab", "lab_", "taxiway-demo"} {
+		t.Run(name, func(t *testing.T) {
+			root, state, _, stdout, stderr := buildAliasTestRoot(t)
+			id := createNamedLab(t, state, name)
+			createNamedLab(t, state, "other")
+
+			ref, err := labRefToCreate(context.Background(), state, name, "codex")
+			require.NoError(t, err)
+			require.Equal(t, name, ref.Lab)
+
+			_, _, err = execAlias(t, root, stdout, stderr, "rm", "--yes", name)
+			require.NoError(t, err)
+			exists, err := state.Driver.Exists(context.Background(), id)
+			require.NoError(t, err)
+			require.False(t, exists)
+		})
+	}
+}
+
+func TestDamagedLabDoesNotBlockTheOthers(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	createNamedLab(t, state, "good")
+	id := createNamedLab(t, state, "damaged")
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	require.NoError(t, os.WriteFile(filepath.Join(stateDir, config.LabDirOf(id), "ref.json"), []byte("{"), 0o644))
+
+	_, err := labRefToCreate(context.Background(), state, "new", "codex")
+	require.NoError(t, err)
+	_, _, err = execAlias(t, root, stdout, stderr, "rm", "--yes", "good")
+	require.NoError(t, err)
+}
+
+func TestExistingLabIsFoundByItsPrefixedName(t *testing.T) {
+	_, state, _, _, _ := buildAliasTestRoot(t)
+	createNamedLab(t, state, "demo")
+
+	ref, err := labRefToCreate(context.Background(), state, "taxiway-demo", "codex")
+
+	require.NoError(t, err)
+	require.Equal(t, "demo", ref.Lab)
+}
+
+// Written by hand, so that the test does not depend on the disk ignoring case.
+func TestStateOfAnotherLabIsRefused(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	root.AddCommand(newRecordCmd(state))
+	id := createNamedLab(t, state, "mylab")
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	require.NoError(t, config.WriteLabRef(stateDir, id, config.LabRef{Lab: "MyLab", Orch: "codex", Driver: "mock"}))
+	store := recording.NewStore(stateDir, "mylab")
+	require.NoError(t, store.Save(recording.Index{Sessions: []recording.Session{{ID: "one", Name: "kept", State: recording.StateStopped}}}))
+
+	for _, args := range [][]string{
+		{"rm", "--yes", "mylab"},
+		{"up", "mylab", "--type", "codex"},
+		{"reset", "--yes", "mylab"},
+		{"record", "rm", "mylab", "--name", "kept"},
+	} {
+		_, _, err := execAlias(t, root, stdout, stderr, args...)
+		require.ErrorContains(t, err, `belongs to lab "MyLab"`, "command: %v", args)
+	}
+
+	exists, err := state.Driver.Exists(context.Background(), id)
+	require.NoError(t, err)
+	require.True(t, exists)
+	idx, err := store.Load()
+	require.NoError(t, err)
+	require.Len(t, idx.Sessions, 1)
+}
+
+func TestRmSaysThatASharedGatewayIsRemoved(t *testing.T) {
+	for _, dryRun := range []bool{false, true} {
+		root, state, _, stdout, stderr := buildAliasTestRoot(t)
+		stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+		for _, lab := range []string{"my_lab", "my-lab", "other"} {
+			id := createNamedLab(t, state, lab)
+			require.NoError(t, phases.Mark(stateDir, id, phases.PhaseGateway))
+		}
+		args := []string{"rm", "--yes", "my_lab"}
+		if dryRun {
+			args = append(args, "--dry-run")
+		}
+
+		out, _, err := execAlias(t, root, stdout, stderr, args...)
+
+		require.NoError(t, err)
+		require.Contains(t, out, `labs "my_lab" and "my-lab" share one gateway`)
+		require.Contains(t, out, "taxiway gateway my-lab")
+		require.NotContains(t, out, `"other"`)
+		_, err = os.Stat(filepath.Join(stateDir, "my-lab", "ref.json"))
+		require.NoError(t, err)
+	}
+}

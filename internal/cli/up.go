@@ -152,7 +152,7 @@ Use --from <phase> to resume from a specific phase.`,
 				return err
 			}
 
-			ref, err := makeLabRef(args[0], orchType)
+			ref, err := labRefToCreate(context.Background(), state, args[0], orchType)
 			if err != nil {
 				return err
 			}
@@ -311,7 +311,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ref, err := makeLabRef(args[0], orchType)
+			ref, err := labRefToCreate(context.Background(), state, args[0], orchType)
 			if err != nil {
 				return err
 			}

@@ -532,6 +532,13 @@ func runRecordRmByID(cmd *cobra.Command, state *RootState, lab, recordingID stri
 }
 func removeRecording(cmd *cobra.Command, state *RootState, lab, name, recordingID string, force bool) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	if ref, ok, err := config.ReadLabRef(stateDir, idName(lab)); err != nil {
+		return err
+	} else if ok {
+		if err := checkRefNamesLab(ref, idName(lab)); err != nil {
+			return err
+		}
+	}
 	store := recording.NewStore(stateDir, lab)
 	idx, err := store.Load()
 	if err != nil {

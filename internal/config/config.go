@@ -26,6 +26,10 @@ const (
 )
 
 var orchNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
+// newLabNameRe is what Lima accepts after the "taxiway-" prefix: single dashes
+// or underscores between letters and numbers.
+var newLabNameRe = regexp.MustCompile(`^[a-zA-Z0-9]+([_-][a-zA-Z0-9]+)*$`)
 var labHostSlugRe = regexp.MustCompile(`[^a-z0-9-]+`)
 
 // reservedLabNames are words that Cobra treats as built-in sub-commands or
@@ -60,6 +64,25 @@ func ValidateLabName(name string) error {
 	}
 	if reservedLabNames[name] {
 		return fmt.Errorf("invalid lab name %q — reserved word", name)
+	}
+	return nil
+}
+
+// ValidateNewLabName applies the rules for a lab that does not exist yet.
+// Labs created before these rules keep their names, so commands on an existing
+// lab use ValidateLabName.
+func ValidateNewLabName(name string) error {
+	if err := ValidateLabName(name); err != nil {
+		return err
+	}
+	if short := LabDirOf(name); short != name {
+		return fmt.Errorf("invalid lab name %q: Taxiway adds the prefix %q itself; use %q", name, strings.TrimSuffix(name, short), short)
+	}
+	if !newLabNameRe.MatchString(name) {
+		return fmt.Errorf("invalid lab name %q: it must start and end with a letter or a number, with single dashes or underscores in between", name)
+	}
+	if strings.EqualFold(name, DefaultProxyDir) {
+		return fmt.Errorf("invalid lab name %q: reserved for the Taxiway proxy", name)
 	}
 	return nil
 }
