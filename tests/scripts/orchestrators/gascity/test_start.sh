@@ -343,6 +343,33 @@ done
 rm -f "$tmp/running"
 
 echo ""
+echo "=== gascity start --force deletes the city only when confirmed ==="
+mkdir -p "$city/worktrees/demo"
+git init -q "$city/worktrees/demo"
+echo work > "$city/worktrees/demo/unsaved.txt"
+: > "$tmp/gc.log"
+set +e
+out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=true)"
+status=$?
+set -e
+if [[ "$status" != 0 && -f "$city/worktrees/demo/unsaved.txt" && -f "$city/city.toml" ]]; then
+  _pass "keeps the city without --yes"
+else
+  _fail "keeps the city without --yes" "status $status" "$out"
+fi
+_assert_contains "names the directory" "$out" "--force deletes the Gas City city at $city"
+_assert_contains "names the worktree with work" "$out" "$city/worktrees/demo:"
+_assert_contains "says how to confirm" "$out" "taxiway start demo --force --yes"
+_assert_not_contains "stops nothing before the confirmation" "$(cat "$tmp/gc.log")" "gc"
+
+out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=true)"
+if [[ ! -e "$city/worktrees/demo" && -f "$city/city.toml" && -d "$rig/.git" ]]; then
+  _pass "recreates the city with --yes and keeps the repository"
+else
+  _fail "recreates the city with --yes and keeps the repository" "$out"
+fi
+
+echo ""
 echo "=== gascity start fails when sessions never become active ==="
 set +e
 out="$(run_start env GC_RIG_PATH="$rig" GC_SESSION_STATE=creating)"

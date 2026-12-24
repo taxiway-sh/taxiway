@@ -236,6 +236,49 @@ PY
   fi
 done
 
+echo "=== gastown start --force deletes the HQ only when confirmed ==="
+force_hq="$tmp/force-hq"
+mkdir -p "$force_hq/demo_rig/crew/demo_crew"
+touch "$force_hq/.taxiway-hq-initialized"
+git init -q "$force_hq/demo_rig/crew/demo_crew"
+echo work > "$force_hq/demo_rig/crew/demo_crew/unsaved.txt"
+
+run_force() {
+  PATH="$fake_bin:$PATH" HOME="$home" GT_LOG="$tmp/force-gt.log" TMUX_LOG="$tmux_log" \
+  GT_DAEMON_STATUS_AFTER_START_OUTPUT="Daemon is running. Last heartbeat: now" \
+  GT_DAEMON_LOGS_OUTPUT="Heartbeat complete (#1)" \
+  TAXIWAY_HQ_DIR="$force_hq" TAXIWAY_LAB=demo TAXIWAY_LITELLM_API_KEY="test-key" \
+  TAXIWAY_SET_MODEL="test-selected-claude-model" TAXIWAY_FORCE=true \
+  "$@" bash "$START_SH" 2>&1
+}
+
+: > "$tmp/force-gt.log"
+set +e
+force_output="$(run_force env)"
+force_status=$?
+set -e
+if [[ "$force_status" != 0 && -f "$force_hq/demo_rig/crew/demo_crew/unsaved.txt" ]]; then
+  _pass "keeps the HQ without --yes"
+else
+  _fail "keeps the HQ without --yes" "status $force_status" "$force_output"
+fi
+_assert_contains "names the directory" "$force_output" "--force deletes the Gas Town HQ at $force_hq"
+_assert_contains "names the repository with work" "$force_output" "$force_hq/demo_rig/crew/demo_crew:"
+_assert_contains "says how to confirm" "$force_output" "taxiway start demo --force --yes"
+_assert_not_contains "runs no gt command before the confirmation" "$(cat "$tmp/force-gt.log")" "gt"
+
+force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan)"
+_assert_contains "the plan names the repository with work" "$force_output" "$force_hq/demo_rig/crew/demo_crew:"
+_assert_contains "the plan says that --yes is needed" "$force_output" "Without --yes, nothing is deleted"
+
+force_output="$(run_force env TAXIWAY_FORCE_CONFIRMED=true)"
+if [[ ! -e "$force_hq/demo_rig" ]]; then
+  _pass "deletes the HQ with --yes"
+else
+  _fail "deletes the HQ with --yes" "$force_output"
+fi
+_assert_contains "creates the HQ again" "$(cat "$tmp/force-gt.log")" "gt install $force_hq --git"
+
 echo "=== gastown start logs daemon output when gt up fails ==="
 
 tmp_failure="$(mktemp -d)"

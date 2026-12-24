@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -176,11 +177,19 @@ func labGatewayStateExists(stateDir string, ref config.LabRef) bool {
 
 // newStartCmd: taxiway start <lab>
 func newStartCmd(state *RootState) *cobra.Command {
-	var force bool
+	var force, yes bool
 	var setValues, clearSet []string
 	cmd := &cobra.Command{
-		Use:               "start <lab>",
-		Short:             "Start lab runtime sessions",
+		Use:   "start <lab>",
+		Short: "Start lab runtime sessions",
+		Long: `Start the lab's runtime sessions.
+
+With --force, Gas Town and Gas City delete their HQ or city and create it again.
+The command first says what would be lost, and stops unless --yes is given. Use
+--dry-run to only see it. Other orchestrators ignore --force.
+
+To run the start phase again without deleting anything:
+  taxiway up <lab> --from start --force`,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, a []string) error {
@@ -203,7 +212,7 @@ func newStartCmd(state *RootState) *cobra.Command {
 				return fmt.Errorf("lab %q has no orchestrator type; re-create with: taxiway up %s --type <orch>", a[0], a[0])
 			}
 			if state.Flags.DryRun {
-				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseStart)
+				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseStart, phasePlanOptions{Force: force, ForceConfirmed: yes})
 			}
 			script, err := config.StartScript(state.RepoDir, ref.Orch)
 			if err != nil {
@@ -215,6 +224,7 @@ func newStartCmd(state *RootState) *cobra.Command {
 			}
 			if force {
 				env["TAXIWAY_FORCE"] = "true"
+				env["TAXIWAY_FORCE_CONFIRMED"] = strconv.FormatBool(yes)
 			}
 			if err := preparePortForward(ctx, state, ref, env); err != nil {
 				return err
@@ -226,7 +236,8 @@ func newStartCmd(state *RootState) *cobra.Command {
 			return markPhase(state, stateDir, id, phases.PhaseStart)
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "reinitialize even if already initialized")
+	cmd.Flags().BoolVar(&force, "force", false, "delete the Gas Town HQ or Gas City city and create it again (requires --yes when there is one)")
+	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "confirm the deletion made by --force")
 	addSetFlags(cmd, &setValues, &clearSet)
 	addDryRunFlag(cmd, state)
 	return cmd
@@ -256,7 +267,7 @@ func newGatewayCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			if state.Flags.DryRun {
-				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseGateway)
+				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseGateway, phasePlanOptions{})
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 			if err := reconcileGateway(ctx, state, ref); err != nil {
@@ -299,7 +310,7 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			if state.Flags.DryRun {
-				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseWorkspace)
+				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseWorkspace, phasePlanOptions{})
 			}
 			if !workspaceConfigured(ref) {
 				fmt.Fprintln(cmd.OutOrStdout(), "No repo configured for this lab — skipping workspace phase")
@@ -373,7 +384,7 @@ func newInstallCmd(state *RootState) *cobra.Command {
 				return fmt.Errorf("lab %q has no orchestrator type; re-create with: taxiway up %s --type <orch>", a[0], a[0])
 			}
 			if state.Flags.DryRun {
-				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseInstall)
+				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseInstall, phasePlanOptions{})
 			}
 			if err := runPhase(ctx, state, ref, phases.PhaseInstall); err != nil {
 				return err
@@ -415,7 +426,7 @@ func newVerifyCmd(state *RootState) *cobra.Command {
 				return fmt.Errorf("lab %q has no orchestrator type", a[0])
 			}
 			if state.Flags.DryRun {
-				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseVerify)
+				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseVerify, phasePlanOptions{})
 			}
 			env, err := buildBaseEnv(state.RepoDir, ref)
 			if err != nil {

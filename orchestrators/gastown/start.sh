@@ -5,6 +5,8 @@ export PATH="$HOME/.local/bin:$PATH"
 
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
+# shellcheck source=../../infra/workspace/reinitialize.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/workspace/reinitialize.sh"
 
 log() { printf '\n\033[1;34m[gastown-start]\033[0m %s\n' "$*"; }
 
@@ -28,12 +30,25 @@ GASTOWN_LITELLM_AGENT="claude-code-litellm"
 GASTOWN_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
 TAXIWAY_LITELLM_BASE_URL="${TAXIWAY_LITELLM_BASE_URL:-http://${TAXIWAY_LAB:-lab}.litellm.internal:4000}"
 
+confirm_reinitialize() {
+    taxiway_confirm_reinitialize "Gas Town HQ" "$HQ_DIR" \
+        "every rig with its clones, crews and worktrees, and all tasks and mail"
+}
+
 if taxiway_is_plan; then
     log "Configuring Claude Code tool search and MCP settings"
     taxiway_plan_detail "tool search: ${TAXIWAY_SET_TOOL_SEARCH:-true}"
     taxiway_plan_detail "Claude AI MCP servers: ${TAXIWAY_SET_CLAUDEAI_MCP_SERVERS:-false}"
     log "Configuring Gas Town for the Taxiway LiteLLM gateway"
     taxiway_plan_detail "model: $GASTOWN_MODEL"
+    if [[ "$FORCE" == "true" ]]; then
+        log "Removing the existing Gas Town HQ at $HQ_DIR"
+        if taxiway_can_inspect; then
+            confirm_reinitialize
+        else
+            taxiway_plan_detail "an existing HQ is deleted only with --yes"
+        fi
+    fi
     if taxiway_can_inspect && [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
         log "Gas Town HQ already initialized at $HQ_DIR"
     else
@@ -296,6 +311,10 @@ wait_for_gastown_daemon_heartbeat() {
     return 1
 }
 
+if [[ "$FORCE" == "true" ]]; then
+    confirm_reinitialize
+fi
+
 source "$(dirname "$0")/../../infra/trace/events.sh" 2>/dev/null || true
 lab_emit_event phase start
 
@@ -303,12 +322,15 @@ require_litellm_env
 
 # Idempotence check
 if [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
-    echo "HQ already initialized at $HQ_DIR (use --force to reinitialize)"
+    echo "HQ already initialized at $HQ_DIR "
 else
     # Force: remove existing HQ
     if [[ "$FORCE" == "true" ]] && [[ -d "$HQ_DIR" ]]; then
         echo "Removing existing HQ at $HQ_DIR"
         rm -rf "$HQ_DIR"
+        if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
+            echo "The repository is no longer a rig. To add it back: taxiway workspace ${TAXIWAY_LAB:-<lab>}, then taxiway start ${TAXIWAY_LAB:-<lab>}"
+        fi
     fi
 
     mkdir -p "$HQ_DIR"

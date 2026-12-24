@@ -201,8 +201,31 @@ cd /lab/work/gc && gc resume
 `gc suspend` stops the agent sessions, and the city stays suspended until
 `gc resume`, even when the lab is stopped and started again. Resume it before
 you stop the lab: Taxiway's start phase waits for active agent sessions, so
-restarting a suspended city times out. If that happens, `taxiway start --force`
-recreates the city, without its state; `taxiway reset` also deletes the city.
+restarting a suspended city times out. If that happens, open a shell in the lab
+with its driver, because `taxiway shell` needs the missing session:
+
+```bash
+docker exec -it -u taxiway -e HOME=/home/taxiway taxiway-<lab> bash -l  # Docker
+limactl shell --workdir=/lab taxiway-<lab>                              # Lima
+```
+
+Resume the city there, then run the start phase again from the host:
+
+```bash
+cd /lab/work/gc && ~/.local/bin/gc resume
+```
+
+```bash
+taxiway up <lab> --from start --force
+```
+
+## Recreate the City
+
+`taxiway start <lab> --force --yes` deletes `/lab/work/gc` and creates a new
+city: agent worktrees, sessions, tasks and city configuration are lost. The
+repository clone is outside the city and is kept. Without `--yes`, the command
+lists the work it would delete and stops. `taxiway up --force` keeps the city;
+`taxiway reset` deletes it along with the repository clone.
 
 ## Reset
 

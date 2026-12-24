@@ -12,6 +12,8 @@ export PATH="$HOME/.local/bin:$PATH"
 
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
+# shellcheck source=../../infra/workspace/reinitialize.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/workspace/reinitialize.sh"
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -46,12 +48,22 @@ if [[ -n "${TAXIWAY_REPO_URL:-}" && -n "${TAXIWAY_WORKSPACE_DIR:-}" ]]; then
     RIG_ROOT="$(gascity_rig_root)"
 fi
 
+confirm_reinitialize() {
+    taxiway_confirm_reinitialize "Gas City city" "$GASCITY_CITY_DIR" \
+        "its agent worktrees, sessions, tasks and configuration"
+}
+
 if taxiway_is_plan; then
     log "Configuring Claude Code tool search and MCP settings"
     taxiway_plan_detail "tool search: ${TAXIWAY_SET_TOOL_SEARCH:-true}"
     taxiway_plan_detail "Claude AI MCP servers: ${TAXIWAY_SET_CLAUDEAI_MCP_SERVERS:-false}"
     if [[ "$FORCE" == "true" ]]; then
         log "Removing the existing Gas City city at $GASCITY_CITY_DIR"
+        if taxiway_can_inspect; then
+            confirm_reinitialize
+        else
+            taxiway_plan_detail "an existing city is deleted only with --yes"
+        fi
     fi
     if taxiway_can_inspect && [[ -f "$GASCITY_CITY_DIR/city.toml" ]] && [[ "$FORCE" != "true" ]]; then
         log "Gas City city already initialized at $GASCITY_CITY_DIR"
@@ -79,6 +91,10 @@ if taxiway_is_plan; then
     fi
     log "Starting tmux session '$SESSION'"
     exit 0
+fi
+
+if [[ "$FORCE" == "true" ]]; then
+    confirm_reinitialize
 fi
 
 source "$(dirname "$0")/../../infra/trace/events.sh" 2>/dev/null || true
