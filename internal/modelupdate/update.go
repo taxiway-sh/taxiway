@@ -3,8 +3,6 @@ package modelupdate
 import (
 	"crypto/sha256"
 	"fmt"
-	"maps"
-	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -103,41 +101,46 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 			templates[value(m, "provider")] = m
 		}
 	}
-	// names are the known ChatGPT models. Those of the catalog that show no sign
-	// of retirement are active.
-	names := []string{}
-	active := map[string]bool{}
-	for id := range d.Retirements {
-		names = append(names, id)
-	}
-	for _, c := range d.Candidates {
-		names = append(names, c.Name)
-	}
+	// unrecorded holds the catalog's ChatGPT models without a retirement.
+	unrecorded := map[string]bool{}
+	inCatalog := map[string]bool{}
 	for _, m := range models.Content {
 		if value(m, "provider") != "chatgpt" {
 			continue
 		}
-		id, status := value(m, "upstream"), value(m, "status")
-		names = append(names, id)
-		if status != "retired" && status != "deprecated" && value(m, "retirement_date") == "" {
-			active[id] = true
+		id := value(m, "upstream")
+		inCatalog[id] = true
+		if value(m, "status") != "retired" && value(m, "retirement_date") == "" {
+			unrecorded[id] = true
 		}
 	}
 	unread := []UnreadNotice{}
+	retiring := map[string]bool{} // by a notice marked as read
 	for _, n := range d.Unread {
-		// Reading a notice is not enough while the models its heading names are
-		// still active in the catalog.
-		if !n.read(readNotices) || slices.ContainsFunc(n.models(), func(id string) bool { return active[id] }) {
+		ids, marked := n.mark(readNotices)
+		if !marked {
 			unread = append(unread, n)
 			continue
 		}
-		note := "Notice " + n.title() + " (" + n.key() + ") was read by a person."
-		for _, id := range slices.Sorted(maps.Keys(active)) {
-			if n.mentions(id) {
-				note += " It mentions " + id + ", which has no retirement in the catalog."
+		missing := []string{}
+		note := "Notice " + n.title() + " (" + n.key() + ") was read by a person. Models it retires: " + strings.Join(ids, ", ") + "."
+		if len(ids) == 0 {
+			note = "Notice " + n.title() + " (" + n.key() + ") was read by a person. It retires no model."
+		}
+		for _, id := range ids {
+			retiring[id] = true
+			if unrecorded[id] {
+				missing = append(missing, id)
+			}
+			if !inCatalog[id] {
+				note += " " + id + " is not in the catalog and is not added."
 			}
 		}
 		d.Notes = append(d.Notes, note)
+		if len(missing) > 0 {
+			n.Reason = "marked as read, but the catalog records no retirement for " + strings.Join(missing, ", ")
+			unread = append(unread, n)
+		}
 	}
 	changes := []string{}
 	changed := false
@@ -145,8 +148,9 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 		if byName[c.Name] != nil {
 			continue
 		}
-		if c.Provider == "chatgpt" && slices.ContainsFunc(d.Unread, func(n UnreadNotice) bool { return n.concerns(c.Name, names) }) {
-			d.Notes = append(d.Notes, "Skipped "+c.Name+": a retirement notice the updater cannot read may concern it. Add it by hand if it should be routed.")
+		// An unread notice may retire any ChatGPT model, however it names it.
+		if c.Provider == "chatgpt" && (len(unread) > 0 || retiring[c.Name]) {
+			d.Notes = append(d.Notes, "Skipped "+c.Name+": a retirement notice to review, or marked as retiring it, holds it back.")
 			continue
 		}
 		if r, ok := d.Retirements[c.Name]; ok && r.Status != "active" {
@@ -240,7 +244,7 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 		report.WriteString("\n")
 	}
 	if len(unread) > 0 {
-		report.WriteString(UnreadNoticesHeading + "\n\nThe updater could not read these notices and changed no lifecycle from them. Read each one at its source and record the lifecycle of its models in the catalog; then add its key and heading as a line of `internal/modelupdate/read-notices.txt`. Both changes go to `main` in a pull request of their own. A notice stays listed while a model its heading names is active in the catalog, and a reworded notice gets a new key.\n\n")
+		report.WriteString(UnreadNoticesHeading + "\n\nThe updater could not read these notices and changed no lifecycle from them. Read each one at its source. In a pull request of your own, record the retirement of its models in the catalog and add a line to `internal/modelupdate/read-notices.txt`: the key, then the IDs of the models it retires separated by commas, or `none`. Until then, no new ChatGPT model is added.\n\n")
 		for _, n := range unread {
 			fmt.Fprintf(&report, "- %s on [ChatGPT models](%s), under %s, key `%s`: %s.\n", n.title(), ReferenceURLs["chatgpt"], quoted(n.Parent), n.key(), n.Reason)
 		}

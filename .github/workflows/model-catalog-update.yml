@@ -96,5 +96,5 @@ jobs:
             exit 1
           fi
       - name: Fail validation visibly after preparing review
-        if: steps.build.outcome != 'success' || steps.unit.outcome != 'success' || steps.scripts.outcome != 'success' || steps.gofmt.outcome != 'success' || steps.lint.outcome != 'success' || steps.protocol.outcome != 'success'
+        if: ${{ !cancelled() && (steps.build.outcome != 'success' || steps.unit.outcome != 'success' || steps.scripts.outcome != 'success' || steps.gofmt.outcome != 'success' || steps.lint.outcome != 'success' || steps.protocol.outcome != 'success') }}
         run: exit 1

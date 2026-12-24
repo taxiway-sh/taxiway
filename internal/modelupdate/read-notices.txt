@@ -1,3 +1,6 @@
 # ChatGPT retirement notices the updater cannot parse and a person has read.
-# One per line: the key from the report, then the heading. Record the models'
-# lifecycle in the catalog first. Delete lines the page no longer needs.
+# One per line: the key from the report, the IDs of the models the notice
+# retires (separated by commas, or "none"), then its heading as a comment:
+#   0123456789ab gpt-5.6-sol,gpt-5.6-terra GPT-5.6 Sol and Terra retirement
+# A notice stays listed until each of these models is retired or has a
+# retirement date in the catalog. Delete lines the page no longer needs.

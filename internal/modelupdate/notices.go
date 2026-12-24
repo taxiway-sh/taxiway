@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -14,9 +13,9 @@ import (
 // rest of the update goes on. Parent holds the headings above its own.
 type UnreadNotice struct{ Parent, Heading, Text, Reason string }
 
-// readNotices lists the notices a person has read, by key. No wording rule can
-// tell that a person acted on a notice, so without this list one under an
-// unusual heading would fail every run.
+// readNotices lists the notices a person has read: the key, then the IDs of the
+// models the notice retires, or "none". No wording rule can tell which models a
+// notice retires, nor that a person acted on it.
 //
 //go:embed read-notices.txt
 var readNotices string
@@ -26,15 +25,23 @@ func (n UnreadNotice) key() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(n.Parent+"\n"+n.Heading+"\n"+n.Text)))[:12]
 }
 
-// read reports whether a line of the list starts with the notice's key.
-func (n UnreadNotice) read(list string) bool {
+// mark returns the models a person says the notice retires, and whether the
+// list has a complete line for it.
+func (n UnreadNotice) mark(list string) (ids []string, ok bool) {
 	for _, line := range strings.Split(list, "\n") {
-		if key, _, _ := strings.Cut(strings.TrimSpace(line), " "); key == n.key() {
-			return true
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != n.key() || !markedModels.MatchString(fields[1]) {
+			continue
 		}
+		if fields[1] == "none" {
+			return nil, true
+		}
+		return strings.Split(fields[1], ","), true
 	}
-	return false
+	return nil, false
 }
+
+var markedModels = regexp.MustCompile(`^(?:none|gpt-[a-z0-9.-]+(?:,gpt-[a-z0-9.-]+)*)$`)
 
 // readChatNotice returns the model and date of a notice that is exactly one of
 // chatRetirementTemplates. slugs are the public Codex model IDs.
@@ -72,53 +79,6 @@ func readChatNotice(heading, text string, slugs map[string]bool) (id, day string
 		return id, day, nil
 	}
 	return "", "", fmt.Errorf("unrecognized retirement notice")
-}
-
-var chatHeadingModel = regexp.MustCompile(`^gpt-[0-9.]+(?:[ -][a-z0-9]+)*$`)
-var chatHeadingSuffix = regexp.MustCompile(`^[a-z]+$`)
-var chatHeadingList = regexp.MustCompile(`,? and |, `)
-
-// models returns the model IDs named by a heading that is exactly
-// "<model>[, <model>][ and <model>] retirement", where a later model may omit
-// the version it shares with the first ("GPT-5.6 Sol and Terra retirement").
-// It returns nil for any other heading.
-func (n UnreadNotice) models() []string {
-	names, ok := strings.CutSuffix(strings.ToLower(n.Heading), " retirement")
-	if !ok {
-		return nil
-	}
-	ids := []string{}
-	version := ""
-	for _, name := range chatHeadingList.Split(names, -1) {
-		if version != "" && chatHeadingSuffix.MatchString(name) {
-			name = version + " " + name
-		}
-		if !chatHeadingModel.MatchString(name) {
-			return nil
-		}
-		version, _, _ = strings.Cut(name, " ")
-		ids = append(ids, strings.ReplaceAll(name, " ", "-"))
-	}
-	return ids
-}
-
-// mention matches a model ID or its display name ("GPT-5.6 Sol").
-func mention(id string) *regexp.Regexp {
-	return regexp.MustCompile(`(?i)\b` + strings.ReplaceAll(regexp.QuoteMeta(id), "-", "[ -]") + `\b`)
-}
-
-// concerns reports whether the notice may be about this model: one its heading
-// names or, unless the heading names only known models, any it mentions.
-func (n UnreadNotice) concerns(id string, known []string) bool {
-	models := n.models()
-	if len(models) > 0 && !slices.ContainsFunc(models, func(model string) bool { return !slices.Contains(known, model) }) {
-		return slices.Contains(models, id)
-	}
-	return n.mentions(id)
-}
-
-func (n UnreadNotice) mentions(id string) bool {
-	return mention(id).MatchString(n.Parent + " " + n.Heading + " " + n.Text)
 }
 
 var lifecycleWord = regexp.MustCompile(`(?i)\b(?:retir|remov|discontinu|deprecat|no longer\b)`)
