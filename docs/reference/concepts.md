@@ -98,9 +98,10 @@ remotes.
 
 When the workspace phase runs again, Taxiway brings source updates into that
 local remote without discarding what the lab pushed. A branch or tag that the
-lab changed is kept, with a warning when it differs from the source. The source
-version stays available in the lab under `refs/taxiway/source/`, for example
-`git fetch origin refs/taxiway/source/heads/main`.
+lab changed is kept, with a warning when the source moved it differently. The
+source version stays available in the lab under `refs/taxiway/source/`, for
+example `git fetch origin refs/taxiway/source/heads/main`. Other refs, such as
+notes, keep the value of the first clone.
 
 Useful options:
 

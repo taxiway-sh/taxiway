@@ -239,6 +239,60 @@ func TestWorkspaceRefreshLeavesABranchTheLabDeleted(t *testing.T) {
 	require.Empty(t, r.bareRef(t, "refs/heads/topic"))
 }
 
+func TestWorkspaceRefreshHandlesNamesThatDifferOnlyByCase(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	first := gitOutput(t, r.source, "rev-parse", "HEAD")
+	// Packed refs hold both names whatever the filesystem of this machine.
+	gitOutput(t, r.source, "branch", "fix")
+	gitOutput(t, r.source, "pack-refs", "--all")
+	gitOutput(t, r.source, "branch", "Fix")
+	gitOutput(t, r.source, "pack-refs", "--all")
+	require.NoError(t, os.RemoveAll(r.bare))
+	r.prepare(t)
+	gitOutput(t, r.bare, "config", "core.ignorecase", "true")
+	updated := commitFile(t, r.source, "source-work")
+
+	r.prepare(t)
+
+	require.Equal(t, updated, r.bareRef(t, "refs/heads/main"))
+	require.Equal(t, first, r.bareRef(t, "refs/heads/Fix"))
+	require.Equal(t, first, r.bareRef(t, "refs/heads/fix"))
+}
+
+func TestWorkspaceCloneInterruptedBeforeRecordingStartsAgain(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	require.NoError(t, os.RemoveAll(r.bare))
+	runGit := runWorkspaceGit
+	t.Cleanup(func() { runWorkspaceGit = runGit })
+	runWorkspaceGit = func(ctx context.Context, dir, stdin string, args ...string) (string, error) {
+		if args[0] == "update-ref" {
+			return "", errors.New("interrupted")
+		}
+		return runGit(ctx, dir, stdin, args...)
+	}
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "interrupted")
+	runWorkspaceGit = runGit
+	r.prepare(t)
+
+	gitOutput(t, r.source, "checkout", "-q", "--orphan", "rewritten")
+	rewritten := commitFile(t, r.source, "rewritten-history")
+	gitOutput(t, r.source, "branch", "-f", "main")
+	r.prepare(t)
+
+	require.Equal(t, rewritten, r.bareRef(t, "refs/heads/main"))
+}
+
+func TestWorkspaceRefCanBeAPullRequest(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	head := gitOutput(t, r.source, "rev-parse", "HEAD")
+	gitOutput(t, r.source, "update-ref", "refs/pull/1/head", head)
+	r.ref.Workspace.Ref = "pull/1/head"
+	r.prepare(t)
+	r.prepare(t)
+
+	require.Equal(t, head, r.bareRef(t, "refs/heads/pull/1/head"))
+}
+
 func TestWorkspaceRefCanBeATagOrACommit(t *testing.T) {
 	r := newWorkspaceRemotes(t, "")
 	first := gitOutput(t, r.source, "rev-parse", "HEAD")
