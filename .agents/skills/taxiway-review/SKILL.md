@@ -78,14 +78,15 @@ Review adversarially: look for what is wrong, not for confirmation.
   Each new assertion can fail and is mapped to the test that ran it (no early
   returns, no absence-only checks without a positive counterpart); E2E
   assertions follow [Writing E2E scenarios](../../../docs/contributing/testing.md#writing-e2e-scenarios).
-  A regression test fails on the base: the reviewer copies it into a temporary
+  A regression test fails on the base, on its assertion and not on a compile
+  error: the reviewer copies it into a temporary
   worktree of the base, outside the reviewed tree, and runs it as an
   unprivileged user. In a cloud container, which runs as root, it follows
   [Root user](../taxiway-testing/references/cloud-environment.md#root-user)
   with a new directory from `mktemp -d` in place of `/home/e2e/taxiway`, which
   the implementer may be using. It then removes only the worktree and the
-  directory it created, or lists the test under the validations it could not
-  run. It never runs
+  directory it created. A test it cannot run, such as an E2E scenario, is listed
+  under the validations it could not run. It never runs
   [contributor code](../taxiway-security/SKILL.md#contributor-code). A test that is
   reordered or narrowed to pass skips no state where the product is broken;
   such a state is an issue proposal through

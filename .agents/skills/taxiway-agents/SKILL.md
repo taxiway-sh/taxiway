@@ -432,7 +432,8 @@ archive, machine setup).
 
 [`/taxiway-check-agents`](../taxiway-check-agents/SKILL.md) runs this section.
 It needs a Claude Code cloud session; any other session, local Claude Code and
-Codex included, reports only what `deployed.json` and `status/` show, and says
+Codex included, reports only what `deployed.json` and `status/` show in a
+read-only clone of the [state repository](#state-repository), and says
 that sessions and scheduled tasks were not checked. For each cloud declaration,
 or the one `id` requested, find the agent's session and scheduled task as in
 [Install](#steps) step 1, which stops for that agent and reports it when it
