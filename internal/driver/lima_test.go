@@ -210,7 +210,7 @@ func TestRealLimaTemplateUsesMinimalRuntimeMounts(t *testing.T) {
 }
 
 // Lima installs rootless containerd unless a template turns it off. Labs do not
-// use it, and its install made slow hosts miss the startup deadline.
+// use it, and its install takes a large part of the first start.
 func TestRealLimaTemplateDisablesGuestContainerd(t *testing.T) {
 	outPath := filepath.Join(t.TempDir(), "rendered.yaml")
 	tmplPath := filepath.Join(findRepoRoot(t), "infra", "lima", "agent-lab.yaml.tmpl")

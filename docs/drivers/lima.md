@@ -54,7 +54,8 @@ Lima keeps its default host-user mapping.
 
 The template turns off the containerd that Lima installs in the guest by
 default, along with its `nerdctl` and BuildKit. The bootstrap phase installs
-Docker, which labs use instead.
+Docker, which labs use instead. A lab created before this change keeps its
+containerd until it is recreated.
 
 ## Commands
 
