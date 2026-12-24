@@ -1,21 +1,39 @@
 package modelupdate
 
 import (
+	"crypto/sha256"
+	_ "embed"
 	"fmt"
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 )
 
 // UnreadNotice is a ChatGPT retirement notice the parser cannot read
 // unambiguously. It changes no model's lifecycle: a person reads it, and the
 // rest of the update goes on.
-type UnreadNotice struct {
-	Heading, Text, Reason string
-	// Planned marks a mention of a coming retirement outside any notice. It
-	// needs no review once every model it names has a known retirement.
-	Planned bool
+type UnreadNotice struct{ Heading, Text, Reason string }
+
+// readNotices lists the notices a person has read, by key. No wording rule can
+// tell that a person acted on a notice, so without this list one under an
+// unusual heading would fail every run.
+//
+//go:embed read-notices.txt
+var readNotices string
+
+// key identifies the notice by its exact words: a reworded notice is new.
+func (n UnreadNotice) key() string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(n.Heading+"\n"+n.Text)))[:12]
+}
+
+// read reports whether a line of the list starts with the notice's key.
+func (n UnreadNotice) read(list string) bool {
+	for _, line := range strings.Split(list, "\n") {
+		if key, _, _ := strings.Cut(strings.TrimSpace(line), " "); key == n.key() {
+			return true
+		}
+	}
+	return false
 }
 
 // readChatNotice returns the model and date of a notice that is exactly one of
@@ -105,19 +123,18 @@ var anyModel = regexp.MustCompile(`(?i)\bgpt-[0-9]`)
 
 // announcesRetirement detects the end of a named model in wordings the
 // templates do not cover, so that an unknown one is reported instead of missed:
-// a heading about it, a future removal, or a dated one ("On <date>, ...").
-// plansRetirement covers the present tense, which summaries also use.
+// a heading about it, or a sentence that dates or plans it. A past retirement
+// with the date last is a summary, not an announcement.
 func announcesRetirement(heading, text string) bool {
 	if lifecycleWord.MatchString(heading) && anyModel.MatchString(heading) {
 		return true
 	}
 	named := anyModel.MatchString(heading + " " + text)
 	for _, sentence := range sentences(text) {
-		model := anyModel.MatchString(sentence)
-		if model && datedRemoval.MatchString(sentence) {
-			return true
+		if !anyModel.MatchString(sentence) && !(named && modelReference.MatchString(sentence)) {
+			continue
 		}
-		if futureRemoval.MatchString(sentence) && (model || named && modelReference.MatchString(sentence)) {
+		if datedRemoval.MatchString(sentence) || plannedRemoval.MatchString(sentence) {
 			return true
 		}
 	}
@@ -125,59 +142,30 @@ func announcesRetirement(heading, text string) bool {
 }
 
 // sentences keeps a list with the sentence that introduces it, and does not end
-// one at "a.m.".
+// one at "a.m." or "Jan.".
 func sentences(text string) []string {
-	return sentenceBreak.Split(clockDots.ReplaceAllString(text, "${1}m")+" ", -1)
+	text = clockDots.ReplaceAllString(text, "${1}m")
+	return sentenceBreak.Split(monthDot.ReplaceAllString(text, "$1")+" ", -1)
 }
+
+const month = `\b(?:Jan|Feb|Mar|Apr|May|June?|July?|Aug|Sept?|Oct|Nov|Dec)[a-z]*\b`
 
 var sentenceBreak = regexp.MustCompile(`[.!?;]\s`)
 var clockDots = regexp.MustCompile(`(?i)\b([ap])\.m\.`)
+var monthDot = regexp.MustCompile(`\b(Jan|Feb|Mar|Apr|Aug|Sept?|Oct|Nov|Dec)\.`)
 
 // modelReference matches a sentence about models named elsewhere.
 var modelReference = regexp.MustCompile(`(?i)^\s*(?:it|they|both)\b|\b(?:this|these|those|both|following) (?:[a-z]+ )?models?\b`)
 
-// plansRetirement reports whether a sentence gives a named model's coming
-// retirement in the present tense ("GPT-6 Sol retires on January 15, 2027").
-func plansRetirement(sentence string) bool {
-	return anyModel.MatchString(sentence) && plannedRemoval.MatchString(sentence)
-}
-
-const month = `(?:January|February|March|April|May|June|July|August|September|October|November|December)`
-
-var plannedRemoval = regexp.MustCompile(`(?i)\bretires?\b.*\b` + month + `\b|\b(?:is|are) (?:being (?:retired|removed|discontinued)|scheduled (?:for (?:removal|retirement)|to (?:retire|be (?:retired|removed|discontinued))))\b`)
-var fullDate = regexp.MustCompile(month + ` [0-9]{1,2}, [0-9]{4}`)
-
-// known reports whether a planned retirement needs no review: its date has
-// passed, or each model it names has a known retirement.
-func (n UnreadNotice) known(retiring map[string]bool, now time.Time) bool {
-	for _, sentence := range sentences(n.Text) {
-		if !plansRetirement(sentence) {
-			continue
-		}
-		if day, err := time.Parse("January 2, 2006", fullDate.FindString(sentence)); err == nil && !now.Before(day) {
-			continue
-		}
-		unknown := false
-		rest := namedModel.ReplaceAllStringFunc(replacement.ReplaceAllString(sentence, ""), func(name string) string {
-			if !retiring[strings.ReplaceAll(strings.ToLower(name), " ", "-")] {
-				unknown = true
-			}
-			return "\x00"
-		})
-		if unknown || otherModel.MatchString(rest) {
-			return false
-		}
-	}
-	return true
-}
-
-var futureRemoval = regexp.MustCompile(`(?i)\bwill (?:be (?:removed|discontinued|deprecated|unavailable)|no longer be available)\b`)
-var datedRemoval = regexp.MustCompile(`(?i)\bon [a-z]+ [0-9]{1,2}, [0-9]{4},.*\b(?:retire|remove|discontinue|deprecate)[sd]\b`)
+// plannedRemoval matches a removal to come, whatever its tense.
+var plannedRemoval = regexp.MustCompile(`(?i)\bwill (?:be (?:retired|removed|discontinued|deprecated|unavailable)|no longer be available|retire|remove|discontinue|deprecate)\b` +
+	`|\bretir(?:es?|ing)\b.*` + month +
+	`|\b(?:is|are) (?:being (?:retired|removed|discontinued)|scheduled (?:for (?:removal|retirement)|to (?:retire|be (?:retired|removed|discontinued))))\b`)
+var datedRemoval = regexp.MustCompile(`(?i)\b(?:on|starting|from|after) ` + month + ` [0-9]{1,2}, [0-9]{4},.*\b(?:retire|remove|discontinue|deprecate)[sd]\b` +
+	`|\b(?:starting|from|after) ` + month + ` [0-9]{1,2}, [0-9]{4},.*\bno longer available\b`)
 
 // replacement is a model the page tells readers to move to.
 var replacement = regexp.MustCompile("(?:[Cc]hoose|→) [*`]*" + modelName + "[*`]*(?: \\([*`]*" + modelName + "[*`]*\\))?")
-
-var namedModel = regexp.MustCompile(modelName)
 
 const modelName = `(?i:gpt)-[0-9]+(?:\.[0-9]+)*(?:[ -][A-Z][a-z]+|-[a-z]+)*`
 
@@ -230,13 +218,14 @@ func (n UnreadNotice) settled(retired map[string]bool, variants []string) bool {
 }
 
 // modelVariants returns the capitalized last word of each model ID that has one
-// after its version: "Sol" for gpt-6-sol. "Codex" also names the product.
+// after its version: "Sol" for gpt-6-sol. "Codex" and "Pro" also name
+// the product and a plan.
 func modelVariants(ids []string) []string {
 	variants := []string{}
 	for _, id := range ids {
 		parts := strings.Split(id, "-")
 		last := parts[len(parts)-1]
-		if len(parts) < 3 || parts[0] != "gpt" || last == "codex" || !chatHeadingSuffix.MatchString(last) {
+		if len(parts) < 3 || parts[0] != "gpt" || last == "codex" || last == "pro" || !chatHeadingSuffix.MatchString(last) {
 			continue
 		}
 		if variant := strings.ToUpper(last[:1]) + last[1:]; !slices.Contains(variants, variant) {

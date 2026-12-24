@@ -150,6 +150,14 @@ func TestDiscoverReportsRetirementsInUnknownWordings(t *testing.T) {
 		"## Codex updates\nOn January 15, 2027, the following models will be removed from Codex: GPT-6 Sol, GPT-6 Luna.\n",
 		"## Codex updates\nGPT-6 Sol is leaving Codex. It will be removed on January 15.\n",
 		"## Codex updates\nOn January 15, 2027, at 10 a.m. PT, GPT-6 Sol retires from Codex.\n",
+		"## Codex updates\nOn Jan. 15, 2027, GPT-6 Sol retires from Codex.\n",
+		"## Codex updates\nGPT-6 Sol retires from Codex on January 15, 2027.\n",
+		"## Codex updates\nGPT-6 Sol is retiring on January 15, 2027.\n",
+		"## Codex updates\nGPT-6 Sol is scheduled for removal.\n",
+		"## Codex updates\nGPT-6 Sol is leaving Codex. It retires on January 15, 2027.\n",
+		"## GPT-6 Sol\nThis model retires from Codex on January 15, 2027.\n",
+		"## Codex updates\nOn January 15, 2027, we will remove GPT-6 Sol from Codex.\n",
+		"## Codex updates\nStarting January 15, 2027, GPT-6 Sol is no longer available in Codex.\n",
 	} {
 		s := fixtureSources()
 		s.ChatGPT = []byte("# Models\n" + section + "## Choose a model\nChoose `gpt-6-sol`.\n")
@@ -157,30 +165,32 @@ func TestDiscoverReportsRetirementsInUnknownWordings(t *testing.T) {
 	}
 }
 
-// The present tense announces a retirement or sums one up. Only one that is
-// still to come and recorded nowhere needs a review.
-func TestPrepareReportsPlannedRetirementsUntilTheyAreKnown(t *testing.T) {
-	const active = "models:\n  - name: gpt-6-sol\n    provider: chatgpt\n    upstream: gpt-6-sol\n"
+func TestPrepareDropsANoticeAPersonHasReadUntilItIsReworded(t *testing.T) {
+	const catalog = "models:\n  - name: gpt-6-sol\n    provider: chatgpt\n    upstream: gpt-6-sol\n"
+	const text = "GPT-6 Sol retires from Codex on January 15, 2027."
+	original := readNotices
+	t.Cleanup(func() { readNotices = original })
 	for _, test := range []struct {
-		name, catalog, text string
-		reported            bool
+		name, list, text string
+		reported         bool
 	}{
-		{"unknown", active, "GPT-6 Sol retires from Codex on January 15, 2027.", true},
-		{"unknown, month only", active, "GPT-6 Sol retires from Codex in January.", true},
-		{"unknown, scheduled", active, "GPT-6 Sol is scheduled for removal.", true},
-		{"recorded", active + "    retirement_date: '2027-01-15'\n", "GPT-6 Sol retires from Codex on January 15, 2027.", false},
-		{"recorded with another", active + "    retirement_date: '2027-01-15'\n", "GPT-6 Sol and Luna retire from Codex on January 15, 2027.", true},
-		{"past", active, "GPT-6 Sol retires from Codex on December 24, 2026.", false},
+		{"not read", "# nothing\n", text, true},
+		{"read", "# comment\n" + UnreadNotice{Heading: "Codex updates", Text: text}.key() + " Codex updates\n", text, false},
+		{"reworded", UnreadNotice{Heading: "Codex updates", Text: text}.key() + " Codex updates\n", "GPT-6 Sol retires from Codex on January 10, 2027.", true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			readNotices = test.list
 			s := fixtureSources()
-			s.ChatGPT = []byte("# Models\n## Codex updates\n" + test.text + "\n")
-			_, report, _, err := Prepare([]byte(test.catalog), s, december24)
+			s.ChatGPT = []byte("# Models\n## Codex updates\n" + test.text + "\n## Choose a model\nChoose `gpt-6-sol`.\n")
+			_, report, _, err := Prepare([]byte(catalog), s, december24)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if got := strings.Contains(report, UnreadNoticesHeading); got != test.reported {
 				t.Fatalf("reported = %v, want %v\n%s", got, test.reported, report)
+			}
+			if key := (UnreadNotice{Heading: "Codex updates", Text: test.text}).key(); !strings.Contains(report, key) {
+				t.Fatalf("report does not give the key %s:\n%s", key, report)
 			}
 		})
 	}

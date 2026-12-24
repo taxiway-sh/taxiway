@@ -1,0 +1,3 @@
+# ChatGPT retirement notices the updater cannot parse and a person has read.
+# One per line: the key from the report, then the heading. Record the models'
+# lifecycle in the catalog first. Delete lines the page no longer needs.

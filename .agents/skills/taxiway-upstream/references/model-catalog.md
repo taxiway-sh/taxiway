@@ -41,9 +41,9 @@ Public documents can lag a rollout, so skipped candidates need a manual look.
   fact and is never inferred from a subscription retirement.
 - A ChatGPT notice the updater cannot read is never guessed. The report lists it
   under "Retirement notices to review" and the run fails after preparing the
-  review. Read it at its source and record the lifecycle of its models in the
-  catalog; once they are all retired there, the notice is reported again only if
-  it mentions another model other than as a replacement.
+  review. Read it at its source, record the lifecycle of its models in the
+  catalog, then mark it as read as
+  [Model catalog](../../../../docs/contributing/model-catalog.md) describes.
 - A replacement ID is recorded only where the source names one unambiguously.
 
 ## Review

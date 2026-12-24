@@ -105,11 +105,8 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 	// A model already retired on the ChatGPT route has nothing left to read in
 	// its notice, however the page rewords it.
 	retired := map[string]bool{}
-	// retiring also holds the models whose retirement is known but not reached.
-	retiring := map[string]bool{}
 	names := []string{}
 	for id := range d.Retirements {
-		retiring[id] = true
 		names = append(names, id)
 	}
 	for _, c := range d.Candidates {
@@ -120,9 +117,6 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 			continue
 		}
 		names = append(names, value(m, "upstream"))
-		if status := value(m, "status"); status == "deprecated" || status == "retired" || value(m, "retirement_date") != "" {
-			retiring[value(m, "upstream")] = true
-		}
 		dt, dateErr := time.Parse("2006-01-02", value(m, "retirement_date"))
 		if value(m, "status") == "retired" || (dateErr == nil && !now.Before(dt)) {
 			retired[value(m, "upstream")] = true
@@ -130,7 +124,8 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 	}
 	unread := []UnreadNotice{}
 	for _, n := range d.Unread {
-		if n.Planned && n.known(retiring, now) {
+		if n.read(readNotices) {
+			d.Notes = append(d.Notes, "Notice "+n.title()+" ("+n.key()+") was read by a person.")
 			continue
 		}
 		if n.settled(retired, modelVariants(names)) {
@@ -240,9 +235,9 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 		report.WriteString("\n")
 	}
 	if len(unread) > 0 {
-		report.WriteString(UnreadNoticesHeading + "\n\nThe updater could not read these notices and changed no lifecycle from them. Read each one at its source and record the lifecycle of its models in the catalog; a notice whose models are all retired there is no longer reported, unless it mentions others.\n\n")
+		report.WriteString(UnreadNoticesHeading + "\n\nThe updater could not read these notices and changed no lifecycle from them. Read each one at its source and record the lifecycle of its models in the catalog; then add its key and heading as a line of `internal/modelupdate/read-notices.txt`. A reworded notice gets a new key.\n\n")
 		for _, n := range unread {
-			fmt.Fprintf(&report, "- %s on [ChatGPT models](%s): %s.\n", n.title(), ReferenceURLs["chatgpt"], n.Reason)
+			fmt.Fprintf(&report, "- %s on [ChatGPT models](%s), key `%s`: %s.\n", n.title(), ReferenceURLs["chatgpt"], n.key(), n.Reason)
 		}
 		report.WriteString("\n")
 	}
