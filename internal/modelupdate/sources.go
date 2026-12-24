@@ -360,6 +360,7 @@ func Discover(s Sources) (Discovery, error) {
 	page := chatNormalise.Replace(string(s.ChatGPT))
 	marks := chatHeadingMark.FindAllString(page, -1)
 	headings := [7]string{}
+	reported := 0 // level of the unread section this one is under
 	for i, section := range chatHeadingMark.Split(page, -1) {
 		// Text before the first heading has no heading of its own.
 		heading, body := "", section
@@ -369,23 +370,31 @@ func Discover(s Sources) (Discovery, error) {
 		// Markdown wraps sentences at arbitrary points.
 		heading = strings.TrimSpace(whitespace.ReplaceAllString(heading, " "))
 		text := strings.TrimSpace(whitespace.ReplaceAllString(body, " "))
-		parent := ""
+		parent, level := "", 0
 		if i > 0 {
-			level := len(marks[i-1]) - 1
+			level = len(marks[i-1]) - 1
 			clear(headings[level:])
 			parent = strings.Join(strings.Fields(strings.Join(headings[:level], " ")), " ")
 			headings[level] = heading
+		}
+		if level <= reported {
+			reported = 0
 		}
 		// Historical summaries and links are not primary announcements. A
 		// retirement heading, a future announcement or an effective or dated
 		// retirement always requires parsing.
 		effective := (chatEffective.MatchString(heading) && chatRetire.MatchString(heading)) || (chatEffective.MatchString(text) && chatRetire.MatchString(text))
 		lower := strings.ToLower(heading + " " + text)
-		if !effective && !strings.Contains(strings.ToLower(heading), "retirement") && !strings.Contains(lower, "will retire") && !strings.Contains(lower, "will be retired") && !announcesRetirement(parent, heading, text) {
+		if reported == 0 && !effective && !strings.Contains(strings.ToLower(heading), "retirement") && !strings.Contains(lower, "will retire") && !strings.Contains(lower, "will be retired") && !announcesRetirement(parent, heading, text) {
 			continue
 		}
 		id, dt, err := readChatNotice(heading, text, seen)
 		if err != nil {
+			// The sections under a notice may name its models, each on its own.
+			// The page title is above everything and says nothing about them.
+			if reported == 0 && level > 1 {
+				reported = level
+			}
 			d.Unread = append(d.Unread, UnreadNotice{Parent: parent, Heading: heading, Text: text, Reason: err.Error()})
 			continue
 		}

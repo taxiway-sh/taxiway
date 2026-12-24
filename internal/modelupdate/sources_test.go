@@ -264,7 +264,7 @@ func TestDiscoverReadsEffectiveNoticeTypographyAndTimes(t *testing.T) {
 	}
 }
 
-func TestDiscoverSkipsDeprecatedModelsSummary(t *testing.T) {
+func TestDiscoverRecordsNothingFromADeprecatedModelsSummary(t *testing.T) {
 	s := fixtureSources()
 	s.ChatGPT = []byte("# Models\n## Recommended models\nChoose `gpt-6-sol`.\n\n## Deprecated Codex models\n\nGPT-5.5 retires from Codex with ChatGPT sign-in on October 14, 2026, at noon\nPDT (19:00 UTC). Replace `gpt-5.5` with a model available to your account and\nclient. API-key sessions aren't affected. See\n[GPT-5.5 retirement](https://learn.chatgpt.com/docs/models#gpt-55-retirement) for plan-specific\nreplacements and the migration checklist.\n")
 	d, err := Discover(s)
@@ -273,6 +273,9 @@ func TestDiscoverSkipsDeprecatedModelsSummary(t *testing.T) {
 	}
 	if _, ok := d.Retirements["gpt-5.5"]; ok {
 		t.Fatalf("summary treated as a notice: %#v", d.Retirements)
+	}
+	if len(d.Unread) != 1 {
+		t.Fatalf("summary in the present tense not left to a person: %#v", d.Unread)
 	}
 	if len(d.Retirements) != 1 {
 		t.Fatalf("retirements = %#v", d.Retirements)

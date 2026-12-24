@@ -108,16 +108,19 @@ func mention(id string) *regexp.Regexp {
 }
 
 // concerns reports whether the notice may be about this model: one its heading
-// names or, when the heading does not identify its models, any it mentions.
-func (n UnreadNotice) concerns(id string) bool {
-	if models := n.models(); models != nil {
+// names or, unless the heading names only known models, any it mentions.
+func (n UnreadNotice) concerns(id string, known []string) bool {
+	models := n.models()
+	if len(models) > 0 && !slices.ContainsFunc(models, func(model string) bool { return !slices.Contains(known, model) }) {
 		return slices.Contains(models, id)
 	}
+	return n.mentions(id)
+}
+
+func (n UnreadNotice) mentions(id string) bool {
 	return mention(id).MatchString(n.Parent + " " + n.Heading + " " + n.Text)
 }
 
-var linkTarget = regexp.MustCompile(`\]\([^)]*\)`)
-var sentenceEnd = regexp.MustCompile(`[.!?:;]\s`)
 var lifecycleWord = regexp.MustCompile(`(?i)\b(?:retir|remov|discontinu|deprecat|no longer\b)`)
 var anyModel = regexp.MustCompile(`(?i)\bgpt-[0-9]`)
 
@@ -166,86 +169,19 @@ var plannedRemoval = regexp.MustCompile(`(?i)\bwill (?:be (?:retired|removed|dis
 var datedRemoval = regexp.MustCompile(`(?i)\b(?:on|starting|from|after) ` + month + ` [0-9]{1,2}\b.*\b(?:retire|remove|discontinue|deprecate)[sd]\b` +
 	`|\b(?:starting|from|after) ` + month + ` [0-9]{1,2}\b.*\bno longer available\b`)
 
-// replacement is a model the page tells readers to move to.
-var replacement = regexp.MustCompile("(?:[Cc]hoose|→) [*`]*" + modelName + "[*`]*(?: \\([*`]*" + modelName + "[*`]*\\))?")
-
-const modelName = `(?i:gpt)-[0-9]+(?:\.[0-9]+)*(?:[ -][A-Z][a-z]+|-[a-z]+)*`
-
-// otherModel matches what follows a model's name (replaced by "\x00") when the
-// text means another one: a longer name ("GPT-5.5 Pro") or a list that omits
-// the version ("GPT-5.6 Sol and Luna").
-var otherModel = regexp.MustCompile("\x00[*`]*(?:[ -][A-Z0-9]|-[a-z]|\\.[0-9]| (?:pro|mini|nano|codex)\\b|(?:,|/|,? (?:and|or|&)) ?[*`]*[A-Z])")
-
-// settled reports whether every model the notice is about is already retired in
-// the catalog, so no reading of it could change anything. Any trace of another
-// model keeps the notice open, unless it is only offered as a replacement: a
-// needless review costs less than a missed retirement.
-//
-// variants are the names that tell models of one version apart ("Sol"), which
-// the page may use alone.
-func (n UnreadNotice) settled(retired map[string]bool, variants []string) bool {
-	models := n.models()
-	if len(models) == 0 {
-		return false
-	}
-	for _, id := range models {
-		if !retired[id] {
-			return false
-		}
-	}
-	others := []*regexp.Regexp{}
-	for _, variant := range variants {
-		if !slices.ContainsFunc(models, func(id string) bool { return strings.HasSuffix(id, "-"+strings.ToLower(variant)) }) {
-			others = append(others, regexp.MustCompile(`\b`+regexp.QuoteMeta(variant)+`\b`))
-		}
-	}
-	// Longest first: "GPT-5.5 Pro" before "GPT-5.5".
-	slices.SortFunc(models, func(a, b string) int { return len(b) - len(a) })
-	for _, sentence := range sentenceEnd.Split(linkTarget.ReplaceAllString(n.Text, "]")+" ", -1) {
-		for _, id := range models {
-			sentence = mention(id).ReplaceAllString(sentence, "\x00")
-		}
-		if !lifecycleWord.MatchString(sentence) {
-			sentence = replacement.ReplaceAllString(sentence, "")
-		} else if !strings.Contains(sentence, "\x00") {
-			// "It retires on ..." may refer to any model named before it.
-			return false
-		}
-		if anyModel.MatchString(sentence) || otherModel.MatchString(sentence) ||
-			slices.ContainsFunc(others, func(other *regexp.Regexp) bool { return other.MatchString(sentence) }) {
-			return false
-		}
-	}
-	return true
-}
-
-// modelVariants returns the capitalized last word of each model ID that has one
-// after its version: "Sol" for gpt-6-sol. "Codex" and "Pro" also name
-// the product and a plan.
-func modelVariants(ids []string) []string {
-	variants := []string{}
-	for _, id := range ids {
-		parts := strings.Split(id, "-")
-		last := parts[len(parts)-1]
-		if len(parts) < 3 || parts[0] != "gpt" || last == "codex" || last == "pro" || !chatHeadingSuffix.MatchString(last) {
-			continue
-		}
-		if variant := strings.ToUpper(last[:1]) + last[1:]; !slices.Contains(variants, variant) {
-			variants = append(variants, variant)
-		}
-	}
-	return variants
-}
-
-// title is the heading as quoted in the report: untrusted page text, kept short
-// and unable to close its code span.
+// title is the heading as quoted in the report.
 func (n UnreadNotice) title() string {
-	title := []rune(strings.ReplaceAll(n.Heading, "`", ""))
-	if len(title) == 0 {
+	if n.Heading == "" {
 		return "text before the first heading"
 	}
-	if len(title) > 120 {
-		title = append(title[:120], '…')
+	return quoted(n.Heading)
+}
+
+// quoted keeps untrusted page text short and unable to close its code span.
+func quoted(text string) string {
+	runes := []rune(strings.ReplaceAll(text, "`", ""))
+	if len(runes) > 120 {
+		runes = append(runes[:120], '…')
 	}
-	return "`" + string(title) + "`"
+	return "`" + string(runes) + "`"
 }

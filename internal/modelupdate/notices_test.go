@@ -54,19 +54,26 @@ func TestPrepareGoesOnPastUnreadNotices(t *testing.T) {
 	if !strings.Contains(report, "\n"+UnreadNoticesHeading+"\n") || !strings.Contains(report, "- `GPT-5.6 Sol and Terra retirement` on ") {
 		t.Fatalf("unread notice not reported:\n%s", report)
 	}
-	if strings.Contains(report, "- `GPT-5.5 retirement` on ") || !strings.Contains(report, "Notice `GPT-5.5 retirement` not read again") {
-		t.Fatalf("retired model's notice still needs review:\n%s", report)
-	}
 }
 
-func TestPrepareReportsNothingOnceEveryNoticeIsRecorded(t *testing.T) {
-	catalog := "models:\n" + retiredGPT55 + strings.ReplaceAll(gpt56Models, "STATUS", "retired")
-	_, report, _, err := Prepare([]byte(catalog), liveSources(), december24)
-	if err != nil {
-		t.Fatal(err)
+// Reading the live notices settles them only once the catalog records them.
+func TestPrepareReportsNothingOnceEveryNoticeIsReadAndRecorded(t *testing.T) {
+	d, err := Discover(liveSources())
+	if err != nil || len(d.Unread) != 2 {
+		t.Fatalf("notices = %#v, err = %v", d.Unread, err)
 	}
-	if strings.Contains(report, UnreadNoticesHeading) {
-		t.Fatalf("recorded notices still need review:\n%s", report)
+	original := readNotices
+	t.Cleanup(func() { readNotices = original })
+	readNotices = d.Unread[0].key() + " first\n" + d.Unread[1].key() + " second\n"
+	for status, reported := range map[string]bool{"active": true, "deprecated": false, "retired": false} {
+		catalog := "models:\n" + retiredGPT55 + strings.ReplaceAll(gpt56Models, "STATUS", status)
+		_, report, _, err := Prepare([]byte(catalog), liveSources(), december24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(report, UnreadNoticesHeading); got != reported {
+			t.Fatalf("%s: reported = %v, want %v\n%s", status, got, reported, report)
+		}
 	}
 }
 
@@ -109,34 +116,6 @@ func TestUnreadNoticeModels(t *testing.T) {
 	} {
 		if got := (UnreadNotice{Heading: heading}).models(); !slices.Equal(got, want) {
 			t.Errorf("%q names %v, want %v", heading, got, want)
-		}
-	}
-}
-
-func TestUnreadNoticeStaysOpenWhenItMayConcernAnotherModel(t *testing.T) {
-	retired := map[string]bool{"gpt-5.5": true, "gpt-5.5-pro": true}
-	for _, test := range []struct {
-		heading, text string
-		want          bool
-	}{
-		{"GPT-5.5 retirement", "GPT-5.5 retired. Choose GPT-6 Sol.", true},
-		{"GPT-5.5 retirement", "GPT-5.5 retired. GPT-5.4 retires next month.", false},
-		{"GPT-5.5 retirement", "GPT-5.5 and GPT-6 Sol were removed.", false},
-		{"GPT-5.5 retirement", "The following models also retire: GPT-5.6 Luna.", false},
-		{"GPT-5.5 retirement", "GPT-5.5 retired. GPT-5.6 Luna is next. It leaves on January 10.", false},
-		{"GPT-5.5 retirement", "GPT-5.5 retired. Choose GPT-6 Sol. It retires on January 10.", false},
-		{"GPT-5.5 retirement", "GPT-5.5 Pro also retires on January 10.", false},
-		{"GPT-5.5 retirement", "GPT-5.5 retired. `gpt-5.5-pro` follows.", false},
-		{"GPT-5.5 retirement", "GPT-5.5 and Luna were removed.", false},
-		{"GPT-5.5 retirement", "GPT-5.6 Luna will no longer be available after January 10.", false},
-		{"GPT-5.5 retirement", "GPT-5.5 retired. Luna will no longer be available after January 10.", false},
-		{"GPT-5.5 retirement", "GPT-5.5 retired alongside Luna.", false},
-		{"GPT-5.5 and GPT-5.5 Pro retirement", "GPT-5.5 and GPT-5.5 Pro retired.", true},
-		{"GPT-5.5 and GPT-5.4 retirement", "Both retired.", false},
-		{"Upcoming retirement", "GPT-5.5 retired.", false},
-	} {
-		if got := (UnreadNotice{Heading: test.heading, Text: test.text}).settled(retired, []string{"Sol", "Luna"}); got != test.want {
-			t.Errorf("%q %q settled = %v, want %v", test.heading, test.text, got, test.want)
 		}
 	}
 }
@@ -191,7 +170,7 @@ func TestPrepareDropsANoticeAPersonHasReadUntilItIsReworded(t *testing.T) {
 			if got := strings.Contains(report, UnreadNoticesHeading); got != test.reported {
 				t.Fatalf("reported = %v, want %v\n%s", got, test.reported, report)
 			}
-			if warned := strings.Contains(report, "It may concern gpt-6-sol"); warned == test.reported {
+			if warned := strings.Contains(report, "It mentions gpt-6-sol"); warned == test.reported {
 				t.Fatalf("model without a retirement date named = %v, want %v\n%s", warned, !test.reported, report)
 			}
 			if key := (UnreadNotice{Parent: "Models", Heading: "Codex updates", Text: test.text}).key(); !strings.Contains(report, key) {
@@ -230,7 +209,58 @@ func TestNoticesWithTheSameWordsUnderDifferentModelsHaveDifferentKeys(t *testing
 	if len(d.Unread) != 2 || d.Unread[0].key() == d.Unread[1].key() {
 		t.Fatalf("notices = %#v", d.Unread)
 	}
-	if !d.Unread[0].concerns("gpt-6-sol") || d.Unread[0].concerns("gpt-6-luna") {
+	if !d.Unread[0].mentions("gpt-6-sol") || d.Unread[0].mentions("gpt-6-luna") {
 		t.Fatalf("notice not tied to its model: %#v", d.Unread[0])
+	}
+}
+
+// A list may give each model its own section, and grow later.
+func TestSectionsUnderANoticeAreNoticesToo(t *testing.T) {
+	const sol = "## Upcoming retirements\n### GPT-6 Sol\nLast day: January 15, 2027.\n"
+	const luna = "### GPT-6 Luna\nLast day: January 20, 2027.\n"
+	const catalog = "models:\n  - name: gpt-6-luna\n    provider: chatgpt\n    upstream: gpt-6-luna\n"
+	page := func(notices string) Sources {
+		s := fixtureSources()
+		s.ChatGPT = []byte("# Models\n" + notices + "## Choose a model\nChoose `gpt-6-sol`.\n")
+		return s
+	}
+	d, err := Discover(page(sol))
+	if err != nil || len(d.Unread) != 2 {
+		t.Fatalf("notices = %#v, err = %v", d.Unread, err)
+	}
+	original := readNotices
+	t.Cleanup(func() { readNotices = original })
+	readNotices = d.Unread[0].key() + " list\n" + d.Unread[1].key() + " Sol\n"
+
+	out, report, _, err := Prepare([]byte(catalog), page(sol), december24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(report, UnreadNoticesHeading) || strings.Contains(string(out), "gpt-6-sol") {
+		t.Fatalf("read notice reported again, or its model added:\n%s\n%s", out, report)
+	}
+	_, report, _, err = Prepare([]byte(catalog), page(sol+luna), december24)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(report, UnreadNoticesHeading) || !strings.Contains(report, "- `GPT-6 Luna` on ") {
+		t.Fatalf("model added to the list not reported:\n%s", report)
+	}
+}
+
+func TestUnreadNoticeConcernsModelsItMentionsUnlessItsHeadingIsClear(t *testing.T) {
+	known := []string{"gpt-6-sol", "gpt-6-luna"}
+	for _, test := range []struct {
+		heading, text string
+		want          bool
+	}{
+		{"GPT-6 Sol retirement", "", true},
+		{"GPT-6 Luna retirement", "Use GPT-6 Sol.", false},
+		{"GPT-6 Sol model retirement", "", true},
+		{"Upcoming retirement", "GPT-6 Sol leaves.", true},
+	} {
+		if got := (UnreadNotice{Heading: test.heading, Text: test.text}).concerns("gpt-6-sol", known); got != test.want {
+			t.Errorf("%q %q concerns gpt-6-sol = %v, want %v", test.heading, test.text, got, test.want)
+		}
 	}
 }

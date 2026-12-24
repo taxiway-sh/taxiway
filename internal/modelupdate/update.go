@@ -3,6 +3,7 @@ package modelupdate
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -102,10 +103,10 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 			templates[value(m, "provider")] = m
 		}
 	}
-	// A model already retired on the ChatGPT route has nothing left to read in
-	// its notice, however the page rewords it.
-	retired := map[string]bool{}
+	// names are the known ChatGPT models. Those of the catalog that show no sign
+	// of retirement are active.
 	names := []string{}
+	active := map[string]bool{}
 	for id := range d.Retirements {
 		names = append(names, id)
 	}
@@ -116,30 +117,27 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 		if value(m, "provider") != "chatgpt" {
 			continue
 		}
-		names = append(names, value(m, "upstream"))
-		dt, dateErr := time.Parse("2006-01-02", value(m, "retirement_date"))
-		if value(m, "status") == "retired" || (dateErr == nil && !now.Before(dt)) {
-			retired[value(m, "upstream")] = true
+		id, status := value(m, "upstream"), value(m, "status")
+		names = append(names, id)
+		if status != "retired" && status != "deprecated" && value(m, "retirement_date") == "" {
+			active[id] = true
 		}
 	}
 	unread := []UnreadNotice{}
 	for _, n := range d.Unread {
-		if n.read(readNotices) {
-			note := "Notice " + n.title() + " (" + n.key() + ") was read by a person."
-			for _, m := range models.Content {
-				id := value(m, "upstream")
-				if value(m, "provider") == "chatgpt" && !retired[id] && value(m, "retirement_date") == "" && n.concerns(id) {
-					note += " It may concern " + id + ", which has no retirement date in the catalog."
-				}
+		// Reading a notice is not enough while the models its heading names are
+		// still active in the catalog.
+		if !n.read(readNotices) || slices.ContainsFunc(n.models(), func(id string) bool { return active[id] }) {
+			unread = append(unread, n)
+			continue
+		}
+		note := "Notice " + n.title() + " (" + n.key() + ") was read by a person."
+		for _, id := range slices.Sorted(maps.Keys(active)) {
+			if n.mentions(id) {
+				note += " It mentions " + id + ", which has no retirement in the catalog."
 			}
-			d.Notes = append(d.Notes, note)
-			continue
 		}
-		if n.settled(retired, modelVariants(names)) {
-			d.Notes = append(d.Notes, "Notice "+n.title()+" not read again: its models are already retired in the catalog.")
-			continue
-		}
-		unread = append(unread, n)
+		d.Notes = append(d.Notes, note)
 	}
 	changes := []string{}
 	changed := false
@@ -147,8 +145,8 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 		if byName[c.Name] != nil {
 			continue
 		}
-		if c.Provider == "chatgpt" && slices.ContainsFunc(unread, func(n UnreadNotice) bool { return n.concerns(c.Name) }) {
-			d.Notes = append(d.Notes, "Skipped "+c.Name+": an unread retirement notice may concern it.")
+		if c.Provider == "chatgpt" && slices.ContainsFunc(d.Unread, func(n UnreadNotice) bool { return n.concerns(c.Name, names) }) {
+			d.Notes = append(d.Notes, "Skipped "+c.Name+": a retirement notice the updater cannot read may concern it. Add it by hand if it should be routed.")
 			continue
 		}
 		if r, ok := d.Retirements[c.Name]; ok && r.Status != "active" {
@@ -242,9 +240,9 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 		report.WriteString("\n")
 	}
 	if len(unread) > 0 {
-		report.WriteString(UnreadNoticesHeading + "\n\nThe updater could not read these notices and changed no lifecycle from them. Read each one at its source and record the lifecycle of its models in the catalog; then add its key and heading as a line of `internal/modelupdate/read-notices.txt`. A reworded notice gets a new key.\n\n")
+		report.WriteString(UnreadNoticesHeading + "\n\nThe updater could not read these notices and changed no lifecycle from them. Read each one at its source and record the lifecycle of its models in the catalog; then add its key and heading as a line of `internal/modelupdate/read-notices.txt`. Both changes go to `main` in a pull request of their own. A notice stays listed while a model its heading names is active in the catalog, and a reworded notice gets a new key.\n\n")
 		for _, n := range unread {
-			fmt.Fprintf(&report, "- %s on [ChatGPT models](%s), key `%s`: %s.\n", n.title(), ReferenceURLs["chatgpt"], n.key(), n.Reason)
+			fmt.Fprintf(&report, "- %s on [ChatGPT models](%s), under %s, key `%s`: %s.\n", n.title(), ReferenceURLs["chatgpt"], quoted(n.Parent), n.key(), n.Reason)
 		}
 		report.WriteString("\n")
 	}
