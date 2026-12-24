@@ -7,6 +7,8 @@ export PATH="$HOME/.local/bin:$PATH"
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 # shellcheck source=../../infra/workspace/reinitialize.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/workspace/reinitialize.sh"
+# shellcheck source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 log() { printf '\n\033[1;34m[gastown-start]\033[0m %s\n' "$*"; }
 
@@ -29,6 +31,7 @@ if ! taxiway_is_plan; then
 fi
 
 HQ_DIR="${TAXIWAY_HQ_DIR:-/lab/work/gt}"
+HQ_DIR="${HQ_DIR%/}"
 FORCE="$_TAXIWAY_COMMAND_FORCE"
 TAXIWAY_FORCE_CONFIRMED="$_TAXIWAY_COMMAND_FORCE_CONFIRMED"
 MARKER="$HQ_DIR/.taxiway-hq-initialized"
@@ -317,6 +320,47 @@ wait_for_gastown_daemon_heartbeat() {
     return 1
 }
 
+# set_hq_aside stops the HQ and moves it to <hq>.previous. It stays there until
+# the new HQ exists, and comes back if gt install fails or is interrupted.
+set_hq_aside() {
+    echo "Stopping the services of the existing HQ at $HQ_DIR"
+    if ! gastown_stop_hq "$HQ_DIR"; then
+        echo "ERROR: could not stop the Gas Town services" >&2
+        hq_kept
+        return 1
+    fi
+    if ! gastown_wait_for_free_port; then
+        hq_kept
+        return 1
+    fi
+    trap restore_hq EXIT
+    trap 'exit 1' HUP INT TERM
+    echo "Replacing the existing HQ at $HQ_DIR"
+    mv "$HQ_DIR" "$HQ_DIR.previous"
+}
+
+hq_kept() {
+    printf '       The HQ at %s was not deleted, but some of its services may be stopped.\n' "$HQ_DIR" >&2
+    printf '       To start them again: taxiway start %s\n' "${TAXIWAY_LAB:-<lab>}" >&2
+}
+
+restore_hq() {
+    local status=$?
+    trap - EXIT HUP INT TERM
+    if [[ -d "$HQ_DIR.previous" ]]; then
+        gastown_stop_hq "$HQ_DIR" >/dev/null 2>&1 || true
+        rm -rf "$HQ_DIR" || true
+        # mv would move it inside a directory that still exists.
+        if [[ ! -e "$HQ_DIR" ]] && mv "$HQ_DIR.previous" "$HQ_DIR"; then
+            echo "ERROR: could not create a new HQ; the previous HQ is back at $HQ_DIR" >&2
+        else
+            echo "ERROR: could not create a new HQ; the previous HQ is at $HQ_DIR.previous" >&2
+        fi
+        printf '       Its services are stopped. To start them again: taxiway start %s\n' "${TAXIWAY_LAB:-<lab>}" >&2
+    fi
+    exit "$status"
+}
+
 if [[ "$FORCE" == "true" ]]; then
     confirm_reinitialize
 fi
@@ -330,10 +374,11 @@ require_litellm_env
 if [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
     echo "HQ already initialized at $HQ_DIR"
 else
-    # Force: remove existing HQ
-    if [[ "$FORCE" == "true" ]] && [[ -d "$HQ_DIR" ]]; then
-        echo "Removing existing HQ at $HQ_DIR"
-        rm -rf "$HQ_DIR"
+    gastown_refuse_unfinished_replacement "$HQ_DIR"
+    replacing=false
+    if [[ "$FORCE" == "true" && -d "$HQ_DIR" ]]; then
+        set_hq_aside
+        replacing=true
     fi
 
     mkdir -p "$HQ_DIR"
@@ -344,6 +389,10 @@ else
 
     # Write marker
     touch "$MARKER"
+    if [[ "$replacing" == true ]]; then
+        trap - EXIT HUP INT TERM
+        rm -rf "$HQ_DIR.previous" || echo "WARN: could not delete all of $HQ_DIR.previous" >&2
+    fi
     echo "HQ initialized at $HQ_DIR"
 fi
 install_town_settings

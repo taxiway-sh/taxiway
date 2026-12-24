@@ -753,6 +753,38 @@ func TestStartPhaseDeletionEnvironment(t *testing.T) {
 	}
 }
 
+func TestStart_ConfirmedForceRunsThePhasesAgain(t *testing.T) {
+	for _, test := range []struct {
+		name            string
+		args            []string
+		exitCode        int
+		workspace, done bool
+	}{
+		{"refused without --yes", []string{"--force"}, 1, true, true},
+		{"confirmed, then failed", []string{"--force", "--yes"}, 1, false, false},
+		{"confirmed", []string{"--force", "--yes"}, 0, false, true},
+		{"--yes alone", []string{"--yes"}, 0, true, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+			createAliasLab(t, state, "gastown")
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			id := idName("gastown")
+			require.NoError(t, phases.Mark(stateDir, id, phases.PhaseWorkspace))
+			require.NoError(t, phases.Mark(stateDir, id, phases.PhaseStart))
+			mock.ExecResponder = func(string, driver.ExecRequest) driver.MockExecResponse {
+				return driver.MockExecResponse{ExitCode: test.exitCode}
+			}
+
+			_, _, err := execAlias(t, root, stdout, stderr, append([]string{"start", "gastown"}, test.args...)...)
+
+			require.Equal(t, test.exitCode != 0, err != nil, "error: %v", err)
+			require.Equal(t, test.workspace, phases.Done(stateDir, id, phases.PhaseWorkspace))
+			require.Equal(t, test.done, phases.Done(stateDir, id, phases.PhaseStart))
+		})
+	}
+}
+
 func TestStart_MissingScript(t *testing.T) {
 	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 	createAliasLab(t, state, "codex")

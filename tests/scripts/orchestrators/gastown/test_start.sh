@@ -119,9 +119,19 @@ case "${1:-}" in
   doctor)
     exit 0
     ;;
+  down)
+    exit "${GT_DOWN_STATUS:-0}"
+    ;;
+  install)
+    mkdir -p "$2/mayor"
+    exit "${GT_INSTALL_STATUS:-0}"
+    ;;
 esac
 EOF
   chmod +x "$fake_bin/gt"
+
+  printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' > "$fake_bin/timeout"
+  chmod +x "$fake_bin/timeout"
 
   cat > "$fake_bin/tmux" <<'EOF'
 #!/usr/bin/env bash
@@ -238,8 +248,10 @@ done
 
 echo "=== gastown start --force deletes the HQ only when confirmed ==="
 force_hq="$tmp/force-hq"
-mkdir -p "$force_hq/demo_rig/crew/demo_crew"
+mkdir -p "$force_hq/demo_rig/crew/demo_crew" "$force_hq/mayor"
 touch "$force_hq/.taxiway-hq-initialized"
+# A port of this test: the host may run its own server on the default one.
+force_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 git init -q "$force_hq/demo_rig/crew/demo_crew"
 # Lines left in the lab's env file must not ask for the deletion or confirm it.
 force_home="$tmp/force-home"
@@ -255,7 +267,7 @@ run_force() {
   GT_DAEMON_LOGS_OUTPUT="Heartbeat complete (#1)" \
   TAXIWAY_HQ_DIR="$force_hq" TAXIWAY_LAB=demo TAXIWAY_LITELLM_API_KEY="test-key" \
   TAXIWAY_SET_MODEL="test-selected-claude-model" TAXIWAY_FORCE=true \
-  TAXIWAY_RIG_NAME=demo_rig TAXIWAY_CREW_NAME=demo_crew \
+  TAXIWAY_RIG_NAME=demo_rig TAXIWAY_CREW_NAME=demo_crew GT_DOLT_PORT="$force_port" \
   "$@" bash "$START_SH" 2>&1
 }
 
@@ -285,7 +297,55 @@ force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan)"
 _assert_contains "the plan names the repository with work" "$force_output" "$force_hq/demo_rig/crew/demo_crew:"
 _assert_contains "the plan says that --yes is needed" "$force_output" "Without --yes, nothing is deleted"
 
+# _expect_kept <name> <message> <env...>: the confirmed command fails and the HQ
+# is where it was, with its content.
+_expect_kept() {
+  local name="$1" message="$2" status
+  shift 2
+  : > "$tmp/force-gt.log"
+  set +e
+  force_output="$(run_force env TAXIWAY_FORCE_CONFIRMED=true "$@")"
+  status=$?
+  set -e
+  if [[ "$status" != 0 && -f "$force_hq/demo_rig/crew/demo_crew/unsaved.txt" && -f "$force_hq/.taxiway-hq-initialized" ]]; then
+    _pass "$name"
+  else
+    _fail "$name" "status $status" "$force_output"
+  fi
+  _assert_contains "$name: says why" "$force_output" "$message"
+}
+
+_expect_kept "keeps the HQ when its services do not stop" "could not stop the Gas Town services" GT_DOWN_STATUS=1
+_assert_not_contains "installs nothing while services run" "$(cat "$tmp/force-gt.log")" "gt install"
+
+python3 -c 'import socket, sys, time
+s = socket.socket()
+s.bind(("127.0.0.1", int(sys.argv[1])))
+s.listen()
+open(sys.argv[2], "w").close()
+time.sleep(60)' "$force_port" "$tmp/listening" &
+listener=$!
+while [[ ! -e "$tmp/listening" ]] && kill -0 "$listener" 2>/dev/null; do sleep 0.1; done
+_expect_kept "keeps the HQ when its database port is still in use" "port $force_port is still in use" TAXIWAY_GASTOWN_PORT_TIMEOUT_SECONDS=1
+_assert_not_contains "installs nothing on a used port" "$(cat "$tmp/force-gt.log")" "gt install"
+kill "$listener"
+wait "$listener" 2>/dev/null || true
+
+_expect_kept "puts the HQ back when the new one cannot be created" "the previous HQ is back" GT_INSTALL_STATUS=1
+if [[ ! -e "$force_hq.previous" ]]; then _pass "leaves no copy behind"; else _fail "leaves no copy behind"; fi
+
+mkdir "$force_hq.previous"
+_expect_kept "does not overwrite an HQ set aside earlier" "$force_hq.previous"
+_assert_not_contains "stops nothing in that case" "$(cat "$tmp/force-gt.log")" "gt down"
+rmdir "$force_hq.previous"
+
+: > "$tmp/force-gt.log"
+: > "$tmux_log"
 force_output="$(run_force env TAXIWAY_FORCE_CONFIRMED=true)"
+_assert_order "stops the services before creating the new HQ" "$(cat "$tmp/force-gt.log")" "gt down --all --polecats" "gt install"
+_assert_order "stops the feed before starting it again" "$(cat "$tmux_log")" "tmux kill-session -t =feed" "tmux new-session -d -s feed"
+_assert_order "stops the dashboard before starting it again" "$(cat "$tmux_log")" "tmux kill-session -t =dashboard" "tmux new-session -d -s dashboard"
+if [[ ! -e "$force_hq.previous" ]]; then _pass "deletes the previous HQ"; else _fail "deletes the previous HQ"; fi
 if [[ ! -e "$force_hq/demo_rig" ]]; then
   _pass "deletes the HQ with --yes"
 else

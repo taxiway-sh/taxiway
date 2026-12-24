@@ -229,10 +229,19 @@ To run the start phase again without deleting anything:
 			if err := preparePortForward(ctx, state, ref, env); err != nil {
 				return err
 			}
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			if force && yes {
+				// A new HQ or city needs these phases again. If this command
+				// fails, the next "taxiway up" must not find them done.
+				for _, phase := range []phases.Phase{phases.PhaseWorkspace, phases.PhaseStart} {
+					if err := phases.Clear(stateDir, id, phase); err != nil {
+						return err
+					}
+				}
+			}
 			if err := execScriptWithRef(ctx, state, ref, script, env); err != nil {
 				return err
 			}
-			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 			return markPhase(state, stateDir, id, phases.PhaseStart)
 		},
 	}
