@@ -105,9 +105,23 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 	// A model already retired on the ChatGPT route has nothing left to read in
 	// its notice, however the page rewords it.
 	retired := map[string]bool{}
+	// retiring also holds the models whose retirement is known but not reached.
+	retiring := map[string]bool{}
+	names := []string{}
+	for id := range d.Retirements {
+		retiring[id] = true
+		names = append(names, id)
+	}
+	for _, c := range d.Candidates {
+		names = append(names, c.Name)
+	}
 	for _, m := range models.Content {
 		if value(m, "provider") != "chatgpt" {
 			continue
+		}
+		names = append(names, value(m, "upstream"))
+		if status := value(m, "status"); status == "deprecated" || status == "retired" || value(m, "retirement_date") != "" {
+			retiring[value(m, "upstream")] = true
 		}
 		dt, dateErr := time.Parse("2006-01-02", value(m, "retirement_date"))
 		if value(m, "status") == "retired" || (dateErr == nil && !now.Before(dt)) {
@@ -116,7 +130,10 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 	}
 	unread := []UnreadNotice{}
 	for _, n := range d.Unread {
-		if n.settled(retired) {
+		if n.Planned && n.known(retiring, now) {
+			continue
+		}
+		if n.settled(retired, modelVariants(names)) {
 			d.Notes = append(d.Notes, "Notice "+n.title()+" not read again: its models are already retired in the catalog.")
 			continue
 		}

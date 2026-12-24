@@ -372,6 +372,9 @@ func Discover(s Sources) (Discovery, error) {
 		effective := (chatEffective.MatchString(heading) && chatRetire.MatchString(heading)) || (chatEffective.MatchString(text) && chatRetire.MatchString(text))
 		lower := strings.ToLower(heading + " " + text)
 		if !effective && !strings.Contains(strings.ToLower(heading), "retirement") && !strings.Contains(lower, "will retire") && !strings.Contains(lower, "will be retired") && !announcesRetirement(heading, text) {
+			if slices.ContainsFunc(sentences(text), plansRetirement) {
+				d.Unread = append(d.Unread, UnreadNotice{Heading: heading, Text: text, Reason: "planned retirement without a notice", Planned: true})
+			}
 			continue
 		}
 		id, dt, err := readChatNotice(heading, text, seen)

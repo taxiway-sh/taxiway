@@ -114,7 +114,7 @@ func TestUnreadNoticeModels(t *testing.T) {
 }
 
 func TestUnreadNoticeStaysOpenWhenItMayConcernAnotherModel(t *testing.T) {
-	retired := map[string]bool{"gpt-5.5": true}
+	retired := map[string]bool{"gpt-5.5": true, "gpt-5.5-pro": true}
 	for _, test := range []struct {
 		heading, text string
 		want          bool
@@ -129,10 +129,13 @@ func TestUnreadNoticeStaysOpenWhenItMayConcernAnotherModel(t *testing.T) {
 		{"GPT-5.5 retirement", "GPT-5.5 retired. `gpt-5.5-pro` follows.", false},
 		{"GPT-5.5 retirement", "GPT-5.5 and Luna were removed.", false},
 		{"GPT-5.5 retirement", "GPT-5.6 Luna will no longer be available after January 10.", false},
+		{"GPT-5.5 retirement", "GPT-5.5 retired. Luna will no longer be available after January 10.", false},
+		{"GPT-5.5 retirement", "GPT-5.5 retired alongside Luna.", false},
+		{"GPT-5.5 and GPT-5.5 Pro retirement", "GPT-5.5 and GPT-5.5 Pro retired.", true},
 		{"GPT-5.5 and GPT-5.4 retirement", "Both retired.", false},
 		{"Upcoming retirement", "GPT-5.5 retired.", false},
 	} {
-		if got := (UnreadNotice{Heading: test.heading, Text: test.text}).settled(retired); got != test.want {
+		if got := (UnreadNotice{Heading: test.heading, Text: test.text}).settled(retired, []string{"Sol", "Luna"}); got != test.want {
 			t.Errorf("%q %q settled = %v, want %v", test.heading, test.text, got, test.want)
 		}
 	}
@@ -144,9 +147,41 @@ func TestDiscoverReportsRetirementsInUnknownWordings(t *testing.T) {
 		"## Codex updates\nOn January 15, 2027, Codex removed GPT-6 Sol from the model picker.\n",
 		"## Codex updates\nGPT-6 Sol will be removed from Codex in January.\n",
 		"## GPT-6 Sol deprecation\nGPT-6 Sol leaves soon.\n",
+		"## Codex updates\nOn January 15, 2027, the following models will be removed from Codex: GPT-6 Sol, GPT-6 Luna.\n",
+		"## Codex updates\nGPT-6 Sol is leaving Codex. It will be removed on January 15.\n",
+		"## Codex updates\nOn January 15, 2027, at 10 a.m. PT, GPT-6 Sol retires from Codex.\n",
 	} {
 		s := fixtureSources()
 		s.ChatGPT = []byte("# Models\n" + section + "## Choose a model\nChoose `gpt-6-sol`.\n")
 		wantOnlyUnread(t, s, "unrecognized retirement notice")
+	}
+}
+
+// The present tense announces a retirement or sums one up. Only one that is
+// still to come and recorded nowhere needs a review.
+func TestPrepareReportsPlannedRetirementsUntilTheyAreKnown(t *testing.T) {
+	const active = "models:\n  - name: gpt-6-sol\n    provider: chatgpt\n    upstream: gpt-6-sol\n"
+	for _, test := range []struct {
+		name, catalog, text string
+		reported            bool
+	}{
+		{"unknown", active, "GPT-6 Sol retires from Codex on January 15, 2027.", true},
+		{"unknown, month only", active, "GPT-6 Sol retires from Codex in January.", true},
+		{"unknown, scheduled", active, "GPT-6 Sol is scheduled for removal.", true},
+		{"recorded", active + "    retirement_date: '2027-01-15'\n", "GPT-6 Sol retires from Codex on January 15, 2027.", false},
+		{"recorded with another", active + "    retirement_date: '2027-01-15'\n", "GPT-6 Sol and Luna retire from Codex on January 15, 2027.", true},
+		{"past", active, "GPT-6 Sol retires from Codex on December 24, 2026.", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := fixtureSources()
+			s.ChatGPT = []byte("# Models\n## Codex updates\n" + test.text + "\n")
+			_, report, _, err := Prepare([]byte(test.catalog), s, december24)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(report, UnreadNoticesHeading); got != test.reported {
+				t.Fatalf("reported = %v, want %v\n%s", got, test.reported, report)
+			}
+		})
 	}
 }
