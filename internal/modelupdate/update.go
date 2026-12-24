@@ -3,6 +3,7 @@ package modelupdate
 import (
 	"crypto/sha256"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
