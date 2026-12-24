@@ -143,7 +143,7 @@ func (d *namedTestDriver) Start(ctx context.Context, id string) error {
 func installFakeWorkspaceGit(t *testing.T, commands *[]string) {
 	t.Helper()
 	origRunWorkspaceGit := runWorkspaceGit
-	runWorkspaceGit = func(_ context.Context, dir string, args ...string) error {
+	runWorkspaceGit = func(_ context.Context, dir string, args ...string) (string, error) {
 		if commands != nil {
 			*commands = append(*commands, strings.TrimSpace(dir+" git "+strings.Join(args, " ")))
 		}
@@ -153,7 +153,7 @@ func installFakeWorkspaceGit(t *testing.T, commands *[]string) {
 		if len(args) >= 5 && args[0] == "-c" && args[2] == "clone" {
 			require.NoError(t, os.MkdirAll(filepath.Join(args[4], ".git"), 0o755))
 		}
-		return nil
+		return "", nil
 	}
 	t.Cleanup(func() { runWorkspaceGit = origRunWorkspaceGit })
 }
