@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -22,19 +23,23 @@ func randomSuffix() string {
 }
 
 // runLabCommand runs a shell command in the lab and returns its output. Drivers
-// report a failing command through ExitCode with a nil error, so check both.
+// report a failing command through ExitCode with a nil error, so check both. The
+// error leaves out what the command printed.
 func runLabCommand(ctx context.Context, d driver.Driver, id, command string) (string, error) {
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
 	res, err := d.Exec(ctx, id, driver.ExecRequest{
 		Argv:   []string{"/bin/sh", "-c", command},
 		Stdout: &stdout,
-		Stderr: &stderr,
+		Stderr: io.Discard,
 	})
 	if err != nil {
 		return "", err
 	}
 	if res.ExitCode != 0 {
-		return "", fmt.Errorf("command exited with code %d: %s", res.ExitCode, strings.TrimSpace(stderr.String()))
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", fmt.Errorf("the command exited with code %d in the lab; to look into it: taxiway shell %s", res.ExitCode, config.LabDirOf(id))
 	}
 	return stdout.String(), nil
 }
@@ -42,7 +47,8 @@ func runLabCommand(ctx context.Context, d driver.Driver, id, command string) (st
 func readExistingLabEnvFile(ctx context.Context, d driver.Driver, ref config.LabRef) (string, error) {
 	// The caller writes the file back: an unreadable one must not pass for empty.
 	existing, err := runLabCommand(ctx, d, idName(ref.Lab),
-		`if [ -e "$HOME/.config/taxiway/env" ]; then cat "$HOME/.config/taxiway/env"; fi`)
+		`if [ -d "$HOME/.config/taxiway" ] && [ ! -x "$HOME/.config/taxiway" ]; then exit 1; fi; `+
+			`if [ -e "$HOME/.config/taxiway/env" ]; then cat "$HOME/.config/taxiway/env"; fi`)
 	if err != nil {
 		return "", fmt.Errorf("read existing env file failed: %w", err)
 	}

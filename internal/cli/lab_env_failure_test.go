@@ -18,20 +18,29 @@ import (
 func failCommandsContaining(mock *driver.MockDriver, fragment string) {
 	mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
 		if strings.Contains(strings.Join(req.Argv, " "), fragment) {
-			return driver.MockExecResponse{ExitCode: 1, Stderr: "permission denied"}
+			return driver.MockExecResponse{ExitCode: 1, Stdout: "raw output", Stderr: "raw output"}
 		}
 		return driver.MockExecResponse{}
 	}
 }
 
+// The error gives the exit code and where to look, not what the command printed.
+func requireLabCommandError(t *testing.T, err error) {
+	t.Helper()
+	require.ErrorContains(t, err, "exited with code 1")
+	require.ErrorContains(t, err, "taxiway shell mylab")
+	require.NotContains(t, err.Error(), "raw output")
+}
+
 func TestGatewayFailsWhenTheLabEnvFileCannotBeHandled(t *testing.T) {
 	for name, tc := range map[string]struct {
 		fragment string
+		step     string
 		copies   int
 	}{
 		// Writing after a failed read would erase the lab's own settings.
-		"read":    {`cat "$HOME/.config/taxiway/env"`, 0},
-		"install": {`mv `, 1},
+		"read":    {`cat "$HOME/.config/taxiway/env"`, "read existing env file failed", 0},
+		"install": {`mv `, "install env file failed", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, state, mock, stdout, stderr := buildUpTestRoot(t)
@@ -42,7 +51,8 @@ func TestGatewayFailsWhenTheLabEnvFileCannotBeHandled(t *testing.T) {
 
 			_, _, err := execUpRoot(t, root, stdout, stderr, "gateway", "mylab")
 
-			require.ErrorContains(t, err, "permission denied")
+			require.ErrorContains(t, err, tc.step)
+			requireLabCommandError(t, err)
 			require.Len(t, mock.CopyLog, tc.copies)
 			require.False(t, phases.Done(state.Flags.StateDir, id, phases.PhaseGateway))
 		})
@@ -60,5 +70,58 @@ func TestAgentCredentialInstallFailureIsReported(t *testing.T) {
 		config.AgentAuthCredentialFile{LabPath: "~/.codex/auth.json"})
 
 	require.ErrorContains(t, err, "install lab credential failed")
-	require.ErrorContains(t, err, "permission denied")
+	requireLabCommandError(t, err)
+}
+
+// The lab may hold a newer credential than the host, for example after a login
+// in the lab.
+func TestAgentCredentialIsNotReplacedWhenItsCheckFails(t *testing.T) {
+	mock := driver.NewMockDriver(t.TempDir())
+	require.NoError(t, mock.Create(testCtx(t), idName("mylab"), driver.CreateOptions{}))
+	failCommandsContaining(mock, "[ -s ")
+	src := filepath.Join(t.TempDir(), "credential")
+	require.NoError(t, os.WriteFile(src, []byte("placeholder"), 0o600))
+
+	err := bootstrapAgentAuthCredential(testCtx(t), mock, config.LabRef{Lab: "mylab"}, "codex",
+		config.AgentAuthCredentialFile{HostPath: src, LabPath: "~/.codex/auth.json"})
+
+	require.ErrorContains(t, err, "check lab credential file")
+	requireLabCommandError(t, err)
+	require.Empty(t, mock.CopyLog)
+}
+
+// The mock driver runs these commands in a real shell.
+func TestLabAuthCredentialFilePresent(t *testing.T) {
+	mock := driver.NewMockDriver(t.TempDir())
+	require.NoError(t, mock.Create(testCtx(t), idName("mylab"), driver.CreateOptions{}))
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "filled"), []byte("placeholder"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "empty"), nil, 0o600))
+	for name, want := range map[string]bool{"filled": true, "empty": false, "missing": false} {
+		present, err := labAuthCredentialFilePresent(testCtx(t), mock, config.LabRef{Lab: "mylab"}, filepath.Join(dir, name))
+		require.NoError(t, err)
+		require.Equal(t, want, present, name)
+	}
+}
+
+func TestReadLabEnvFileFailsWhenItsDirectoryCannotBeSearched(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can search any directory")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".config", "taxiway")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "env"), []byte("KEPT=1\n"), 0o600))
+	mock := driver.NewMockDriver(t.TempDir())
+	require.NoError(t, mock.Create(testCtx(t), idName("mylab"), driver.CreateOptions{}))
+
+	content, err := readExistingLabEnvFile(testCtx(t), mock, config.LabRef{Lab: "mylab"})
+	require.NoError(t, err)
+	require.Equal(t, "KEPT=1\n", content)
+
+	require.NoError(t, os.Chmod(dir, 0o600))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	_, err = readExistingLabEnvFile(testCtx(t), mock, config.LabRef{Lab: "mylab"})
+	requireLabCommandError(t, err)
 }

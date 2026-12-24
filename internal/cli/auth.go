@@ -288,14 +288,13 @@ func bootstrapAgentAuthCredential(ctx context.Context, d driver.Driver, ref conf
 }
 
 func labAuthCredentialFilePresent(ctx context.Context, d driver.Driver, ref config.LabRef, labPath string) (bool, error) {
-	cmd := fmt.Sprintf("test -s %s", labPathShellExpr(labPath))
-	result, err := d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{
-		Argv: []string{"/bin/sh", "-c", cmd},
-	})
+	// A failed check must not pass for a missing file: the caller would replace
+	// the lab's credential. So the command prints its answer and exits with 0.
+	out, err := runLabCommand(ctx, d, idName(ref.Lab), fmt.Sprintf("if [ -s %s ]; then echo present; fi", labPathShellExpr(labPath)))
 	if err != nil {
 		return false, fmt.Errorf("check lab credential file %s: %w", labPath, err)
 	}
-	return result.ExitCode == 0, nil
+	return strings.TrimSpace(out) == "present", nil
 }
 
 func copyAgentAuthCredentialFile(ctx context.Context, d driver.Driver, ref config.LabRef, agent, src string, cred config.AgentAuthCredentialFile) error {
