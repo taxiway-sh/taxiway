@@ -1230,12 +1230,20 @@ func newInitCmd(state *RootState) *cobra.Command {
 func newDestroyCmd(state *RootState) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:         "destroy",
-		Short:       "Destroy Taxiway runtime",
+		Use:   "destroy",
+		Short: "Destroy Taxiway runtime",
+		Long: `Destroy the Taxiway runtime: labs, gateways, observability, proxy and volumes.
+
+The labs' workspaces are deleted with their unpushed work, and so are the work
+pushed to their local repositories and their recordings. The command names the
+directories first. In the lab state directory, it deletes only labs.`,
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{"skipDriver": "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := checkDockerAvailable(); err != nil {
+				return err
+			}
+			if err := printDestroyScope(cmd.OutOrStdout(), state); err != nil {
 				return err
 			}
 			if !yes {
@@ -1252,6 +1260,83 @@ func newDestroyCmd(state *RootState) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "skip confirmation prompt")
 	return cmd
+}
+
+// printDestroyScope names what destroy deletes, and where.
+func printDestroyScope(w io.Writer, state *RootState) error {
+	runtime, err := state.resolveObservabilityRuntime()
+	if err != nil {
+		return err
+	}
+	proxy, err := state.resolveProxyRuntime()
+	if err != nil {
+		return err
+	}
+	labStateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	refs, err := collectDestroyLabRefs(labStateDir)
+	if err != nil {
+		return err
+	}
+	labs := "none"
+	if len(refs) > 0 {
+		names := make([]string, len(refs))
+		for i, ref := range refs {
+			names[i] = ref.Lab
+		}
+		labs = strings.Join(names, ", ")
+	}
+	fmt.Fprintf(w, "Labs to delete: %s\n", labs)
+	if len(refs) > 0 {
+		fmt.Fprintln(w, "  "+labDeletionScope)
+	}
+	fmt.Fprintf(w, "Directories to delete:\n")
+	fmt.Fprintf(w, "  %s (labs only)\n", labStateDir)
+	fmt.Fprintf(w, "  %s\n", proxy.StateDir)
+	fmt.Fprintf(w, "  %s\n\n", runtime.StateDir)
+	return nil
+}
+
+// removeLabStateDirs deletes the labs of the lab state directory, then the
+// directory itself if nothing else is in it. --state-dir can name any directory,
+// so whatever is not a lab stays; its names are returned.
+func removeLabStateDirs(labStateDir string, refs []config.LabRef) ([]string, error) {
+	labDirs := map[string]bool{}
+	for _, ref := range refs {
+		// The Git repository and the recordings are under the lab's full name.
+		if config.ValidateLabName(ref.Lab) == nil {
+			labDirs[ref.Lab] = true
+		}
+	}
+	entries, err := os.ReadDir(labStateDir)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var kept []string
+	for _, entry := range entries {
+		path := filepath.Join(labStateDir, entry.Name())
+		if entry.IsDir() && (labDirs[entry.Name()] || isRegularFile(filepath.Join(path, "ref.json")) || isRegularFile(filepath.Join(path, "created_at"))) {
+			if err := os.RemoveAll(path); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		kept = append(kept, entry.Name())
+	}
+	if len(kept) > 0 {
+		return kept, nil
+	}
+	if err := os.Remove(labStateDir); err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	return nil, nil
+}
+
+func isRegularFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
 }
 
 func destroyTaxiwayRuntime(w io.Writer, state *RootState) error {
@@ -1291,10 +1376,14 @@ func destroyTaxiwayRuntime(w io.Writer, state *RootState) error {
 			}
 		}
 	}
-	if err := os.RemoveAll(labStateDir); err != nil {
+	kept, err := removeLabStateDirs(labStateDir, labs)
+	if err != nil {
 		return fmt.Errorf("remove lab state: %w", err)
 	}
 	fmt.Fprintln(w, "Labs: removed")
+	if len(kept) > 0 {
+		fmt.Fprintf(w, "Kept in %s, because they are not labs: %s\n", labStateDir, strings.Join(kept, ", "))
+	}
 
 	if _, err := removeProxyContainer(state); err != nil {
 		return err

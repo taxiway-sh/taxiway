@@ -199,6 +199,7 @@ func planRemove(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 		plan.Step("rm", "Removing Langfuse project")
 	}
 	plan.Step("rm", "Deleting lab runtime and storage")
+	plan.Step("rm", "Deleting the lab's local repository and recordings")
 	plan.Step("rm", "Clearing lifecycle phase markers")
 	return nil
 }
