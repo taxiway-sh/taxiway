@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -358,6 +359,86 @@ func TestWorkspaceRefreshLeavesASourceNameTheLabUsesInAnotherCase(t *testing.T) 
 	require.Equal(t, updated, r.bareRef(t, "refs/heads/main"))
 	require.Equal(t, pushed, r.bareRef(t, "refs/heads/Fix"))
 	require.Empty(t, r.bareRef(t, "refs/heads/fix"))
+}
+
+// The lab's "fix" and the source's "Fix" can be the same file or not, and can
+// hold the same commit or not.
+func TestWorkspaceRefreshDeletesANameTheLabUsesInAnotherCase(t *testing.T) {
+	for _, sameCommit := range []bool{true, false} {
+		t.Run(fmt.Sprintf("same commit=%v", sameCommit), func(t *testing.T) {
+			r := newWorkspaceRemotes(t, "")
+			gitOutput(t, r.source, "branch", "Fix")
+			r.prepare(t)
+			gitOutput(t, r.bare, "config", "core.ignorecase", "true")
+			gitOutput(t, r.agent, "checkout", "-q", "-b", "fix")
+			if !sameCommit {
+				commitFile(t, r.agent, "agent-work")
+			}
+			pushed := gitOutput(t, r.agent, "rev-parse", "HEAD")
+			// What a push from a Linux lab leaves: "Fix" packed, "fix" in a file.
+			gitOutput(t, r.agent, "push", "-q", "origin", "HEAD:refs/heads/other")
+			require.NoError(t, os.WriteFile(filepath.Join(r.bare, "refs", "heads", "fix"), []byte(pushed+"\n"), 0o644))
+			gitOutput(t, r.source, "branch", "-D", "Fix")
+			updated := commitFile(t, r.source, "source-work")
+
+			r.prepare(t)
+			r.prepare(t)
+
+			names := gitOutput(t, r.bare, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
+			require.Contains(t, names, "refs/heads/fix "+pushed)
+			require.NotContains(t, names, "refs/heads/Fix ")
+			require.Contains(t, names, "refs/heads/main "+updated)
+		})
+	}
+}
+
+func TestWorkspaceRefreshFollowsPullRequestsAndNotes(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	first := gitOutput(t, r.source, "rev-parse", "HEAD")
+	for _, ref := range []string{"refs/pull/1/head", "refs/pull/2/head", "refs/pull/3/head"} {
+		gitOutput(t, r.source, "update-ref", ref, first)
+	}
+	gitOutput(t, r.source, "notes", "add", "-m", "one", first)
+	r.prepare(t)
+	require.Equal(t, first, r.bareRef(t, "refs/pull/1/head"), "opened after the first clone")
+
+	// The lab changes pull request 2 and the source changes everything.
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "HEAD:refs/pull/2/head")
+	gitOutput(t, r.source, "checkout", "-q", "--orphan", "rewritten")
+	rewritten := commitFile(t, r.source, "rewritten-history")
+	gitOutput(t, r.source, "checkout", "-q", "main")
+	for _, ref := range []string{"refs/pull/1/head", "refs/pull/2/head", "refs/pull/4/head"} {
+		gitOutput(t, r.source, "update-ref", ref, rewritten)
+	}
+	gitOutput(t, r.source, "update-ref", "-d", "refs/pull/3/head")
+	gitOutput(t, r.source, "notes", "append", "-m", "two", first)
+
+	r.prepare(t)
+
+	require.Equal(t, rewritten, r.bareRef(t, "refs/pull/1/head"), "rewritten")
+	require.Equal(t, pushed, r.bareRef(t, "refs/pull/2/head"), "changed by the lab")
+	require.Equal(t, rewritten, r.bareRef(t, "refs/taxiway/source/pull/2/head"), "source version available")
+	require.Empty(t, r.bareRef(t, "refs/pull/3/head"), "deleted")
+	require.Equal(t, rewritten, r.bareRef(t, "refs/pull/4/head"), "opened later")
+	require.Equal(t, gitOutput(t, r.source, "rev-parse", "refs/notes/commits"), r.bareRef(t, "refs/notes/commits"))
+}
+
+// A source can hold Taxiway's own refs, if a lab's repository was copied to it.
+func TestWorkspaceIgnoresTaxiwayRefsOfTheSource(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	first := gitOutput(t, r.source, "rev-parse", "HEAD")
+	gitOutput(t, r.source, "update-ref", "refs/taxiway/source/heads/main", first)
+	gitOutput(t, r.source, "update-ref", "refs/taxiway/applied/heads/main", first)
+	updated := commitFile(t, r.source, "source-work")
+	require.NoError(t, os.RemoveAll(r.bare))
+	r.prepare(t)
+	require.Equal(t, updated, r.bareRef(t, "refs/taxiway/source/heads/main"))
+
+	updated = commitFile(t, r.source, "more-source-work")
+	r.prepare(t)
+
+	require.Equal(t, updated, r.bareRef(t, "refs/heads/main"))
 }
 
 func TestWorkspaceRefreshSucceedsWhenRefsCannotBePacked(t *testing.T) {
