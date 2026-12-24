@@ -358,7 +358,7 @@ else
   _fail "keeps the city without --yes" "status $status" "$out"
 fi
 _assert_contains "names the directory" "$out" "--force deletes the Gas City city at $city"
-_assert_contains "names the worktree with work" "$out" "$city/worktrees/demo:"
+_assert_contains "names the worktree with work" "$out" "$city/worktrees/demo: uncommitted files: 1, commits not pushed: 0, stashes: 0"
 _assert_contains "says how to confirm" "$out" "taxiway start demo --force --yes"
 _assert_not_contains "stops nothing before the confirmation" "$(cat "$tmp/gc.log")" "gc"
 
@@ -367,6 +367,29 @@ if [[ ! -e "$city/worktrees/demo" && -f "$city/city.toml" && -d "$rig/.git" ]]; 
   _pass "recreates the city with --yes and keeps the repository"
 else
   _fail "recreates the city with --yes and keeps the repository" "$out"
+fi
+
+echo ""
+echo "=== gascity start never deletes a city that lost its city.toml ==="
+rm -f "$city/city.toml"
+echo work > "$city/unsaved.txt"
+set +e
+out="$(run_start env GC_RIG_PATH="$rig")"
+status=$?
+set -e
+if [[ "$status" != 0 && -f "$city/unsaved.txt" ]]; then
+  _pass "keeps the directory"
+else
+  _fail "keeps the directory" "status $status" "$out"
+fi
+_assert_contains "says how to recreate the city" "$out" "taxiway start demo --force --yes"
+
+touch "$city.initializing"
+out="$(run_start env GC_RIG_PATH="$rig")"
+if [[ ! -e "$city/unsaved.txt" && -f "$city/city.toml" && ! -e "$city.initializing" ]]; then
+  _pass "replaces what an interrupted gc init left"
+else
+  _fail "replaces what an interrupted gc init left" "$out"
 fi
 
 echo ""

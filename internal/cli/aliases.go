@@ -185,8 +185,8 @@ func newStartCmd(state *RootState) *cobra.Command {
 		Long: `Start the lab's runtime sessions.
 
 With --force, Gas Town and Gas City delete their HQ or city and create it again.
-The command first says what would be lost, and stops unless --yes is given. Use
---dry-run to only see it. Other orchestrators ignore --force.
+The command first says what would be lost, and stops unless --yes is given. On a
+running lab, --dry-run shows the same list. Other orchestrators ignore --force.
 
 To run the start phase again without deleting anything:
   taxiway up <lab> --from start --force`,

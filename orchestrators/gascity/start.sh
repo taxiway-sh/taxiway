@@ -19,6 +19,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 log() { printf '\n\033[1;34m[gascity-start]\033[0m %s\n' "$*"; }
 
+# Read before the lab's env file, which must not be able to confirm a deletion.
+FORCE="${TAXIWAY_FORCE:-false}"
+FORCE_CONFIRMED="${TAXIWAY_FORCE_CONFIRMED:-false}"
+
 if [ -f "${HOME}/.config/taxiway/env" ]; then
     set -a
     # shellcheck disable=SC1091
@@ -32,7 +36,7 @@ if ! taxiway_is_plan; then
     claude_code_write_env "${TAXIWAY_SET_TOOL_SEARCH:-true}" "${TAXIWAY_SET_CLAUDEAI_MCP_SERVERS:-false}"
 fi
 
-FORCE="${TAXIWAY_FORCE:-false}"
+TAXIWAY_FORCE_CONFIRMED="$FORCE_CONFIRMED"
 SESSION="gascity"
 FRAGMENT="taxiway.toml"
 GASCITY_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
@@ -58,7 +62,7 @@ if taxiway_is_plan; then
     taxiway_plan_detail "tool search: ${TAXIWAY_SET_TOOL_SEARCH:-true}"
     taxiway_plan_detail "Claude AI MCP servers: ${TAXIWAY_SET_CLAUDEAI_MCP_SERVERS:-false}"
     if [[ "$FORCE" == "true" ]]; then
-        log "Removing the existing Gas City city at $GASCITY_CITY_DIR"
+        log "Removing the Gas City city at $GASCITY_CITY_DIR when there is one"
         if taxiway_can_inspect; then
             confirm_reinitialize
         else

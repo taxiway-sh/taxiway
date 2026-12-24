@@ -7,15 +7,38 @@ _taxiway_count_lines() {
 }
 
 # taxiway_unpushed_git_work <dir> prints one line for each Git repository or
-# worktree below <dir> that holds work no remote has, or that Git cannot read.
+# worktree below <dir> that would lose work with it, or that Git cannot read.
+# Files that Git ignores are not listed.
 taxiway_unpushed_git_work() {
-    local dir="$1" entry repo changes commits stashes
+    local dir="$1" root entry repo git common changes commits stashes
+    root="$(cd "$dir" && pwd -P)"
     while IFS= read -r entry; do
         repo="${entry%/.git}"
         # An explicit --git-dir keeps Git from answering for a parent repository.
-        if ! changes="$(git --git-dir="$entry" --work-tree="$repo" status --porcelain 2>/dev/null)" ||
-            ! commits="$(git --git-dir="$entry" log --format=%h HEAD --branches --not --remotes 2>/dev/null)" ||
-            ! stashes="$(git --git-dir="$entry" stash list 2>/dev/null)"; then
+        git=(git --no-optional-locks -c core.fsmonitor=false --git-dir="$entry" --work-tree="$repo")
+        if ! changes="$("${git[@]}" status --porcelain --untracked-files=all 2>/dev/null)" ||
+            ! common="$("${git[@]}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ||
+            ! common="$(cd "$common" 2>/dev/null && pwd -P)"; then
+            printf '  - %s: could not be checked\n' "$repo"
+            continue
+        fi
+        local revisions=()
+        if "${git[@]}" rev-parse --quiet --verify HEAD >/dev/null 2>&1; then
+            revisions=(HEAD)
+        fi
+        stashes=""
+        case "$common/" in
+            "$root"/*)
+                revisions+=(--branches --not --remotes)
+                stashes="$("${git[@]}" stash list 2>/dev/null)" || stashes="unreadable"
+                ;;
+            *)
+                # A worktree of a clone kept elsewhere, which keeps its branches
+                # and stashes.
+                revisions+=(--not --branches --remotes)
+                ;;
+        esac
+        if ! commits="$("${git[@]}" log --format=%h "${revisions[@]}" 2>/dev/null)"; then
             printf '  - %s: could not be checked\n' "$repo"
             continue
         fi

@@ -10,6 +10,10 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../infra/workspace/reinitialize.sh"
 
 log() { printf '\n\033[1;34m[gastown-start]\033[0m %s\n' "$*"; }
 
+# Read before the lab's env file, which must not be able to confirm a deletion.
+FORCE="${TAXIWAY_FORCE:-false}"
+FORCE_CONFIRMED="${TAXIWAY_FORCE_CONFIRMED:-false}"
+
 if [ -f "${HOME}/.config/taxiway/env" ]; then
     set -a
     # shellcheck disable=SC1091
@@ -24,7 +28,7 @@ if ! taxiway_is_plan; then
 fi
 
 HQ_DIR="${TAXIWAY_HQ_DIR:-/lab/work/gt}"
-FORCE="${TAXIWAY_FORCE:-false}"
+TAXIWAY_FORCE_CONFIRMED="$FORCE_CONFIRMED"
 MARKER="$HQ_DIR/.taxiway-hq-initialized"
 GASTOWN_LITELLM_AGENT="claude-code-litellm"
 GASTOWN_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
@@ -42,7 +46,7 @@ if taxiway_is_plan; then
     log "Configuring Gas Town for the Taxiway LiteLLM gateway"
     taxiway_plan_detail "model: $GASTOWN_MODEL"
     if [[ "$FORCE" == "true" ]]; then
-        log "Removing the existing Gas Town HQ at $HQ_DIR"
+        log "Removing the Gas Town HQ at $HQ_DIR when there is one"
         if taxiway_can_inspect; then
             confirm_reinitialize
         else
@@ -321,14 +325,16 @@ lab_emit_event phase start
 require_litellm_env
 
 # Idempotence check
+rig_removed=false
 if [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
-    echo "HQ already initialized at $HQ_DIR "
+    echo "HQ already initialized at $HQ_DIR"
 else
     # Force: remove existing HQ
     if [[ "$FORCE" == "true" ]] && [[ -d "$HQ_DIR" ]]; then
         echo "Removing existing HQ at $HQ_DIR"
         rm -rf "$HQ_DIR"
         if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
+            rig_removed=true
             echo "The repository is no longer a rig. To add it back: taxiway workspace ${TAXIWAY_LAB:-<lab>}, then taxiway start ${TAXIWAY_LAB:-<lab>}"
         fi
     fi
@@ -349,7 +355,7 @@ configure_litellm_town_settings
 cd "$HQ_DIR"
 rm -f "$HQ_DIR/.claude/settings.json"
 start_gastown
-if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
+if [[ -n "${TAXIWAY_RIG_NAME:-}" && "$rig_removed" == "false" ]]; then
     gt crew start --rig "$TAXIWAY_RIG_NAME"
 fi
 gt enable
