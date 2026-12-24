@@ -104,41 +104,67 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 	// unrecorded holds the catalog's ChatGPT models without a retirement.
 	unrecorded := map[string]bool{}
 	inCatalog := map[string]bool{}
+	known := []string{} // ChatGPT model IDs of the catalog and the candidates
+	for _, c := range d.Candidates {
+		if c.Provider == "chatgpt" {
+			known = append(known, c.Name)
+		}
+	}
 	for _, m := range models.Content {
 		if value(m, "provider") != "chatgpt" {
 			continue
 		}
 		id := value(m, "upstream")
 		inCatalog[id] = true
+		known = append(known, id)
 		if value(m, "status") != "retired" && value(m, "retirement_date") == "" {
 			unrecorded[id] = true
 		}
 	}
+	marks, err := parseReadNotices(readNotices)
+	if err != nil {
+		return nil, "", false, err
+	}
+	// A mark still holds its models back once its notice has left the page.
+	retiring := map[string]bool{}
+	for _, ids := range marks {
+		for _, id := range ids {
+			retiring[id] = true
+		}
+	}
 	unread := []UnreadNotice{}
-	retiring := map[string]bool{} // by a notice marked as read
 	for _, n := range d.Unread {
-		ids, marked := n.mark(readNotices)
+		ids, marked := marks[n.key()]
 		if !marked {
 			unread = append(unread, n)
 			continue
 		}
-		missing := []string{}
 		note := "Notice " + n.title() + " (" + n.key() + ") was read by a person. Models it retires: " + strings.Join(ids, ", ") + "."
 		if len(ids) == 0 {
 			note = "Notice " + n.title() + " (" + n.key() + ") was read by a person. It retires no model."
 		}
+		missing, unknown := []string{}, []string{}
 		for _, id := range ids {
-			retiring[id] = true
-			if unrecorded[id] {
+			switch {
+			case unrecorded[id]:
 				missing = append(missing, id)
-			}
-			if !inCatalog[id] {
+			case inCatalog[id]:
+			case !n.names(id) || isFamily(id, known):
+				unknown = append(unknown, id)
+			default:
 				note += " " + id + " is not in the catalog and is not added."
 			}
 		}
 		d.Notes = append(d.Notes, note)
+		reasons := []string{}
 		if len(missing) > 0 {
-			n.Reason = "marked as read, but the catalog records no retirement for " + strings.Join(missing, ", ")
+			reasons = append(reasons, "the catalog records no retirement for "+strings.Join(missing, ", "))
+		}
+		if len(unknown) > 0 {
+			reasons = append(reasons, "no single model of the notice or the catalog has the ID "+strings.Join(unknown, ", "))
+		}
+		if len(reasons) > 0 {
+			n.Reason = "marked as read, but " + strings.Join(reasons, ", and ")
 			unread = append(unread, n)
 		}
 	}

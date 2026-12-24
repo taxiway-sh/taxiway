@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -25,23 +26,59 @@ func (n UnreadNotice) key() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(n.Parent+"\n"+n.Heading+"\n"+n.Text)))[:12]
 }
 
-// mark returns the models a person says the notice retires, and whether the
-// list has a complete line for it.
-func (n UnreadNotice) mark(list string) (ids []string, ok bool) {
-	for _, line := range strings.Split(list, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 || fields[0] != n.key() || !markedModels.MatchString(fields[1]) {
+const modelID = `gpt-[0-9]+(?:\.[0-9]+)*(?:-[a-z0-9]+)*`
+
+var readNoticeLine = regexp.MustCompile(`^([0-9a-f]{12})\s+(none|` + modelID + `(?:,` + modelID + `)*)(?:\s+#.*)?$`)
+
+// parseReadNotices returns the model IDs of each key. A line it cannot read, or
+// a second line for one key, is an error: skipping either could hide a
+// retirement behind a mark that does not say what its author meant.
+func parseReadNotices(list string) (map[string][]string, error) {
+	marks := map[string][]string{}
+	for i, line := range strings.Split(list, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
-		if fields[1] == "none" {
-			return nil, true
+		match := readNoticeLine.FindStringSubmatch(line)
+		if match == nil {
+			return nil, fmt.Errorf("read-notices.txt line %d: want a key, then model IDs separated by commas or \"none\", then an optional # comment", i+1)
 		}
-		return strings.Split(fields[1], ","), true
+		key, models := match[1], match[2]
+		if _, ok := marks[key]; ok {
+			return nil, fmt.Errorf("read-notices.txt line %d: second line for %s", i+1, key)
+		}
+		marks[key] = []string{}
+		if models != "none" {
+			marks[key] = strings.Split(models, ",")
+		}
 	}
-	return nil, false
+	return marks, nil
 }
 
-var markedModels = regexp.MustCompile(`^(?:none|gpt-[a-z0-9.-]+(?:,gpt-[a-z0-9.-]+)*)$`)
+// names reports whether the notice names the model. An ID is its display name in
+// lower case with hyphens for spaces: "GPT-5.6 Sol" is gpt-5.6-sol. A list may
+// give the version once: "GPT-5.6 Sol and Terra" also names gpt-5.6-terra.
+func (n UnreadNotice) names(id string) bool {
+	const item = `[a-z0-9]+(?:-[a-z0-9]+)*`
+	const separator = `(?:, (?:and |or )?| and | or |/)`
+	parts := strings.SplitN(id, "-", 3) // gpt, version, name
+	pattern := regexp.QuoteMeta(parts[0] + "-" + parts[1])
+	if len(parts) == 3 {
+		name := strings.ReplaceAll(regexp.QuoteMeta(parts[2]), "-", "[ -]")
+		pattern += `[ -](?:` + item + separator + `)*` + name
+	}
+	// The name ends here: neither "GPT-5.6" nor "GPT-5" is in "GPT-5.6-sol".
+	named := regexp.MustCompile(`(?:^|[^a-z0-9-])` + pattern + `(?:[.-]?(?:[^a-z0-9.-]|$))`)
+	return named.MatchString(strings.ToLower(n.Parent + "\n" + n.Heading + "\n" + n.Text))
+}
+
+// isFamily reports whether the ID is only the version of known models, such as
+// gpt-5.6 for gpt-5.6-sol, and no model itself.
+func isFamily(id string, known []string) bool {
+	return strings.Count(id, "-") == 1 && !slices.Contains(known, id) &&
+		slices.ContainsFunc(known, func(k string) bool { return strings.HasPrefix(k, id+"-") })
+}
 
 // readChatNotice returns the model and date of a notice that is exactly one of
 // chatRetirementTemplates. slugs are the public Codex model IDs.

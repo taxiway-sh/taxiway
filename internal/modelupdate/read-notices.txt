@@ -1,6 +1,9 @@
 # ChatGPT retirement notices the updater cannot parse and a person has read.
-# One per line: the key from the report, the IDs of the models the notice
-# retires (separated by commas, or "none"), then its heading as a comment:
-#   0123456789ab gpt-5.6-sol,gpt-5.6-terra GPT-5.6 Sol and Terra retirement
-# A notice stays listed until each of these models is retired or has a
-# retirement date in the catalog. Delete lines the page no longer needs.
+# One line per notice: the key from the report, the IDs of the models the notice
+# retires (separated by commas without spaces, or "none"), then a # comment:
+#   0123456789ab gpt-5.6-sol,gpt-5.6-terra # GPT-5.6 Sol and Terra retirement
+# An invalid line, or a second line for a key, stops the updater.
+# The notice stays listed until each of these models is retired or has a
+# retirement date in the catalog. Keep its line once the page drops the notice:
+# it still keeps these models from being added. Delete it if the retirement is
+# cancelled.

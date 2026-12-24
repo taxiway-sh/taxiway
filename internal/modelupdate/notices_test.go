@@ -74,12 +74,10 @@ func TestPrepareListsAMarkedNoticeUntilItsModelsAreRecorded(t *testing.T) {
 			listed              bool
 		}{
 			{"no line", "", active, true},
-			{"no models on the line", notice.key() + "\n", active, true},
-			{"heading instead of models", notice.key() + " GPT-6 Luna\n", active, true},
 			{"active", notice.key() + " gpt-6-luna\n", active, true},
 			{"deprecated without a date", notice.key() + " gpt-6-luna\n", active + "    status: deprecated\n", true},
 			{"dated", notice.key() + " gpt-6-luna\n", active + "    status: deprecated\n    retirement_date: '2027-01-15'\n", false},
-			{"retired", notice.key() + " gpt-6-luna a comment\n", active + "    status: retired\n", false},
+			{"retired", notice.key() + " gpt-6-luna # a comment\n", active + "    status: retired\n", false},
 			{"retires nothing", notice.key() + " none\n", active, false},
 			{"reworded", UnreadNotice{Parent: "Models", Heading: notice.Heading, Text: "Before."}.key() + " none\n", active, true},
 		} {
@@ -102,6 +100,126 @@ func TestPrepareListsAMarkedNoticeUntilItsModelsAreRecorded(t *testing.T) {
 	}
 }
 
+func TestTheListOfReadNoticesIsValid(t *testing.T) {
+	if _, err := parseReadNotices(readNotices); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrepareRejectsAnAmbiguousListOfReadNotices(t *testing.T) {
+	const catalog = "models:\n  - name: gpt-5.4\n    provider: chatgpt\n    upstream: gpt-5.4\n"
+	for _, test := range []struct{ name, list, want string }{
+		{"no models", "0123456789ab\n", "line 1"},
+		{"display name", "0123456789ab GPT-6 Luna\n", "line 1"},
+		{"IDs separated by a space", "0123456789ab gpt-6-luna gpt-6-sol\n", "line 1"},
+		{"space after a comma", "0123456789ab gpt-6-luna, gpt-6-sol\n", "line 1"},
+		{"comment without its mark", "0123456789ab gpt-6-luna GPT-6 Luna retirement\n", "line 1"},
+		{"none and a model", "0123456789ab none,gpt-6-luna\n", "line 1"},
+		{"short key", "# comment\n\n0123456789 none\n", "line 3"},
+		{"same line twice", "0123456789ab none\n0123456789ab none\n", "line 2: second line for 0123456789ab"},
+		{"corrected on a second line", "0123456789ab gpt-6-luna\nba9876543210 none\n0123456789ab gpt-6-sol\n", "line 3: second line for 0123456789ab"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setReadNotices(t, test.list)
+			out, _, changed, err := Prepare([]byte(catalog), fixtureSources(), december24)
+			if err == nil || !strings.Contains(err.Error(), "read-notices.txt "+test.want) {
+				t.Fatalf("err = %v, want %q", err, test.want)
+			}
+			if out != nil || changed {
+				t.Fatalf("catalog proposed from an invalid list:\n%s", out)
+			}
+		})
+	}
+}
+
+func TestPrepareKeepsANoticeListedWhenItsMarkNamesNoSuchModel(t *testing.T) {
+	const catalog = "models:\n  - name: gpt-5.6-sol\n    provider: chatgpt\n    upstream: gpt-5.6-sol\n    status: retired\n"
+	notice := UnreadNotice{Parent: "Models", Heading: "GPT-5.6 Sol, Terra, and Codex Spark retirement", Text: "They leave soon, use GPT-6 Sol."}
+	for _, test := range []struct {
+		ids    string
+		listed bool
+	}{
+		{"gpt-5.6-sol", false},
+		{"gpt-5.6-sol,gpt-5.6-terra", false},
+		{"gpt-5.6-codex-spark", false},
+		{"gpt-5.6-soll", true},
+		{"gpt-5.6-sol,gpt-5.6-tera", true},
+		{"gpt-6-terra", true},
+		{"gpt-5-sol", true},
+		{"gpt-5.6", true},
+	} {
+		t.Run(test.ids, func(t *testing.T) {
+			setReadNotices(t, notice.key()+" "+test.ids+"\n")
+			s := fixtureSources()
+			s.ChatGPT = []byte("# Models\n## " + notice.Heading + "\n" + notice.Text + "\n## Choose a model\nChoose `gpt-6-sol`.\n")
+			_, report, _, err := Prepare([]byte(catalog), s, december24)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(report, UnreadNoticesHeading); got != test.listed {
+				t.Fatalf("listed = %v, want %v\n%s", got, test.listed, report)
+			}
+			if test.listed && !strings.Contains(report, "marked as read, but no single model of the notice or the catalog has the ID ") {
+				t.Fatalf("report does not say why:\n%s", report)
+			}
+		})
+	}
+}
+
+func TestANoticeNamesModelsByDisplayNameOrID(t *testing.T) {
+	for _, test := range []struct {
+		notice UnreadNotice
+		id     string
+		named  bool
+	}{
+		{UnreadNotice{Heading: "GPT-6 Sol retirement"}, "gpt-6-sol", true},
+		{UnreadNotice{Text: "Replace `gpt-6-sol`."}, "gpt-6-sol", true},
+		{UnreadNotice{Text: "GPT-6 Luna and GPT-6 Sol leave."}, "gpt-6-sol", true},
+		{UnreadNotice{Text: "GPT-5.4-mini and nano leave."}, "gpt-5.4-nano", true},
+		{UnreadNotice{Text: "GPT-5.2 leaves."}, "gpt-5.2", true},
+		{UnreadNotice{Parent: "Models GPT-6 Sol", Text: "This model leaves."}, "gpt-6-sol", true},
+		{UnreadNotice{Text: "GPT-6 Sol leaves."}, "gpt-6-so", false},
+		{UnreadNotice{Text: "GPT-5.2 leaves."}, "gpt-5", false},
+		{UnreadNotice{Text: "GPT-6 Luna leaves. GPT-5.6 Sol stays."}, "gpt-6-sol", false},
+	} {
+		if got := test.notice.names(test.id); got != test.named {
+			t.Errorf("%+v names %s = %v, want %v", test.notice, test.id, got, test.named)
+		}
+	}
+}
+
+func TestAMarkCanSettleAModelWithALongerNamedSibling(t *testing.T) {
+	known := []string{"gpt-6-sol-fast", "gpt-5.2", "gpt-5.2-codex", "gpt-5.6-sol"}
+	for id, want := range map[string]bool{"gpt-6-sol": false, "gpt-5.2": false, "gpt-5.6": true} {
+		if got := isFamily(id, known); got != want {
+			t.Errorf("isFamily(%s) = %v, want %v", id, got, want)
+		}
+	}
+}
+
+func TestAMarkHoldsItsModelBackOnceTheNoticeIsGone(t *testing.T) {
+	const catalog = "models:\n  - name: gpt-5.4\n    provider: chatgpt\n    upstream: gpt-5.4\n    status: active\n"
+	for _, test := range []struct {
+		list  string
+		added bool
+	}{
+		{"", true},
+		{"0123456789ab gpt-6-luna\n", true},
+		{"0123456789ab gpt-6-luna,gpt-6-sol # gone\n", false},
+	} {
+		setReadNotices(t, test.list)
+		s := fixtureSources()
+		s.ChatGPT = []byte("# Models\n## Choose a model\nChoose `gpt-6-sol`.\n")
+		out, report, _, err := Prepare([]byte(catalog), s, december24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(out), "name: gpt-6-sol"); got != test.added {
+			t.Fatalf("%q: gpt-6-sol added = %v, want %v\n%s", test.list, got, test.added, report)
+		}
+	}
+}
+
 func TestPrepareAddsNoModelANoticeMayRetire(t *testing.T) {
 	// A new model copies the route of an active one: without gpt-5.4, none could
 	// be added and every case would pass for that reason.
@@ -119,7 +237,10 @@ func TestPrepareAddsNoModelANoticeMayRetire(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			notice := UnreadNotice{Parent: "Models", Heading: test.heading, Text: test.text}
-			setReadNotices(t, notice.key()+" "+test.mark+"\n")
+			setReadNotices(t, "")
+			if test.mark != "" {
+				setReadNotices(t, notice.key()+" "+test.mark+"\n")
+			}
 			s := fixtureSources()
 			s.ChatGPT = []byte("# Models\n## " + test.heading + "\n" + test.text + "\n## Choose a model\nChoose `gpt-6-sol`.\n")
 			out, report, _, err := Prepare([]byte(catalog), s, december24)
