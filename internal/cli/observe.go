@@ -503,13 +503,7 @@ func ensureLiteLLMChatGPTAuth(stateDir string, required bool) (bool, error) {
 		// LiteLLM can replace an invalid cache with device-login state. Its
 		// modification time alone does not mean usable credentials exist.
 		cached, readErr := os.ReadFile(dst)
-		var tokens struct {
-			AccessToken  string `json:"access_token"`
-			RefreshToken string `json:"refresh_token"`
-			IDToken      string `json:"id_token"`
-		}
-		if readErr == nil && json.Unmarshal(cached, &tokens) == nil &&
-			tokens.AccessToken != "" && tokens.RefreshToken != "" && tokens.IDToken != "" {
+		if readErr == nil && hasLiteLLMChatGPTTokens(cached) {
 			if err := restrictLiteLLMChatGPTAuthFile(dst); err != nil {
 				return false, err
 			}

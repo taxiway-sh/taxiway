@@ -252,10 +252,8 @@ func validateAgentAuthReadiness(state *RootState, agent, mode string, cfg *confi
 	if !requiresCodexAuth {
 		return nil
 	}
-	if _, err := os.Stat(liteLLMChatGPTAuthStatePath(authStateDir(state))); err == nil {
-		return nil
-	} else if err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("check Codex credentials: %w", err)
+	if ready, err := liteLLMChatGPTAuthReady(authStateDir(state)); ready || err != nil {
+		return err
 	}
 	return fmt.Errorf("Codex credentials are not configured\n  Run: taxiway credentials codex")
 }
