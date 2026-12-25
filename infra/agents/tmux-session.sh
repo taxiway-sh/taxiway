@@ -17,8 +17,9 @@ _agent_session_processes() {
 # fails if some remain: they would go on in a directory that reset deletes.
 agent_stop_tmux_session() {
     local session="$1" panes attempt
-    # "=" asks for this exact name: tmux also accepts the start of one.
-    panes="$(tmux list-panes -s -t "=$session" -F '#{pane_pid}' 2>/dev/null)" || return 0
+    # "=" asks for this exact name: tmux also accepts the start of one. Without the
+    # colon, list-panes first looks for a window of that name in any session.
+    panes="$(tmux list-panes -s -t "=$session:" -F '#{pane_pid}' 2>/dev/null)" || return 0
     tmux kill-session -t "=$session" || return 1
     for ((attempt = 0; attempt < 15; attempt++)); do
         # shellcheck disable=SC2086 # one PID per word

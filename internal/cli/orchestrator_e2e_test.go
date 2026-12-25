@@ -2359,8 +2359,6 @@ while True:
 `)
 }
 
-// After reset, the stop hook left no Gas City supervisor or deferred-nudge
-// poller running in the guest.
 // The native client worked in /lab/work, which reset cleared.
 func assertE2ENoProcessInDeletedDirectory(t *testing.T, state *RootState, id string) {
 	t.Helper()
@@ -2373,6 +2371,8 @@ func assertE2ENoProcessInDeletedDirectory(t *testing.T, state *RootState, id str
 	require.Zero(t, res.ExitCode, "processes still running in a deleted directory after reset: %s%s", stdout.String(), stderr.String())
 }
 
+// After reset, the stop hook left no Gas City supervisor or deferred-nudge
+// poller running in the guest.
 func assertE2EGascityStopped(t *testing.T, state *RootState, id string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

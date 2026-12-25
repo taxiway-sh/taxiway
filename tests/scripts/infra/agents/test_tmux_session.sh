@@ -29,7 +29,7 @@ cat > "$tmp/bin/tmux" <<'EOS'
 #!/usr/bin/env bash
 echo "tmux $*" >> "$LOG"
 case "$1" in
-  list-panes) [[ "$*" == *"-t =$SESSION "* ]] && echo 41 ;;
+  list-panes) [[ "$*" == *"-t =$SESSION: "* ]] && echo 41 ;;
   kill-session) if [[ "$ENDS_ON" == hangup ]]; then touch "$LOG.ended"; fi ;;
 esac
 EOS
@@ -73,6 +73,33 @@ for orch in claude-code codex; do
   _stop "$orch" "$orch" hangup TAXIWAY_EXECUTION_MODE=plan
   _check "plan mode changes nothing" "$status $calls" "0 "
 done
+
+# With the real tmux, on a socket of its own.
+if real_tmux="$(command -v tmux)"; then
+  echo "=== exact session with the real tmux ==="
+  mkdir -p "$tmp/real" "$tmp/sockets"
+  on_socket=(env -u TMUX TMUX_TMPDIR="$tmp/sockets" "$real_tmux" -f /dev/null -L stop-test)
+  trap '"${on_socket[@]}" kill-server 2>/dev/null || true; rm -rf "$tmp"' EXIT
+  printf '#!/usr/bin/env bash\nexec env -u TMUX TMUX_TMPDIR=%q %q -f /dev/null -L stop-test "$@"\n' \
+    "$tmp/sockets" "$real_tmux" > "$tmp/real/tmux"
+  printf '#!/usr/bin/env bash\necho "$2" >> "$LOG"\nexit 1\n' > "$tmp/real/pgrep"
+  chmod +x "$tmp/real/"*
+  "${on_socket[@]}" new-session -d -s codex 'sleep 60'
+  pane="$("${on_socket[@]}" list-panes -s -t '=codex:' -F '#{pane_pid}')"
+  # Another session, more recent, with a window of the same name.
+  "${on_socket[@]}" new-session -d -s codex-other -n codex 'sleep 60'
+  _real_stop() {
+    : > "$tmp/real.log"
+    status=0
+    env PATH="$tmp/real:$PATH" LOG="$tmp/real.log" bash "$ROOT_DIR/orchestrators/codex/stop.sh" >/dev/null 2>&1 || status=$?
+    sessions="$("${on_socket[@]}" list-sessions -F '#{session_name}')"
+  }
+  _real_stop
+  _check "waits for the panes of its session only" "$status $(cat "$tmp/real.log")" "0 $pane"
+  _check "leaves the other session" "$sessions" "codex-other"
+  _real_stop
+  _check "does nothing once its session is gone" "$status $(cat "$tmp/real.log") $sessions" "0  codex-other"
+fi
 
 echo ""
 echo "Results: $pass passed, $fail failed"
