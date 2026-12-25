@@ -51,7 +51,7 @@ The adapter exposes these settings through `--set`:
 
 | Setting | Description | Default |
 |---|---|---|
-| `version` | Gas Town release version or tag to install | `latest` |
+| `version` | Gas Town release version or tag to install. `latest` stops at the newest release in the compatibility matrix unless `beads-version` is set | `latest` |
 | `beads-version` | [Beads](https://github.com/gastownhall/beads) (Gas Town's Git-backed work-tracking unit) version override; omitted uses the Gas Town compatibility matrix | Adapter default |
 | `claude-code-version` | Claude Code CLI release used by Gas Town agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed through LiteLLM | `claude-opus-5-5` |
