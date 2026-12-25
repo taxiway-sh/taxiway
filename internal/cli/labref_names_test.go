@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -77,7 +78,9 @@ func TestDamagedLabDoesNotBlockTheOthers(t *testing.T) {
 	_, err := labRefToCreate(context.Background(), state, "new", "codex")
 	require.NoError(t, err)
 	_, err = labRefToCreate(context.Background(), state, "Damaged", "codex")
-	require.ErrorContains(t, err, `"damaged"`)
+	// Where file names ignore case, reading the damaged ref.json fails first.
+	require.Error(t, err)
+	require.Contains(t, strings.ToLower(err.Error()), "damaged")
 	_, _, err = execAlias(t, root, stdout, stderr, "rm", "--yes", "good")
 	require.NoError(t, err)
 }
