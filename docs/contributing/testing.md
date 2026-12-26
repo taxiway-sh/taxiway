@@ -188,9 +188,12 @@ The scenarios cover installation and verification inside the lab, gateway
 access, workspace preparation, start, stop, restart, diagnosis, reset, and
 removal. They mirror the public `taxiway-sh/e2e-fixture` repository into a
 lab-local bare Git repository, then clone the working tree from that isolated
-remote. They also check that the host does not run what the lab leaves in that
-repository, and can still fetch the lab's branches from it. After start and restart, `taxiway shell <lab> --check` verifies that
+remote. After start and restart, `taxiway shell <lab> --check` verifies that
 the session target is ready without opening an interactive shell.
+
+The phase-by-phase scenarios also leave a harmless hook in that repository and
+refresh it: only the lab may run the hook. They then push a branch from the lab
+and fetch it on the host.
 
 For Gas Town, the same scenarios also compare present persistent agent sessions
 with `gt status --json` and inspect the zombie check from `gt doctor` (without
