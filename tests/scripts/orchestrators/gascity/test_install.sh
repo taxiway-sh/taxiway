@@ -55,6 +55,27 @@ _expect "unmapped version requires a Dolt override" 1 "set --set dolt-version=<v
 _expect "explicit overrides install an unmapped release" 0 "Installing Dolt 2.3.0" \
   TAXIWAY_SET_VERSION=9.9.9 TAXIWAY_SET_BEADS_VERSION=1.3.1 TAXIWAY_SET_DOLT_VERSION=2.3.0
 
+# A lab that holds data refuses a version other than the default: both must agree.
+script_default="$(sed -n 's/^DEFAULT_GASCITY_VERSION=//p' "$INSTALL_SH")"
+manifest_default="$(awk '$1 == "-" { name = $3 } name == "version" && $1 == "default:" { gsub(/"/, "", $2); print $2 }' "$(dirname "$INSTALL_SH")/manifest.yaml")"
+if [[ -n "$script_default" && "$script_default" == "$manifest_default" ]]; then
+  _pass "the script and the manifest have the same default version"
+else
+  _fail "the script and the manifest have the same default version" "script: $script_default" "manifest: $manifest_default"
+fi
+# Without a digest, the installer only warns.
+mapped_dolts="$(sed -n 's/.*mapped_dolt=\([0-9.]*\).*/\1/p' "$INSTALL_SH")"
+[[ -n "$mapped_dolts" ]] || _fail "the script maps Dolt releases"
+for release in $mapped_dolts; do
+  for arch in amd64 arm64; do
+    if grep -Eq "^ *${release//./\\.}/$arch\) expected=[0-9a-f]{64} ;;" "$INSTALL_SH"; then
+      _pass "Dolt $release has a pinned digest for $arch"
+    else
+      _fail "Dolt $release has a pinned digest for $arch"
+    fi
+  done
+done
+
 _expect "plan disables Beads metrics" 0 "Disabling Beads anonymous usage metrics"
 
 echo ""
@@ -166,6 +187,8 @@ printf '#!/usr/bin/env bash\necho "bd version 1.2.9 (test)"\n' > "$bin/bd"
 _expect_install "an older installed set is kept whole" 0 "Keeping Gas City 1.4.9, Beads 1.2.9, Dolt 2.0.0" 2.0.0
 _expect_install "the default release is reported as not applied" 0 "Not applied: Gas City 1.5.3, Beads 1.3.2, Dolt 2.6.0" 2.0.0 TAXIWAY_SET_VERSION=1.5.3
 _expect_install "another explicit version is refused" 1 "holds data used with Dolt 2.0.0: use a new lab for it. To keep the installed set: taxiway up demo --clear-set version" 2.0.0 TAXIWAY_SET_VERSION=1.5.0
+_expect_install "the way back also clears an explicit beads-version" 1 "taxiway up demo --clear-set version --clear-set beads-version" 2.0.0 \
+  TAXIWAY_SET_VERSION=1.5.0 TAXIWAY_SET_BEADS_VERSION=1.3.1
 _expect_install "another explicit version applies with the current Dolt named" 22 "Installing Beads 1.3.1" 2.0.0 \
   TAXIWAY_SET_VERSION=1.5.0 TAXIWAY_SET_DOLT_VERSION=2.0.0
 mv "$home/gc.default" "$bin/gc"
