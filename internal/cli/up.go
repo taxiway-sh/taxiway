@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -1115,14 +1116,21 @@ func newShellCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
+// shellInputEnterDelay separates the text from Enter. An agent that reads both at
+// once can take them for a paste, and Enter for a new line in the prompt.
+const shellInputEnterDelay = 100 * time.Millisecond
+
 func sendShellInput(ctx context.Context, d driver.Driver, id string, target shellTarget, input string) error {
 	if target.SessionName == "" || !target.RequiresTmux {
 		return fmt.Errorf("shell --input requires a tmux-backed shell target")
 	}
-	for _, argv := range [][]string{
+	for i, argv := range [][]string{
 		{"tmux", "send-keys", "-l", "-t", target.SessionName, input},
 		{"tmux", "send-keys", "-t", target.SessionName, "Enter"},
 	} {
+		if i > 0 {
+			time.Sleep(shellInputEnterDelay)
+		}
 		var stdout, stderr strings.Builder
 		res, err := d.Exec(ctx, id, driver.ExecRequest{
 			Argv:   argv,

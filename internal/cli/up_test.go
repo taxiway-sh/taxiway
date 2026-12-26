@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -1587,10 +1588,11 @@ func TestShellInputWritesLiteralInputToTmuxSession(t *testing.T) {
 	))
 
 	var commands [][]string
+	var sent []time.Time
 	mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
 		commands = append(commands, append([]string(nil), req.Argv...))
-		if len(req.Argv) >= 2 && req.Argv[0] == "tmux" && req.Argv[1] == "has-session" {
-			return driver.MockExecResponse{ExitCode: 0}
+		if len(req.Argv) >= 2 && req.Argv[0] == "tmux" && req.Argv[1] == "send-keys" {
+			sent = append(sent, time.Now())
 		}
 		return driver.MockExecResponse{ExitCode: 0}
 	}
@@ -1604,6 +1606,8 @@ func TestShellInputWritesLiteralInputToTmuxSession(t *testing.T) {
 	require.Contains(t, joined, "tmux has-session -t gastown")
 	require.Contains(t, joined, "tmux send-keys -l -t gastown gt status")
 	require.Contains(t, joined, "tmux send-keys -t gastown Enter")
+	require.Len(t, sent, 2)
+	require.GreaterOrEqual(t, sent[1].Sub(sent[0]), shellInputEnterDelay, "Enter must not reach the agent with the text")
 }
 
 // TestShell_TmuxSessionMissing: when tmux has-session fails, an error is returned
