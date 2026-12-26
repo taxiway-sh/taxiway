@@ -56,7 +56,11 @@ An issue centers on the problem or the need, with evidence; it carries no
 session narrative and no release-status remarks such as "not blocking the
 release". New facts enrich the existing issue instead of opening a duplicate.
 A defect found in delivered work gets a new issue that links the closed one;
-the closed issue is neither reopened nor commented on.
+the closed issue is neither reopened nor commented on. The one exception is an
+issue that a merge closed although some of its acceptance criteria were known to
+be undelivered or still pending: it was closed by mistake and is reopened once
+the maintainer approves. A defect in a criterion believed met at the merge still
+gets a new issue.
 
 Reference real commands, files, and symbols. Security-sensitive reports follow
 [public writing](https://github.com/taxiway-sh/taxiway/blob/main/.agents/skills/taxiway-security/SKILL.md#public-writing).
@@ -122,7 +126,9 @@ fragility, near-term · **p2** cleanliness or later.
 
 - A PR is linked to the issues it fixes (`Fixes #n`, `Closes #n`) and to the
   issues it is part of (`Refs #n`, or the equivalent `Part of #n`). A
-  `Related:` line is not a link.
+  `Related:` line is not a link. `Fixes` or `Closes` only when every acceptance
+  criterion of that issue is met once the PR merges, earlier PRs included;
+  otherwise `Refs`, and the PR's Limitations says which criteria remain.
 - A PR's type is the type of the issue it primarily fixes (its first `Fixes`
   or `Closes`), otherwise of its first `Refs` or `Part of`. A PR with no
   linked issue gets a type chosen for the change, as for an issue.
