@@ -1195,7 +1195,7 @@ exit 0
 	require.NoError(t, err)
 	assert.Contains(t, stdout.String(), "Taxiway runtime initialized.")
 	assert.Contains(t, stdout.String(), "✓ Proxy started")
-	assert.Contains(t, stdout.String(), "Create your first lab with `taxiway up mylab --type codex`")
+	assert.Contains(t, stdout.String(), "Prepare the Codex credentials with `taxiway credentials codex`\n  Create your first lab with `taxiway up mylab --type codex`")
 	assert.Empty(t, stderr.String())
 	caddy, err := os.ReadFile(proxyConfigStatePath(proxyDir))
 	require.NoError(t, err)

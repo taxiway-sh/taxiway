@@ -563,12 +563,16 @@ func orchestratorModelProviders(state *RootState, manifest *config.OrchManifest)
 }
 
 func labModelSelectionError(ref config.LabRef, providers map[string]bool, excluded []string) error {
+	return fmt.Errorf("lab %q (orchestrator %q, providers: %s): %w", ref.Lab, ref.Orch, providerNames(providers), noUsableLiteLLMModels(excluded))
+}
+
+func providerNames(providers map[string]bool) string {
 	names := make([]string, 0, len(providers))
 	for provider := range providers {
 		names = append(names, provider)
 	}
 	sort.Strings(names)
-	return fmt.Errorf("lab %q (orchestrator %q, providers: %s): %w", ref.Lab, ref.Orch, strings.Join(names, ", "), noUsableLiteLLMModels(excluded))
+	return strings.Join(names, ", ")
 }
 
 // A generic renderer can describe an explicitly selected ChatGPT route before
@@ -604,7 +608,12 @@ func labModelsWithAvailableAuth(state *RootState, ref config.LabRef, selected []
 			providers[model.Provider] = true
 		}
 	}
+	const codexAuth = "ChatGPT credentials are missing; run: taxiway credentials codex"
+	if chosen := ref.Settings["model"]; byName[chosen].Provider == "chatgpt" && !includeChatGPT {
+		return nil, fmt.Errorf("lab %q (orchestrator %q): model %q cannot be used: %s", ref.Lab, ref.Orch, chosen, codexAuth)
+	}
 	var available, excluded []string
+	missingAuth := 0
 	for _, name := range candidates {
 		model, found := byName[name]
 		if !found {
@@ -615,12 +624,17 @@ func labModelsWithAvailableAuth(state *RootState, ref config.LabRef, selected []
 		if len(selected) == 0 && model.StatusAt(modelNow()) != "active" {
 			excluded = append(excluded, name+": "+model.StatusAt(modelNow()))
 		} else if model.Provider == "chatgpt" && !includeChatGPT {
+			missingAuth++
 			excluded = append(excluded, name+": missing ChatGPT auth (run taxiway credentials codex)")
 		} else {
 			available = append(available, name)
 		}
 	}
 	if len(available) == 0 {
+		if missingAuth > 0 && missingAuth == len(excluded) {
+			// Another model or a change to the catalog would not help.
+			return nil, fmt.Errorf("lab %q (orchestrator %q, providers: %s): no usable LiteLLM models: %s", ref.Lab, ref.Orch, providerNames(providers), codexAuth)
+		}
 		return nil, labModelSelectionError(ref, providers, excluded)
 	}
 	return available, nil

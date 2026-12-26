@@ -418,6 +418,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			settingsBefore := ref.Settings
 			settingsChanged, err := applySettingsSelection(ctx, state, id, &ref, settingsSel)
 			if err != nil {
 				return err
@@ -429,6 +430,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 			return runUp(ctx, state, ref, id, stateDir, runUpOpts{
 				planName:                "run",
+				agentVersionChanged:     agentVersionChanged(settingsBefore, ref.Settings),
 				force:                   force,
 				from:                    phases.PhaseGateway,
 				requirePrepareCompleted: true,
@@ -460,6 +462,7 @@ type runUpOpts struct {
 	force                   bool
 	from                    phases.Phase
 	requirePrepareCompleted bool
+	agentVersionChanged     bool
 	prepareOnly             bool
 	skipGateway             bool
 	skipWorkspace           bool
@@ -507,6 +510,11 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		inspectionAvailable, err = d.Exists(ctx, id)
 		if err != nil {
 			return err
+		}
+		if opts.requirePrepareCompleted && opts.agentVersionChanged {
+			// The dry run keeps the markers that the real command clears.
+			plan.Step(opts.planName, "The new agent version must be installed first: without --dry-run, this command saves it and stops")
+			plan.Detail("then run: " + prepareCommand(ref) + ", and this command again")
 		}
 	}
 

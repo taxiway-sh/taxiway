@@ -812,7 +812,7 @@ func removeProxyDockerNetwork(runtime proxyRuntime) error {
 	// Docker reports an absent network as an error, including when another
 	// cleanup removed it between attempts. Other failures must remain visible.
 	if _, exited := err.(*exec.ExitError); exited &&
-		(strings.Contains(detail, "network "+name+" not found") || strings.Contains(detail, "No such network: "+name)) {
+		dockerNetworkMissing(detail, name) {
 		return nil
 	}
 	return fmt.Errorf("remove proxy network %q (check attached containers and Docker availability, then retry destroy): %w\n%s", name, err, detail)
