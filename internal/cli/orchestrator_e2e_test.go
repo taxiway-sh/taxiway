@@ -1597,17 +1597,27 @@ git -C "$clone" push --quiet origin "HEAD:refs/heads/$2"`, branch)
 }
 
 // assertE2EMirrorBranchReadable fetches as the documentation says: from the
-// mirror or, when another user owns it, from a bundle that the lab makes.
+// mirror or, when another user owns it, from a bundle that the lab writes out.
 func assertE2EMirrorBranchReadable(t *testing.T, state *RootState, id, branch string) {
 	t.Helper()
 	ref := e2eWorkspaceRef(t, state, id)
 	mirror := hostWorkspaceBareRepoPath(config.StateDir(state.Flags.StateDir, state.RepoDir), ref)
-	info, err := os.Stat(mirror)
+	info, err := os.Stat(filepath.Dir(mirror))
 	require.NoError(t, err)
 	if owner, ok := info.Sys().(*syscall.Stat_t); ok && int(owner.Uid) != os.Getuid() {
-		runE2EMirrorScript(t, state, id, `git --git-dir="$1" bundle create --quiet "${1%/*}/results.bundle" --all`)
-		t.Cleanup(func() { runE2EMirrorScript(t, state, id, `rm -f "${1%/*}/results.bundle"`) })
-		mirror = filepath.Join(filepath.Dir(mirror), "results.bundle")
+		mirror = filepath.Join(t.TempDir(), "lab.bundle")
+		bundle, err := os.Create(mirror)
+		require.NoError(t, err)
+		defer bundle.Close()
+		var stderr bytes.Buffer
+		res, err := state.Driver.Exec(context.Background(), id, driver.ExecRequest{
+			Workdir: "/lab",
+			Argv:    []string{"git", "--git-dir=" + workspaceBareRepoPath(ref), "bundle", "create", "-", "--all"},
+			Stdout:  bundle,
+			Stderr:  &stderr,
+		})
+		require.NoError(t, err)
+		require.Zero(t, res.ExitCode, "make a bundle in the lab: %s", stderr.String())
 	}
 	results := filepath.Join(t.TempDir(), "results")
 	var subject string

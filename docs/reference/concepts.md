@@ -135,11 +135,16 @@ your own:
 git fetch --no-tags ~/.taxiway/lab-state/mylab/git/repo.git '+refs/heads/*:refs/remotes/mylab/*'
 ```
 
-Review the result like any other contribution before running it. If Git refuses
-because another user owns the lab's repository, which can happen on Linux, make
-a bundle in the lab, with `git --git-dir=/lab/git/repo.git bundle create
-/lab/git/results.bundle --all`, and fetch from
-`~/.taxiway/lab-state/mylab/git/results.bundle` with the same options.
+On native Linux, the lab's files can belong to another user ID than yours, and
+Git cannot read them. For a Docker lab, let Git in the lab write a bundle to a
+file of yours, then fetch from that file with the same options:
+
+```bash
+docker exec -u taxiway taxiway-mylab git --git-dir=/lab/git/repo.git bundle create - --all > mylab.bundle
+git fetch --no-tags ./mylab.bundle '+refs/heads/*:refs/remotes/mylab/*'
+```
+
+Review the result like any other contribution before running it.
 
 ## State
 

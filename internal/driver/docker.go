@@ -7,7 +7,8 @@
 //   - Copy    → docker cp
 //   - Stop    → docker stop
 //   - Start   → docker start
-//   - Delete  → docker rm -f + docker volume rm + os.RemoveAll(idDir)
+//   - Delete  → docker rm -f + docker volume rm + os.RemoveAll(idDir), after a
+//     short-lived container has emptied what the host user may not delete
 package driver
 
 import (
@@ -341,8 +342,13 @@ func (d *DockerDriver) removeSharedDirs(id string) error {
 		dir := filepath.Join(d.idDir(id), name)
 		if err := os.RemoveAll(dir); errors.Is(err, os.ErrPermission) {
 			refused = append(refused, dir)
+			// Docker takes a relative path for the name of a volume.
+			source, err := filepath.Abs(dir)
+			if err != nil {
+				return fmt.Errorf("docker: remove %s: %w", dir, err)
+			}
 			mounted = append(mounted, "/shared/"+name)
-			args = append(args, "-v", dir+":/shared/"+name)
+			args = append(args, "-v", source+":/shared/"+name)
 		} else if err != nil {
 			return fmt.Errorf("docker: remove %s: %w", dir, err)
 		}

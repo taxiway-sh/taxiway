@@ -14,6 +14,7 @@ import (
 
 	"github.com/taxiway-sh/taxiway/internal/config"
 	"github.com/taxiway-sh/taxiway/internal/driver"
+	"github.com/taxiway-sh/taxiway/internal/phases"
 )
 
 // workspaceRemotes is a source repository and the lab's mirror prepared from
@@ -494,6 +495,37 @@ func TestWorkspaceRefreshKeepsCommitsTheLabPushedToASourceBranch(t *testing.T) {
 			require.Equal(t, pushed, r.mirrorRef(t, "refs/heads/main"), "source deleted the branch")
 		})
 	}
+}
+
+// Without its marker, a plain up runs the workspace phase again.
+func TestUpWithoutTheWorkspaceMarkerKeepsWhatTheLabPushed(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	onMain := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "checkout", "-q", "-b", "lab-only")
+	onLabOnly := commitFile(t, r.agent, "more-agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "main", "lab-only")
+	updated := commitFile(t, r.source, "source-work")
+	run := r.mock.ExecResponder
+	r.mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
+		if strings.Contains(strings.Join(req.Argv, " "), "trust-mirror.sh") {
+			return driver.MockExecResponse{} // It is not part of this test's lab.
+		}
+		return run(id, req)
+	}
+	stateDir, id := r.state.Flags.StateDir, idName(r.ref.Lab)
+	for _, phase := range phases.Order {
+		if phase != phases.PhaseWorkspace {
+			require.NoError(t, phases.Mark(stateDir, id, phase))
+		}
+	}
+
+	var out strings.Builder
+	require.NoError(t, runUp(testCtx(t), r.state, r.ref, id, stateDir, runUpOpts{out: &out, skipGateway: true, skipAuthCheck: true}))
+
+	require.True(t, phases.Done(stateDir, id, phases.PhaseWorkspace), "the phase must have run: %s", out.String())
+	require.Equal(t, updated, r.mirrorRef(t, "refs/taxiway/source/heads/main"))
+	require.Equal(t, onMain, r.mirrorRef(t, "refs/heads/main"))
+	require.Equal(t, onLabOnly, r.mirrorRef(t, "refs/heads/lab-only"))
 }
 
 func TestWorkspaceRefreshFastForwardsALabBranchMergedInTheSource(t *testing.T) {
