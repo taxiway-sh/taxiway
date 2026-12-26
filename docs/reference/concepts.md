@@ -89,12 +89,34 @@ Attach a repository when the orchestrator should work on real code:
 taxiway up mylab --type <type> --repo https://github.com/org/repo
 ```
 
-During the workspace phase, Taxiway mirrors the source repository into a
-per-lab bare Git repository under the lab state directory. Orchestrator
-workspace scripts then clone from that isolated local remote. The lab's
-`origin` points at the lab-local remote, not at the source repository, so
-pushes stay inside the lab state unless an orchestrator explicitly reconfigures
-remotes.
+During the workspace phase, the host fetches the source repository into its own
+copy, `<lab-state>/<lab>/source/<repo>.git`, which labs cannot reach. Git in the
+lab then brings its branches and tags into the lab's bare repository,
+`/lab/git/<repo>.git`. Orchestrator workspace scripts clone from that isolated
+local remote. The lab's `origin` points at the lab-local remote, not at the
+source repository, so pushes stay inside the lab state unless an orchestrator
+explicitly reconfigures remotes.
+
+The host's copy uses about as much disk as the source, and each workspace phase
+sends the lab a complete copy. `taxiway reset` keeps it, as it keeps the lab's
+bare repository; `taxiway rm` and `taxiway destroy` delete both.
+
+### Read what a lab pushed
+
+The host sees the lab's bare repository at `<lab-state>/<lab>/git/<repo>.git`.
+Everything in it belongs to the lab, its Git settings included, so do not run
+Git, an editor or another tool inside it. Fetch from it into a repository of
+your own:
+
+```bash
+git fetch ~/.taxiway/lab-state/mylab/git/repo.git '+refs/heads/*:refs/remotes/mylab/*'
+```
+
+Review the result like any other contribution before running it. If Git refuses
+because another user owns the lab's repository, which can happen on Linux, make
+a bundle in the lab, with `git --git-dir=/lab/git/repo.git bundle create
+/lab/git/results.bundle --all`, and fetch from
+`~/.taxiway/lab-state/mylab/git/results.bundle` in the same way.
 
 Useful options:
 
