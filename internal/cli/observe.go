@@ -1349,9 +1349,12 @@ func isLabStateDir(labStateDir, name string, labs []config.LabRef) bool {
 func (scope destroyScope) print(w io.Writer) {
 	labs := "none"
 	if len(scope.labs) > 0 {
-		names := make([]string, len(scope.labs))
-		for i, ref := range scope.labs {
-			names[i] = ref.Lab
+		var names []string
+		for _, ref := range scope.labs {
+			// A copied lab directory has the name of the first one.
+			if !slices.Contains(names, ref.Lab) {
+				names = append(names, ref.Lab)
+			}
 		}
 		labs = strings.Join(names, ", ")
 	}

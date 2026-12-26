@@ -239,7 +239,7 @@ func runLangfuseProjectProvisionSQL(runtime observabilityRuntime, sql string) (s
 }
 
 // removeLabLangfuseProject deletes the lab's traces, then its project. The project
-// is found by the lab's name and goes last: a removal that failed halfway, even
+// is found by the lab's name or its ID and goes last: a removal that failed halfway, even
 // one that deleted the gateway's files, finds it again.
 func removeLabLangfuseProject(state *RootState, stateDir string, ref config.LabRef) error {
 	values, err := readLabGatewayEnv(stateDir, ref)
@@ -258,7 +258,7 @@ func removeLabLangfuseProject(state *RootState, stateDir string, ref config.LabR
 			return nil
 		}
 	}
-	sql, err := langfuseProjectLookupSQL(ref.Lab)
+	sql, err := langfuseProjectLookupSQL(ref.Lab, values[labLangfuseProjectIDEnv])
 	if err != nil {
 		return err
 	}
@@ -272,6 +272,9 @@ func removeLabLangfuseProject(state *RootState, stateDir string, ref config.LabR
 		return err
 	}
 	if len(projectIDs) == 0 {
+		if hasProject {
+			fmt.Fprintf(os.Stderr, "Warning: no Langfuse project was found for lab %q; it is already deleted, or remains under another name.\n", ref.Lab)
+		}
 		return nil
 	}
 	sql, err = langfuseClickHouseProjectRemovalSQL(projectIDs)
@@ -281,7 +284,7 @@ func removeLabLangfuseProject(state *RootState, stateDir string, ref config.LabR
 	if err := runLangfuseClickHouseProjectRemovalSQL(runtime, sql); err != nil {
 		return err
 	}
-	sql, err = langfuseProjectRemovalSQL(ref.Lab)
+	sql, err = langfuseProjectRemovalSQL(ref.Lab, values[labLangfuseProjectIDEnv])
 	if err != nil {
 		return err
 	}
@@ -289,27 +292,42 @@ func removeLabLangfuseProject(state *RootState, stateDir string, ref config.LabR
 	return err
 }
 
-func langfuseProjectLookupSQL(labName string) (string, error) {
-	if labName == "" {
-		return "", fmt.Errorf("Langfuse project lab name is missing")
+func langfuseProjectLookupSQL(labName, projectID string) (string, error) {
+	match, err := langfuseProjectMatchSQL(labName, projectID)
+	if err != nil {
+		return "", err
 	}
-	return fmt.Sprintf("select id from projects where metadata->>'taxiway_lab' = %s;\n", sqlLiteral(labName)), nil
+	return "select id from projects where " + match + ";\n", nil
 }
 
-func langfuseProjectRemovalSQL(labName string) (string, error) {
-	if labName != "" {
-		return fmt.Sprintf(`
+func langfuseProjectRemovalSQL(labName, projectID string) (string, error) {
+	match, err := langfuseProjectMatchSQL(labName, projectID)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf(`
 with target_project as (
   select id
   from projects
-  where metadata->>'taxiway_lab' = %[1]s
+  where %s
 )
 delete from projects
 where id in (select id from target_project)
 returning id;
-`, sqlLiteral(labName)), nil
+`, match), nil
+}
+
+// langfuseProjectMatchSQL finds a lab's project by the lab's name, and by the ID in
+// its gateway's files when there is one: a renamed lab keeps its first project.
+func langfuseProjectMatchSQL(labName, projectID string) (string, error) {
+	if labName == "" {
+		return "", fmt.Errorf("Langfuse project lab name is missing")
 	}
-	return "", fmt.Errorf("Langfuse project lab name is missing")
+	match := "metadata->>'taxiway_lab' = " + sqlLiteral(labName)
+	if projectID != "" {
+		match += " or id = " + sqlLiteral(projectID)
+	}
+	return match, nil
 }
 
 // runLangfuseProjectIDsSQL runs a statement that returns project IDs.

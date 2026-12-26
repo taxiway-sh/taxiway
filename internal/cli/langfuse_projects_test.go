@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -56,7 +57,7 @@ func TestLangfuseProjectSQLRejectsMissingRequiredValues(t *testing.T) {
 }
 
 func TestLangfuseProjectRemovalSQLHardDeletesProject(t *testing.T) {
-	sql, err := langfuseProjectRemovalSQL("test-codex")
+	sql, err := langfuseProjectRemovalSQL("test-codex", "")
 
 	require.NoError(t, err)
 	assert.Contains(t, sql, `with target_project as (`)
@@ -133,7 +134,44 @@ func TestLabWithoutTracesNeedsNoLangfuse(t *testing.T) {
 	require.NoError(t, removeLabLangfuseProject(state, tmp, ref), "never installed")
 
 	require.NoError(t, writeEnvValues(observabilityEnvPath(state), map[string]string{"LANGFUSE_SALT": "salt"}))
-	require.NoError(t, removeLabLangfuseProject(state, tmp, ref), "stopped")
+	warnings := captureProxyNetworkWarnings(t, func() {
+		require.NoError(t, removeLabLangfuseProject(state, tmp, ref), "stopped")
+	})
+	require.Contains(t, warnings, "Langfuse is not running")
+}
+
+// A renamed lab has a project under its first name.
+func TestLangfuseProjectIsFoundByTheIDInTheGatewayFiles(t *testing.T) {
+	for _, exists := range []bool{true, false} {
+		t.Run(fmt.Sprintf("project exists %v", exists), func(t *testing.T) {
+			tmp := t.TempDir()
+			t.Setenv("TAXIWAY_CONTEXT", "dev")
+			t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
+			t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
+			t.Setenv("FAKE_DIR", tmp)
+			t.Setenv("PROJECT_EXISTS", fmt.Sprint(exists))
+			writeFakeDocker(t, `#!/bin/sh
+case "$*" in
+  *psql*)
+    sql=
+    while IFS= read -r line; do sql="$sql$line"; done
+    case "$PROJECT_EXISTS $sql" in "true "*"or id = 'project-1'"*) echo project-1 ;; esac
+    case "$sql" in *"delete from projects"*) : > "$FAKE_DIR/project-deleted" ;; esac ;;
+  *clickhouse-client*) while read -r _; do :; done ;;
+esac
+`)
+			state := &RootState{RepoDir: tmp}
+			ref := config.LabRef{Lab: "taxiway-demo", Orch: "codex", Driver: "docker"}
+			require.NoError(t, writeLabGatewayEnv(tmp, ref, map[string]string{labLangfuseProjectIDEnv: "project-1"}))
+
+			warnings := captureProxyNetworkWarnings(t, func() {
+				require.NoError(t, removeLabLangfuseProject(state, tmp, ref))
+			})
+
+			require.Equal(t, exists, fileExists(filepath.Join(tmp, "project-deleted")))
+			require.Equal(t, !exists, strings.Contains(warnings, "no Langfuse project was found"), warnings)
+		})
+	}
 }
 
 // Postgres runs, but Langfuse has not created its tables yet.
@@ -181,7 +219,7 @@ esac
 }
 
 func TestLangfuseProjectRemovalSQLRejectsMissingLabName(t *testing.T) {
-	_, err := langfuseProjectRemovalSQL("")
+	_, err := langfuseProjectRemovalSQL("", "project-1")
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "lab name")

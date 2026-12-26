@@ -82,6 +82,15 @@ func TestDestroyScopeDoesNotKeepWhatItDeletes(t *testing.T) {
 	require.NoError(t, scope.removeLabDirs())
 	require.DirExists(t, filepath.Join(dir, "auth"))
 
+	for _, name := range []string{"demo", "copy"} {
+		require.NoError(t, config.WriteLabRef(dir, name, config.LabRef{Lab: "demo", Orch: "codex", Driver: "docker"}))
+	}
+	scope, err = planDestroy(dir, proxyDir)
+	require.NoError(t, err)
+	var labs bytes.Buffer
+	scope.print(&labs)
+	require.Contains(t, labs.String(), "Labs to delete: demo\n")
+
 	empty := t.TempDir()
 	scope, err = planDestroy(empty, proxyDir)
 	require.NoError(t, err)
