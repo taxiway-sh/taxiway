@@ -97,9 +97,11 @@ local remote. The lab's `origin` points at the lab-local remote, not at the
 source repository, so pushes stay inside the lab state unless an orchestrator
 explicitly reconfigures remotes.
 
-The host's copy uses about as much disk as the source, and each workspace phase
-sends the lab a complete copy. `taxiway reset` keeps it, as it keeps the lab's
-bare repository; `taxiway rm` and `taxiway destroy` delete both.
+The host's copy uses about as much disk as the source. Each workspace phase
+sends the lab a complete copy, and needs disk space for it while it runs: a
+bundle on the host, then the bundle and a clone in the lab. `taxiway reset` keeps
+the host's copy and the lab's bare repository; `taxiway rm` and `taxiway destroy`
+delete both.
 
 Useful options:
 
@@ -110,28 +112,32 @@ Useful options:
 
 ### Read what a lab pushed
 
-The host sees the lab's bare repository at `<lab-state>/<lab>/git/<repo>.git`.
-Everything in it belongs to the lab, its Git settings included, so do not run
-Git, an editor or another tool inside it. Fetch from it into a repository of
-your own:
-
-```bash
-git fetch --no-tags ~/.taxiway/lab-state/mylab/git/repo.git '+refs/heads/*:refs/remotes/mylab/*'
-```
-
-Fetch before the workspace phase runs again: it gives the lab's repository the
-branches of the source, and drops what the lab pushed.
-
-On native Linux, the lab's files can belong to another user ID than yours, and
-Git cannot read them. For a Docker lab, let Git in the lab write a bundle to a
-file of yours, then fetch from that file with the same options:
+The lab's bare repository belongs to the lab, its Git settings included, so do
+not run Git, an editor or another tool on `<lab-state>/<lab>/git`. Let Git in the
+lab write a bundle to a file of yours. For a Docker lab:
 
 ```bash
 docker exec -u taxiway taxiway-mylab git --git-dir=/lab/git/repo.git bundle create - --all > mylab.bundle
+```
+
+For a Lima lab:
+
+```bash
+limactl shell --workdir=/lab taxiway-mylab git --git-dir=/lab/git/repo.git bundle create - --all > mylab.bundle
+```
+
+Then fetch from that file into a repository of your own:
+
+```bash
 git fetch --no-tags ./mylab.bundle '+refs/heads/*:refs/remotes/mylab/*'
 ```
 
+If Git refuses the bundle, a login profile in the lab may print text of its own.
+
 Review the result like any other contribution before running it.
+
+Read the lab's work before the workspace phase runs again: that phase gives the
+lab's repository the branches of the source, and drops what the lab pushed.
 
 ## State
 
