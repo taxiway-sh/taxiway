@@ -165,6 +165,9 @@ printf '#!/usr/bin/env bash\necho 1.4.9\n' > "$bin/gc"
 printf '#!/usr/bin/env bash\necho "bd version 1.2.9 (test)"\n' > "$bin/bd"
 _expect_install "an older installed set is kept whole" 0 "Keeping Gas City 1.4.9, Beads 1.2.9, Dolt 2.0.0" 2.0.0
 _expect_install "the default release is reported as not applied" 0 "Not applied: Gas City 1.5.3, Beads 1.3.2, Dolt 2.6.0" 2.0.0 TAXIWAY_SET_VERSION=1.5.3
+_expect_install "another explicit version is refused" 1 "holds data used with Dolt 2.0.0: use a new lab for it. To keep the installed set: taxiway up demo --clear-set version" 2.0.0 TAXIWAY_SET_VERSION=1.5.0
+_expect_install "another explicit version applies with the current Dolt named" 22 "Installing Beads 1.3.1" 2.0.0 \
+  TAXIWAY_SET_VERSION=1.5.0 TAXIWAY_SET_DOLT_VERSION=2.0.0
 mv "$home/gc.default" "$bin/gc"
 mv "$home/bd.default" "$bin/bd"
 rm -rf "$work/gc"

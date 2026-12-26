@@ -174,8 +174,9 @@ In a lab that already holds data in `/lab/work`, Taxiway never changes the Dolt
 release by itself: another release may change a city's data for good, or fail to
 read it. When the install phase would change it, it keeps the installed Gas
 City, Beads and Dolt, and says what it did not apply. An explicit
-`beads-version` still applies. To install another `version` on the current Dolt
-release, name that release with `dolt-version`.
+`beads-version` still applies. A `version` that is neither the default nor the
+installed one is refused, unless `dolt-version` names the Dolt release to use;
+`--clear-set version` goes back to the installed set.
 
 When the lab holds data and its Dolt release is unknown, the install phase
 stops and asks for `dolt-version`: name the release that wrote the data. With

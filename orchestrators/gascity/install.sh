@@ -85,8 +85,9 @@ lab_may_hold_data() {
 # keep_installed_set keeps the installed releases when the install phase would
 # move Dolt under existing data: another Dolt release may change that data for
 # good, or fail to read it. Only an explicit dolt-version moves it. An explicit
-# beads-version still applies. The default version cannot be told from an
-# explicit one, so it is only reported as not applied.
+# beads-version still applies. Another version than the default is refused. The
+# default version cannot be told from an explicit one, so it is only reported as
+# not applied.
 keep_installed_set() {
   local installed_dolt installed_beads installed_gascity kept="" skipped=""
   local wanted_dolt="$DOLT_VERSION"
@@ -98,6 +99,9 @@ keep_installed_set() {
 
   installed_gascity="$(installed_version gc)" || installed_gascity=""
   if [[ -n "$installed_gascity" ]]; then
+    if [[ "$GASCITY_VERSION" != "$installed_gascity" && "$GASCITY_VERSION" != "$DEFAULT_GASCITY_VERSION" ]]; then
+      die "Gas City $GASCITY_VERSION comes with Dolt $wanted_dolt, but this lab holds data used with Dolt $installed_dolt: use a new lab for it. To keep the installed set: taxiway up ${TAXIWAY_LAB:-<lab>} --clear-set version"
+    fi
     kept="Gas City $installed_gascity, "
     [[ "$installed_gascity" == "$GASCITY_VERSION" ]] || skipped="Gas City $GASCITY_VERSION, "
     GASCITY_VERSION="$installed_gascity"
