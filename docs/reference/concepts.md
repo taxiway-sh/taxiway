@@ -130,7 +130,7 @@ Useful options:
 
 The lab's bare repository belongs to the lab, its Git settings included, so do
 not run Git, an editor or another tool on `<lab-state>/<lab>/git`. Let Git in the
-lab write a bundle to a file of yours. For a Docker lab:
+lab, which must be running, write a bundle to a file of yours. For a Docker lab:
 
 ```bash
 docker exec -u taxiway taxiway-mylab git --git-dir=/lab/git/repo.git bundle create - --all > mylab.bundle
@@ -148,7 +148,8 @@ Then fetch from that file into a repository of your own:
 git fetch --no-tags ./mylab.bundle '+refs/heads/*:refs/remotes/mylab/*'
 ```
 
-If Git refuses the bundle, a login profile in the lab may print text of its own.
+If Git refuses the bundle of a Lima lab, a login profile in the lab may have added
+text to it: silence that profile, then make the bundle again.
 
 Review the result like any other contribution before running it.
 

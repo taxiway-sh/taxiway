@@ -66,6 +66,18 @@ func workspaceConfigured(ref config.LabRef) bool {
 	return ref.Workspace != nil && ref.Workspace.Repo != ""
 }
 
+// validateWorkspaceCloneWorkingDirectory reports a deleted working directory
+// before the first copy of the source, and so before a lab is provisioned. Git
+// runs in the host copy's own directory, but the driver's commands start in the
+// caller's, and a relative state directory is resolved from it.
+func validateWorkspaceCloneWorkingDirectory(state *RootState, ref config.LabRef) error {
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	if _, err := os.Stat(hostWorkspaceSourcePath(stateDir, ref)); os.IsNotExist(err) {
+		return validateWorkingDirectory()
+	}
+	return nil
+}
+
 // prepareWorkspaceRepository brings the source into the lab's mirror. The host
 // runs Git only in its own repository; the mirror belongs to the lab, so Git in
 // the lab updates it, from a bundle that holds nothing but objects and refs.
@@ -75,6 +87,9 @@ func prepareWorkspaceRepository(ctx context.Context, state *RootState, ref *conf
 	}
 	if ref == nil || !workspaceConfigured(*ref) {
 		return nil
+	}
+	if err := validateWorkspaceCloneWorkingDirectory(state, *ref); err != nil {
+		return err
 	}
 
 	labBareURL := workspaceBareRepoURL(*ref)
@@ -754,6 +769,10 @@ func runInWorkspaceLabCommand(ctx context.Context, state *RootState, ref config.
 	if err != nil {
 		return "", err
 	}
+	command := argv
+	if argv[0] == "sh" { // Leave out the text of a script: the reason comes after it.
+		command = append([]string{"script"}, argv[4:]...)
+	}
 	var stdout, stderr labOutput
 	req := driver.ExecRequest{Workdir: "/lab", Argv: argv, Stdout: &stdout, Stderr: &stderr}
 	if stdin != "" {
@@ -761,10 +780,10 @@ func runInWorkspaceLabCommand(ctx context.Context, state *RootState, ref config.
 	}
 	res, err := d.Exec(ctx, idName(ref.Lab), req)
 	if err != nil {
-		return "", fmt.Errorf("%v: %w", argv, err)
+		return "", fmt.Errorf("%v: %w", command, err)
 	}
 	if res.ExitCode != 0 {
-		return "", fmt.Errorf("%v: exit code %d\n%s", argv, res.ExitCode, stderr.String())
+		return "", fmt.Errorf("%v: exit code %d\n%s", command, res.ExitCode, stderr.String())
 	}
 	return stdout.String(), nil
 }
