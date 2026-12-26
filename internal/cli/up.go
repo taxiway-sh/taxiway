@@ -569,7 +569,7 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 			continue
 		}
 
-		profileMustRun := opts.profileChanged && (phase == phases.PhaseWorkspace || phase == phases.PhaseStart)
+		profileMustRun := opts.profileChanged && phase == phases.PhaseStart
 		settingsMustRun := opts.settingsChanged && phase != phases.PhaseCreate
 		phaseDone := phases.Done(stateDir, id, phase)
 		if phase == phases.PhaseCreate && phaseDone && !opts.force {

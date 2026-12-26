@@ -344,7 +344,18 @@ _profile_plan() {
     TAXIWAY_HQ_DIR="$hq_profile" TAXIWAY_LITELLM_API_KEY="test-key" TAXIWAY_SET_MODEL="test-selected-claude-model" "$@" bash "$START_SH"
 }
 _assert_contains "the plan says that the settings of a removed profile are reset" "$(_profile_plan)" "Resetting the Gas Town settings of the removed profile"
+python3 - "$hq_profile/settings/agents.json" <<'PY'
+import json
+import sys
+
+registry = json.load(open(sys.argv[1]))
+registry["agents"]["own-agent"] = {"command": "own-command"}
+json.dump(registry, open(sys.argv[1], "w"))
+PY
 _assert_not_contains "the plan of a selected profile resets nothing" "$(_profile_plan TAXIWAY_ORCH_PROFILE_NAME=budget)" "Resetting the Gas Town settings"
+_start_profile_hq
+_expect_routing "removing the profile after a forced start restores the single model" removed
+_assert_contains "removing a profile keeps the lab's own agents" "$(cat "$hq_profile/settings/agents.json")" '"own-command"'
 
 echo "=== gastown start logs daemon output when gt up fails ==="
 

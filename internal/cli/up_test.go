@@ -500,6 +500,26 @@ func TestUp_ProfileMissingErrorsClearly(t *testing.T) {
 	require.Contains(t, err.Error(), "orchestrators/gastown/profiles/missing")
 }
 
+// Only start uses the profile.
+func TestUp_ChangedProfileRunsOnlyStartAgain(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	addOrchestratorProfile(t, state, "gastown", "budget", map[string]string{
+		"settings/config.json": `{"type":"town-settings","default_agent":"claude-sonnet"}`,
+	})
+	require.NoError(t, os.WriteFile(filepath.Join(state.RepoDir, "orchestrators", "gastown", "workspace.sh"), []byte("#!/bin/bash\necho workspace\n"), 0o755))
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown", "--repo", "https://github.com/org/repo.git")
+	require.NoError(t, err)
+	require.True(t, containsStr(mock.ExecLog, "workspace.sh"))
+
+	for _, args := range [][]string{{"up", "gastown", "--type", "gastown", "--profile", "budget"}, {"run", "gastown", "--no-profile"}} {
+		mock.ExecLog = nil
+		_, _, err = execUpRoot(t, root, stdout, stderr, args...)
+		require.NoError(t, err)
+		require.True(t, containsStr(mock.ExecLog, "start.sh"))
+		require.False(t, containsStr(mock.ExecLog, "workspace.sh"))
+	}
+}
+
 func TestRunNoProfileClearsPersistedProfile(t *testing.T) {
 	root, state, mock, stdout, stderr := buildUpTestRoot(t)
 	addOrchestratorProfile(t, state, "gastown", "budget", map[string]string{

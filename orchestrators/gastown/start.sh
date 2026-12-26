@@ -49,6 +49,7 @@ if taxiway_is_plan; then
     fi
     log "Checking Gas Town runtime health"
     log "Starting Gas Town daemon if required"
+    taxiway_plan_detail "a running daemon restarts when the agent settings change"
     log "Starting Gas Town services"
     if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
         log "Starting crew workspace for rig '$TAXIWAY_RIG_NAME'"
@@ -147,9 +148,8 @@ agent_registry.setdefault("version", 1)
 agents = agent_registry.get("agents")
 if not isinstance(agents, dict):
     agents = {}
-if os.environ["GASTOWN_RESET_SETTINGS"] == "true":
-    # Running agents keep the name of their agent, and a handoff looks it up here.
-    agents = {name: agent for name, agent in agents.items() if isinstance(agent, dict) and agent.get("command") == launcher}
+# The agents of a removed profile stay too: running agents keep the name of their
+# agent, and a handoff looks it up here.
 
 
 def launched(args):
@@ -205,9 +205,7 @@ def routed(name):
 
 default_role_agent = routed(town_settings.get("default_agent"))
 # Gas Town falls back to default_agent when it does not know a role's agent. The
-# preset is always in agents.json, so that fallback stays behind the gateway. One
-# exception, with or without a profile: Gas Town starts "dog" with its own Haiku
-# command and ignores the role's agent when that agent's provider is Claude.
+# preset is always in agents.json, so a fallback stays behind the gateway.
 town_settings["default_agent"] = agent_name
 role_agents = town_settings.get("role_agents")
 if not isinstance(role_agents, dict):
