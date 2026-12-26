@@ -215,6 +215,9 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 		runE2EAssert(t, "assert:workspace-mirror-trusted", func(t *testing.T) {
 			assertE2EWorkspaceMirrorTrusted(t, state, id)
 		})
+		runE2EAssert(t, "assert:workspace-mirror-isolated", func(t *testing.T) {
+			assertE2EWorkspaceMirrorIsolated(t, state, id)
+		})
 		runE2EAssert(t, "assert:gateway-started", func(t *testing.T) {
 			assertE2EGatewayRuntimeRunning(t, state, lab, orch)
 		})
@@ -469,6 +472,9 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		}
 		runE2EAssert(t, "assert:workspace-mirror-trusted", func(t *testing.T) {
 			assertE2EWorkspaceMirrorTrusted(t, state, id)
+		})
+		runE2EAssert(t, "assert:workspace-mirror-isolated", func(t *testing.T) {
+			assertE2EWorkspaceMirrorIsolated(t, state, id)
 		})
 	})
 
@@ -816,6 +822,9 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 		})
 		runE2EAssert(t, "assert:workspace-mirror-trusted", func(t *testing.T) {
 			assertE2EWorkspaceMirrorTrusted(t, state, id)
+		})
+		runE2EAssert(t, "assert:workspace-mirror-isolated", func(t *testing.T) {
+			assertE2EWorkspaceMirrorIsolated(t, state, id)
 		})
 		runE2EAssert(t, "assert:gateway-started", func(t *testing.T) {
 			assertE2EGatewayRuntimeRunning(t, state, lab, orch)
@@ -1521,6 +1530,47 @@ func assertE2EFixtureWorkspace(t *testing.T, state *RootState, id, orch string) 
 	})
 	require.NoError(t, err)
 	require.Equal(t, 0, res.ExitCode, "fixture workspace must be provisioned at %s\nstdout:\n%s\nstderr:\n%s", workspace.description, stdout.String(), stderr.String())
+}
+
+// assertE2EWorkspaceMirrorIsolated leaves a harmless hook in the mirror, as a lab
+// can, and refreshes the workspace repository: only Git in the lab may run it.
+// The host must still be able to read what the lab pushes.
+func assertE2EWorkspaceMirrorIsolated(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	ref, ok, err := state.Driver.ReadLabRef(ctx, id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	mirror := workspaceBareRepoPath(ref)
+	hostDir := t.TempDir() // Does not exist in the lab.
+	const labMarker = "/tmp/taxiway-e2e-mirror-hook"
+	lab := func(script string, args ...string) {
+		t.Helper()
+		var stderr bytes.Buffer
+		res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: append([]string{"bash", "-ec", script, "bash"}, args...), Stderr: &stderr})
+		require.NoError(t, err)
+		require.Zero(t, res.ExitCode, stderr.String())
+	}
+
+	lab(`printf '#!/bin/sh\ntouch %s\n[ ! -d "%s" ] || touch "%s/marker"\n' "$2" "$3" "$3" > "$1/hooks/reference-transaction"
+chmod +x "$1/hooks/reference-transaction"; rm -f "$2"
+git --git-dir="$1" update-ref refs/heads/taxiway-e2e-gone HEAD; rm -f "$2"`, mirror, labMarker, hostDir)
+	require.NoError(t, prepareWorkspaceRepository(ctx, state, &ref))
+	require.NoFileExists(t, filepath.Join(hostDir, "marker"), "the host must not run the mirror's hooks")
+	lab(`test -e "$2"; rm -f "$2" "$1/hooks/reference-transaction"
+git --git-dir="$1" update-ref refs/heads/taxiway-e2e-result HEAD`, mirror, labMarker)
+
+	results := filepath.Join(hostDir, "results")
+	hostMirror := hostWorkspaceBareRepoPath(config.StateDir(state.Flags.StateDir, state.RepoDir), ref)
+	for _, args := range [][]string{
+		{"init", "--quiet", results},
+		{"-C", results, "fetch", "--quiet", hostMirror, "refs/heads/taxiway-e2e-result:refs/remotes/lab/result"},
+	} {
+		out, err := exec.Command("git", args...).CombinedOutput()
+		require.NoError(t, err, "git %v: %s", args, out)
+	}
+	lab(`git --git-dir="$1" update-ref -d refs/heads/taxiway-e2e-result`, mirror)
 }
 
 func assertE2EWorkspaceMirrorTrusted(t *testing.T, state *RootState, id string) {
