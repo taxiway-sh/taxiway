@@ -85,8 +85,9 @@ Review adversarially: look for what is wrong, not for confirmation.
   [Root user](../taxiway-testing/references/cloud-environment.md#root-user)
   with a new directory from `mktemp -d` in place of `/home/e2e/taxiway`, which
   the implementer may be using. It then removes only the worktree and the
-  directory it created. A test it cannot run, such as an E2E scenario, is listed
-  under the validations it could not run. It never runs
+  directory it created. A test it cannot run, such as an E2E scenario or a
+  regression test that does not compile on the base, is listed under the
+  validations it could not run. It never runs
   [contributor code](../taxiway-security/SKILL.md#contributor-code). A test that is
   reordered or narrowed to pass skips no state where the product is broken;
   such a state is an issue proposal through

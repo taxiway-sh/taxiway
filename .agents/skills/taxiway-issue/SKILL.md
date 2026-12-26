@@ -141,8 +141,9 @@ worktree and feature branch; no separate confirmation is needed.
    - open, criteria unmet: propose ticking the criteria now met, or a comment
      on an external contributor's issue;
    - closed by the merge, criteria met: nothing to do;
-   - closed by the merge, criteria unmet: propose reopening it, the exception
-     that [Issues](../../../docs/contributing/issues.md#issue-format) allows.
+   - closed by the merge, a criterion not met: propose what
+     [Issues](../../../docs/contributing/issues.md#issue-format) says for that
+     case, reopening or a new issue.
 
    These wait for approval under the
    [approvals](../taxiway-workflow/SKILL.md#approvals); cleanup is complete
