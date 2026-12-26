@@ -113,13 +113,18 @@ echo ""
 echo "=== gascity install keeps the Dolt release of a lab that holds data ==="
 work="$home/work"
 # run_install <dolt-version> [VAR=value...]: an install over the given Dolt
-# release. Any download fails, so only a kept set can succeed.
+# release: empty when it cannot be read, "none" without Dolt. Any download fails, so only a kept set can succeed.
 printf '#!/usr/bin/env bash\necho "download: $*" >&2\nexit 22\n' > "$bin/curl"
 chmod +x "$bin/curl"
 run_install() {
   local version="$1"
   shift
-  printf '#!/usr/bin/env bash\n[[ "${1:-}" == version ]] && echo "%s"\nexit 0\n' "${version:+dolt version $version}" > "$bin/dolt"
+  if [[ "$version" == none ]]; then
+    rm -f "$bin/dolt"
+  else
+    printf '#!/usr/bin/env bash\n[[ "${1:-}" == version ]] && echo "%s"\nexit 0\n' "${version:+dolt version $version}" > "$bin/dolt"
+    chmod +x "$bin/dolt"
+  fi
   env HOME="$home" GIT_CONFIG_GLOBAL="$home/.gitconfig" TAXIWAY_LAB=demo TAXIWAY_CITY_DIR="$work/gc" "$@" bash "$INSTALL_SH" 2>&1
 }
 _expect_install() {
@@ -143,10 +148,34 @@ _expect_install "the command to move Dolt on purpose is named" 0 "taxiway up dem
 _expect_install "an explicit dolt-version moves Dolt" 22 "Installing Dolt 2.1.7" 2.2.0 TAXIWAY_SET_DOLT_VERSION=2.1.7
 _expect_install "an unknown Dolt release under data is refused" 1 "its Dolt release is unknown" ""
 _expect_install "a plan announces the kept set" 0 "$kept 2.2.0" 2.2.0 TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=available
+_expect_install "the hint says to stop the city first" 0 "gc stop $work/gc; gc supervisor stop --wait" 2.2.0
+_expect_install "an explicit beads-version still applies" 22 "Installing Beads 1.4.0" 2.2.0 TAXIWAY_SET_BEADS_VERSION=1.4.0
+_expect_install "another explicit version applies on the current Dolt" 22 "Installing Gas City 9.9.9" 2.2.0 \
+  TAXIWAY_SET_VERSION=9.9.9 TAXIWAY_SET_BEADS_VERSION=1.3.1 TAXIWAY_SET_DOLT_VERSION=2.2.0
+# Installed releases that differ from the default set.
+cp "$bin/gc" "$home/gc.default"
+cp "$bin/bd" "$home/bd.default"
+printf '#!/usr/bin/env bash\necho 1.4.9\n' > "$bin/gc"
+printf '#!/usr/bin/env bash\necho "bd version 1.2.9 (test)"\n' > "$bin/bd"
+_expect_install "an older installed set is kept whole" 0 "Keeping Gas City 1.4.9, Beads 1.2.9 and Dolt 2.0.0" 2.0.0
+_expect_install "the default release is reported as not applied" 0 "Not applied: the set of Gas City 1.5.0, Beads 1.3.1 and Dolt 2.1.7" 2.0.0 TAXIWAY_SET_VERSION=1.5.0
+mv "$home/gc.default" "$bin/gc"
+mv "$home/bd.default" "$bin/bd"
 rm -rf "$work/gc"
 mkdir -p "$work/project"
 _expect_install "a workspace without a city counts as data" 0 "$kept 2.2.0" 2.2.0
 rm -rf "$work/project"
+# Without Dolt, PATH leaves out a Dolt of the machine that runs the tests.
+no_dolt_path="$bin:/usr/bin:/bin"
+mkdir -p "$work/project/.git"
+_expect_install "a plain clone without Dolt is not data" 22 "Installing Dolt 2.1.7" none PATH="$no_dolt_path"
+mkdir -p "$work/project/.beads"
+_expect_install "a database without Dolt is refused" 1 "its Dolt release is unknown" none PATH="$no_dolt_path"
+rm -rf "$work/project"
+mkdir -p "$work/gc"
+touch "$work/gc/city.toml"
+_expect_install "a city without Dolt is refused" 1 "its Dolt release is unknown" none PATH="$no_dolt_path"
+rm -rf "$work/gc"
 touch "$work/.taxiway-phase"
 _expect_install "a lab without data gets the default Dolt" 22 "Installing Dolt 2.1.7" 2.2.0
 if [[ "$(id -u)" != 0 ]]; then

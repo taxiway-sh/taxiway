@@ -20,7 +20,8 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 export PATH="$HOME/.local/bin:$PATH"
 
 GASCITY_VERSION="${TAXIWAY_SET_VERSION:-1.5.0}"
-LAB_WORK_DIR="$(dirname "${TAXIWAY_CITY_DIR:-/lab/work/gc}")"
+CITY_DIR="${TAXIWAY_CITY_DIR:-/lab/work/gc}"
+LAB_WORK_DIR="$(dirname "$CITY_DIR")"
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 
 # Releases are exact so a lab is reproducible: Gas City has no "latest" mode.
@@ -64,34 +65,54 @@ installed_version() {
 }
 
 # lab_may_hold_data succeeds unless the lab's work directory, home of the city
-# and its rigs, is missing or known to be empty. Phase markers are not data.
+# and its rigs, is missing or known to hold nothing that Dolt may have written.
+# Phase markers are not data. Without a dolt binary, only the files of a city or
+# a database count: a plain clone was never opened by Dolt.
 lab_may_hold_data() {
-  local entries
+  local found
   [[ -e "$LAB_WORK_DIR" ]] || return 1
-  entries="$(find "$LAB_WORK_DIR" -mindepth 1 -maxdepth 1 ! -name '.gitkeep' ! -name '.taxiway-*' 2>/dev/null)" || return 0
-  [[ -n "$entries" ]]
+  if command -v dolt >/dev/null 2>&1; then
+    found="$(find "$LAB_WORK_DIR" -mindepth 1 -maxdepth 1 ! -name '.gitkeep' ! -name '.taxiway-*' 2>/dev/null)" || return 0
+  else
+    found="$(find "$LAB_WORK_DIR" \( -name city.toml -o -name .beads -o -name .dolt \) -print 2>/dev/null)" || return 0
+  fi
+  [[ -n "$found" ]]
 }
 
 # keep_installed_set keeps the installed releases when the install phase would
 # move Dolt under existing data: another Dolt release may change that data for
-# good, or fail to read it. Only an explicit dolt-version moves it.
+# good, or fail to read it. Only an explicit dolt-version moves it. An explicit
+# beads-version still applies. The default version cannot be told from an
+# explicit one, so it is only reported as not applied.
 keep_installed_set() {
-  local installed_dolt installed_beads installed_gascity wanted="$DOLT_VERSION" upgrade
+  local installed_dolt installed_beads installed_gascity kept skipped upgrade
+  local wanted_dolt="$DOLT_VERSION"
   [[ -z "${TAXIWAY_SET_DOLT_VERSION:-}" ]] || return 0
   installed_dolt="$(installed_version dolt)" || installed_dolt=""
-  [[ "$installed_dolt" != "$wanted" ]] || return 0
+  [[ "$installed_dolt" != "$wanted_dolt" ]] || return 0
   lab_may_hold_data || return 0
   upgrade="taxiway up ${TAXIWAY_LAB:-<lab>} --set dolt-version="
   [[ -n "$installed_dolt" ]] || die "this lab holds data in $LAB_WORK_DIR, but its Dolt release is unknown; name the release that wrote it: ${upgrade}<version>"
 
-  DOLT_VERSION="$installed_dolt"
-  installed_beads="$(installed_version bd)" || installed_beads=""
   installed_gascity="$(installed_version gc)" || installed_gascity=""
-  BEADS_VERSION="${installed_beads:-$BEADS_VERSION}"
+  skipped="Gas City $GASCITY_VERSION"
+  DOLT_VERSION="$installed_dolt"
   GASCITY_VERSION="${installed_gascity:-$GASCITY_VERSION}"
-  log "Keeping Gas City $GASCITY_VERSION, Beads $BEADS_VERSION and Dolt $DOLT_VERSION: this lab already holds data"
-  printf '  Dolt %s may change that data for good. Prefer a new lab, or keep a copy of %s first, then run:\n' "$wanted" "$LAB_WORK_DIR"
-  printf '  %s%s\n' "$upgrade" "$wanted"
+  if [[ -n "${TAXIWAY_SET_BEADS_VERSION:-}" ]]; then
+    kept="Gas City $GASCITY_VERSION and Dolt $DOLT_VERSION"
+    skipped="$skipped and Dolt $wanted_dolt"
+  else
+    skipped="$skipped, Beads $BEADS_VERSION and Dolt $wanted_dolt"
+    installed_beads="$(installed_version bd)" || installed_beads=""
+    BEADS_VERSION="${installed_beads:-$BEADS_VERSION}"
+    kept="Gas City $GASCITY_VERSION, Beads $BEADS_VERSION and Dolt $DOLT_VERSION"
+  fi
+  log "Keeping $kept: this lab already holds data"
+  printf '  Not applied: the set of %s\n' "$skipped"
+  printf '  Dolt %s may change that data for good. Prefer a new lab. To move this one:\n' "$wanted_dolt"
+  printf "  1. In 'taxiway shell %s', stop the city: gc stop %s; gc supervisor stop --wait\n" "${TAXIWAY_LAB:-<lab>}" "$CITY_DIR"
+  printf '  2. Keep a copy of %s\n' "$LAB_WORK_DIR"
+  printf '  3. Run: %s%s\n' "$upgrade" "$wanted_dolt"
 }
 
 resolve_versions

@@ -310,6 +310,11 @@ city_is_suspended() {
     [[ "$(cd "$GASCITY_CITY_DIR" && timeout 60 gc status --json 2>/dev/null | jq -r '.suspended' 2>/dev/null)" == true ]]
 }
 
+report_suspended_city() {
+    log "The city is suspended: no agent runs until you resume it"
+    echo "In 'taxiway shell ${TAXIWAY_LAB:-<lab>}', run: cd $GASCITY_CITY_DIR && gc resume"
+}
+
 # wait_for_sessions waits until the city reports active agent sessions and no
 # session is still pending creation.
 wait_for_sessions() {
@@ -330,6 +335,11 @@ PY
         fi
         sleep 3
     done
+    # The first check may have failed or timed out while the city was starting.
+    if city_is_suspended; then
+        report_suspended_city
+        return 0
+    fi
     echo "ERROR: timed out after ${READY_TIMEOUT}s waiting for Gas City agent sessions" >&2
     (cd "$GASCITY_CITY_DIR" && timeout 30 gc session list) >&2 || true
     tail -n 40 "$HOME/.gc/supervisor.log" >&2 2>/dev/null || true
@@ -337,8 +347,7 @@ PY
 }
 
 if city_is_suspended; then
-    log "The city is suspended: no agent runs until you resume it"
-    echo "In 'taxiway shell ${TAXIWAY_LAB:-<lab>}', run: cd $GASCITY_CITY_DIR && gc resume"
+    report_suspended_city
 else
     log "Waiting for Gas City agent sessions"
     wait_for_sessions

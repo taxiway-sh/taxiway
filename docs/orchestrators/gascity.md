@@ -135,8 +135,8 @@ The adapter exposes these settings through `--set`:
 | Setting | Description | Default |
 |---|---|---|
 | `version` | Exact Gas City release, verified against its published checksums | `1.5.0` |
-| `beads-version` | [Beads](https://github.com/gastownhall/beads) (`bd`) release override; omitted uses the Gas City compatibility matrix | Adapter default (`1.3.1`) |
-| `dolt-version` | [Dolt](https://github.com/dolthub/dolt) release override; omitted uses the Gas City compatibility matrix | Adapter default (`2.1.7`) |
+| `beads-version` | [Beads](https://github.com/gastownhall/beads) (`bd`) release override; omitted uses the Gas City compatibility matrix, except in a [lab that holds data](#dolt-and-existing-data) | Adapter default (`1.3.1`) |
+| `dolt-version` | [Dolt](https://github.com/dolthub/dolt) release override; omitted uses the Gas City compatibility matrix, except in a [lab that holds data](#dolt-and-existing-data) | Adapter default (`2.1.7`) |
 | `template` | Template for a new city: `gastown` or `minimal` (both define always-on sessions, which start waits for) | `gastown` |
 | `claude-code-version` | Claude Code CLI release used by Gas City agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed with `--model` to every agent through LiteLLM | `claude-opus-5-5` |
@@ -151,16 +151,10 @@ release without a mapping requires both `beads-version` and `dolt-version`.
 Gas City and Beads archives are verified against their published checksums, and
 the default Dolt archive against a pinned digest.
 
-In a lab that already holds data in `/lab/work`, Taxiway never changes the Dolt
-release by itself: another release may change a city's data for good, or fail to
-read it. The install phase then keeps the installed Gas City, Beads and Dolt,
-and says so. Prefer a new lab for the new releases. To move an existing lab,
-stop the city, keep a copy of `/lab/work`, then set the Dolt release yourself:
-`taxiway up <lab> --set dolt-version=<version>`.
-
-Settings persist with the lab; `--clear-set` restores the default. Gateway,
-model, effort and MCP settings apply at the next `taxiway start`, which
-restarts the city.
+Settings persist with the lab; `--clear-set` restores the default, except for
+the installed releases of a [lab that holds data](#dolt-and-existing-data).
+Gateway, model, effort and MCP settings apply at the next `taxiway start`,
+which restarts the city.
 
 The install phase also disables Beads anonymous usage metrics
 (`bd metrics off`, stored in `~/.config/bd`) in Gas City labs.
@@ -171,6 +165,22 @@ Example:
 taxiway up mylab --type gascity --repo https://github.com/org/repo \
   --set template=minimal --set model=claude-sonnet-5-5
 ```
+
+### Dolt and Existing Data
+
+In a lab that already holds data in `/lab/work`, Taxiway never changes the Dolt
+release by itself: another release may change a city's data for good, or fail to
+read it. When the install phase would change it, it keeps the installed Gas
+City, Beads and Dolt, and says what it did not apply. An explicit
+`beads-version` still applies. To install another `version` on the current Dolt
+release, name that release with `dolt-version`.
+
+Prefer a new lab for the new releases. To move an existing lab:
+
+1. In `taxiway shell <lab>`, stop the city:
+   `gc stop /lab/work/gc; gc supervisor stop --wait`.
+2. Keep a copy of `/lab/work`.
+3. Run `taxiway up <lab> --set dolt-version=<version>`.
 
 ## Shell Behavior
 
