@@ -37,9 +37,9 @@ or Taxiway's repository by mistake.
 
 With a `latest` default, a fresh install gets the latest release and existing
 labs keep the one they have. Gas Town is the exception: it installs the newest
-release of its Beads table, and says so when upstream is ahead, unless `beads-version` is set. An exact default
-changes only through a reviewed PR. User-facing version settings are
-documented in [`docs/orchestrators/`](../../../docs/orchestrators/).
+release of its Beads table, and says so when upstream is ahead, unless
+`beads-version` is set. An exact default changes only through a reviewed PR.
+User-facing version settings are documented in [`docs/orchestrators/`](../../../docs/orchestrators/).
 
 ## Reading upstream from a cloud session
 
