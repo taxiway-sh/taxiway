@@ -25,11 +25,13 @@ func failCommandsContaining(mock *driver.MockDriver, fragment string) {
 	}
 }
 
-// The error gives the exit code and where to look, not what the command printed.
-func requireLabCommandError(t *testing.T, err error) {
+// The error gives the exit code, the path in the lab and what to check there, not
+// what the command printed.
+func requireLabCommandError(t *testing.T, err error, labPath string) {
 	t.Helper()
 	require.ErrorContains(t, err, "exited with code 1")
-	require.ErrorContains(t, err, "taxiway doctor mylab")
+	require.ErrorContains(t, err, "check the owner and the permissions of "+labPath)
+	require.ErrorContains(t, err, "free space")
 	require.NotContains(t, err.Error(), "raw output")
 }
 
@@ -53,7 +55,7 @@ func TestGatewayFailsWhenTheLabEnvFileCannotBeHandled(t *testing.T) {
 			_, _, err := execUpRoot(t, root, stdout, stderr, "gateway", "mylab")
 
 			require.ErrorContains(t, err, tc.step)
-			requireLabCommandError(t, err)
+			requireLabCommandError(t, err, "~/.config/taxiway/env")
 			require.Len(t, mock.CopyLog, tc.copies)
 			require.False(t, phases.Done(state.Flags.StateDir, id, phases.PhaseGateway))
 		})
@@ -71,7 +73,7 @@ func TestAgentCredentialInstallFailureIsReported(t *testing.T) {
 		config.AgentAuthCredentialFile{LabPath: "~/.codex/auth.json"})
 
 	require.ErrorContains(t, err, "install lab credential failed")
-	requireLabCommandError(t, err)
+	requireLabCommandError(t, err, "~/.codex/auth.json")
 }
 
 // The lab may hold a newer credential than the host, for example after a login
@@ -87,7 +89,7 @@ func TestAgentCredentialIsNotReplacedWhenItsCheckFails(t *testing.T) {
 		config.AgentAuthCredentialFile{HostPath: src, LabPath: "~/.codex/auth.json"})
 
 	require.ErrorContains(t, err, "check lab credential file")
-	requireLabCommandError(t, err)
+	requireLabCommandError(t, err, "~/.codex/auth.json")
 	require.Empty(t, mock.CopyLog)
 }
 
@@ -101,7 +103,7 @@ func TestAgentCredentialIsCopiedOnlyWhenTheLabHasNone(t *testing.T) {
 		"present":              {"taxiway-credential-present\n", 0, ""},
 		"present after banner": {"Welcome\n\ntaxiway-credential-present\n", 0, ""},
 		"absent after banner":  {"Welcome\n\ntaxiway-credential-absent\nBye\n", 1, ""},
-		"no answer":            {"Welcome\n", 0, "gave no answer"},
+		"no answer":            {"Welcome\n", 0, "gave no answer; check that no login profile"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mock := driver.NewMockDriver(t.TempDir())
@@ -148,7 +150,7 @@ func TestLabAuthCredentialFilePresent(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0o600))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	_, err := labAuthCredentialFilePresent(testCtx(t), mock, config.LabRef{Lab: "mylab"}, filepath.Join(dir, "filled"))
-	requireLabCommandError(t, err)
+	requireLabCommandError(t, err, filepath.Join(dir, "filled"))
 }
 
 type stoppedLabDriver struct{ *driver.MockDriver }
@@ -185,5 +187,5 @@ func TestReadLabEnvFileFailsWhenItsDirectoryCannotBeSearched(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0o600))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	_, err = readExistingLabEnvFile(testCtx(t), mock, config.LabRef{Lab: "mylab"})
-	requireLabCommandError(t, err)
+	requireLabCommandError(t, err, "~/.config/taxiway/env")
 }
