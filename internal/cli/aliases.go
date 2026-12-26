@@ -254,7 +254,7 @@ To run the start phase again without deleting anything:
 			if dropsWorkspace && workspaceConfigured(ref) && !phases.Done(stateDir, id, phases.PhaseWorkspace) {
 				// Start has to run again once the repository is back, so "taxiway
 				// up" must not find it done.
-				fmt.Fprintf(cmd.ErrOrStderr(), "The repository is not in this lab yet. To add it and finish the start, run: taxiway up %s\n", ref.Lab)
+				fmt.Fprintf(cmd.ErrOrStderr(), "The repository is not in this lab yet.\nWork that was pushed only to the lab's repository is replaced by the next `taxiway up`: fetch it first.\nTo add it and finish the start, run: taxiway up %s\n", ref.Lab)
 				return phases.Clear(stateDir, id, phases.PhaseStart)
 			}
 			return markPhase(state, stateDir, id, phases.PhaseStart)

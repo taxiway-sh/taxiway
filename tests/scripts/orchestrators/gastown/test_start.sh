@@ -292,11 +292,15 @@ fi
 _assert_contains "names the directory" "$force_output" "--force deletes the Gas Town HQ at $force_hq"
 _assert_contains "names the repository with work" "$force_output" "$force_hq/demo_rig/crew/demo_crew: uncommitted files: 1, commits not pushed: 0, stashes: 0"
 _assert_contains "says how to confirm" "$force_output" "taxiway start demo --force --yes"
+_assert_contains "the refusal names the work pushed only to the lab's repository" "$force_output" "pushed only to the lab's repository"
 _assert_not_contains "runs no gt command before the confirmation" "$(cat "$tmp/force-gt.log")" "gt"
 
 force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan)"
 _assert_contains "the plan names the repository with work" "$force_output" "$force_hq/demo_rig/crew/demo_crew:"
 _assert_contains "the plan says that --yes is needed" "$force_output" "Without --yes, nothing is deleted"
+_assert_contains "the plan names the work pushed only to the lab's repository" "$force_output" "pushed only to the lab's repository"
+force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_RIG_NAME=)"
+_assert_not_contains "a lab without a repository has no such work" "$force_output" "pushed only to the lab's repository"
 
 # _expect_kept <name> <message> <env...>: the confirmed command fails and the HQ
 # is where it was, with its content.
@@ -314,6 +318,7 @@ _expect_kept() {
     _fail "$name" "status $status" "$force_output"
   fi
   _assert_contains "$name: says why" "$force_output" "$message"
+  _assert_not_contains "$name: a plain start would not add the repository" "$force_output" "taxiway start demo"
 }
 
 _expect_kept "keeps the HQ when its services do not stop" "could not stop the Gas Town services" GT_DOWN_STATUS=1
@@ -358,10 +363,10 @@ else
 fi
 _assert_contains "creates the HQ again" "$(cat "$tmp/force-gt.log")" "gt install $force_hq --git"
 _assert_not_contains "does not start a crew on the missing rig" "$(cat "$tmp/force-gt.log")" "gt crew start"
-_assert_contains "says how to add the repository back" "$force_output" "taxiway workspace demo, then taxiway start demo"
+_assert_contains "says how to add the repository back" "$force_output" "To add it: taxiway up demo"
 
 force_output="$(run_force env TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false)"
-_assert_contains "a later start still says it" "$force_output" "taxiway workspace demo, then taxiway start demo"
+_assert_contains "a later start still says it" "$force_output" "To add it: taxiway up demo"
 _assert_not_contains "a later start does not start the crew either" "$(cat "$tmp/force-gt.log")" "gt crew start"
 
 echo "=== gastown start logs daemon output when gt up fails ==="

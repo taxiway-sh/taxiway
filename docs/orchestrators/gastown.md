@@ -105,10 +105,13 @@ mail. Without `--yes`, the command lists the Git work it would delete and stops.
 The command stops the services of the HQ first, and keeps the HQ if they do not
 stop. It then sets the HQ aside in `/lab/work/gt.previous` until the new one
 exists: if `gt install` fails, the previous HQ comes back, with its services
-stopped. If the lab is stopped halfway, the next command prints how to finish.
+stopped. If the lab is stopped before the new HQ exists, the next command prints
+how to finish.
 
 The new HQ has no rig. With a repository, `taxiway up` adds it back and starts
-its crew:
+its crew. Work that was pushed only to the lab's repository is replaced by this
+`taxiway up`: fetch it first. The list above does not show it, because Git counts
+it as pushed.
 
 ```bash
 taxiway up <lab>

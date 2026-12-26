@@ -819,7 +819,7 @@ func TestUpAfterConfirmedForceStartsTheLabAgain(t *testing.T) {
 			for _, args := range append([][]string{{"start", "gastown", "--force", "--yes"}}, tc.then...) {
 				_, errOut, err := execUpRoot(t, root, stdout, stderr, args...)
 				require.NoError(t, err)
-				hints = append(hints, strings.Contains(errOut, "taxiway up gastown"))
+				hints = append(hints, strings.Contains(errOut, "taxiway up gastown") && strings.Contains(errOut, "pushed only to the lab's repository"))
 			}
 			mock.ExecLog = nil
 			_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--skip-gateway", "--skip-auth-check")

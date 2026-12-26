@@ -39,7 +39,13 @@ GASTOWN_LITELLM_AGENT="claude-code-litellm"
 GASTOWN_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
 TAXIWAY_LITELLM_BASE_URL="${TAXIWAY_LITELLM_BASE_URL:-http://${TAXIWAY_LAB:-lab}.litellm.internal:4000}"
 
+PUSHED_WORK_NOTICE="Work that was pushed only to the lab's repository is replaced by the next taxiway up: fetch it first."
+
 confirm_reinitialize() {
+    if [[ -n "${TAXIWAY_RIG_NAME:-}" && -d "$HQ_DIR" && -n "$(ls -A "$HQ_DIR")" ]]; then
+        # Git counts this work as pushed, so the list of lost work leaves it out.
+        printf '\n%s\n' "$PUSHED_WORK_NOTICE"
+    fi
     taxiway_confirm_reinitialize "Gas Town HQ" "$HQ_DIR" \
         "every rig with its clones, crews and worktrees, and all tasks and mail"
 }
@@ -56,6 +62,7 @@ if taxiway_is_plan; then
             confirm_reinitialize
         else
             taxiway_plan_detail "an existing HQ is deleted only with --yes"
+            [[ -z "${TAXIWAY_RIG_NAME:-}" ]] || taxiway_plan_detail "$PUSHED_WORK_NOTICE"
         fi
     fi
     if taxiway_can_inspect && [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
@@ -341,7 +348,7 @@ set_hq_aside() {
 
 hq_kept() {
     printf '       The HQ at %s was not deleted, but some of its services may be stopped.\n' "$HQ_DIR" >&2
-    printf '       To start them again: taxiway start %s\n' "${TAXIWAY_LAB:-<lab>}" >&2
+    printf '       To start them again: taxiway up %s\n' "${TAXIWAY_LAB:-<lab>}" >&2
 }
 
 restore_hq() {
@@ -353,7 +360,7 @@ restore_hq() {
         # mv would move it inside a directory that still exists.
         if [[ ! -e "$HQ_DIR" ]] && mv "$HQ_DIR.previous" "$HQ_DIR"; then
             echo "ERROR: could not create a new HQ; the previous HQ is back at $HQ_DIR" >&2
-            printf '       Its services are stopped. To start them again: taxiway start %s\n' "${TAXIWAY_LAB:-<lab>}" >&2
+            printf '       Its services are stopped. To start them again: taxiway up %s\n' "${TAXIWAY_LAB:-<lab>}" >&2
         else
             echo "ERROR: could not create a new HQ; the previous HQ is at $HQ_DIR.previous" >&2
             gastown_print_restore "$HQ_DIR"
@@ -407,7 +414,8 @@ if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
         gt crew start --rig "$TAXIWAY_RIG_NAME"
     else
         # The HQ was recreated with --force, which does not add the rig back.
-        echo "The repository is not a rig of this HQ. To add it: taxiway workspace ${TAXIWAY_LAB:-<lab>}, then taxiway start ${TAXIWAY_LAB:-<lab>}"
+        echo "The repository is not a rig of this HQ. $PUSHED_WORK_NOTICE"
+        echo "To add it: taxiway up ${TAXIWAY_LAB:-<lab>}"
     fi
 fi
 gt enable
