@@ -70,6 +70,42 @@ func WriteLabRef(stateDir, id string, ref LabRef) error {
 	return nil
 }
 
+// RemoveLabState deletes what stateDir holds for id: its directory and, for a lab
+// named "taxiway-<name>", the one that has its Git repository and recordings under
+// the full name. ref.json and created_at go last: they keep the lab listed, and
+// its removal possible again, while anything else could not be deleted.
+func RemoveLabState(stateDir, id string) error {
+	key := LabDirOf(id)
+	dir := filepath.Join(stateDir, key)
+	ref, ok, err := ReadLabRef(stateDir, id)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	if ok && ref.Lab != key && ValidateLabName(ref.Lab) == nil && LabDirOf(ref.Lab) == key {
+		fullNameDir := filepath.Join(stateDir, ref.Lab)
+		info, err := os.Lstat(fullNameDir)
+		// With a ref.json of its own, it is another lab's directory.
+		_, refErr := os.Lstat(filepath.Join(fullNameDir, "ref.json"))
+		if err == nil && info.IsDir() && os.IsNotExist(refErr) {
+			errs = append(errs, os.RemoveAll(fullNameDir))
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	for _, entry := range entries {
+		if name := entry.Name(); name != "ref.json" && name != "created_at" {
+			errs = append(errs, os.RemoveAll(filepath.Join(dir, name)))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
 // ReadLabRef reads ref.json for id from stateDir.
 // Returns (ref, true, nil) when found, (LabRef{}, false, nil) when absent,
 // and (LabRef{}, false, err) when the file exists but cannot be parsed.

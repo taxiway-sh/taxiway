@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -86,7 +85,7 @@ func newListCmd(state *RootState) *cobra.Command {
 }
 
 // labDeletionScope says what goes with a lab. rm and destroy print it.
-const labDeletionScope = "This deletes the workspace with its unpushed work, the work pushed to the lab's local repository, and the recordings."
+const labDeletionScope = "This deletes the workspace with its unpushed work, the work pushed to the lab's local repository, the recordings, and the lab's traces in Langfuse."
 
 // newRmCmd: taxiway rm <lab> — delete lab runtime state + clear phase markers
 func newRmCmd(state *RootState) *cobra.Command {
@@ -157,9 +156,6 @@ func newRmCmd(state *RootState) *cobra.Command {
 			if err := d.Delete(ctx, id); err != nil {
 				return err
 			}
-			if err := removeFullNameDir(stateDir, ref.Lab); err != nil {
-				return err
-			}
 			remindManualWorkspaceForkCleanup(cmd.ErrOrStderr(), ref)
 			if !state.Flags.DryRun {
 				if err := phases.ClearAll(stateDir, id); err != nil {
@@ -172,19 +168,6 @@ func newRmCmd(state *RootState) *cobra.Command {
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "skip confirmation prompt")
 	addDryRunFlag(cmd, state)
 	return cmd
-}
-
-// removeFullNameDir deletes the Git repository and the recordings of a lab named
-// "taxiway-<name>": they are under its full name, which the driver does not know.
-func removeFullNameDir(stateDir, lab string) error {
-	if config.ValidateLabName(lab) != nil || config.LabDirOf(lab) == lab {
-		return nil
-	}
-	dir := filepath.Join(stateDir, lab)
-	if isRegularFile(filepath.Join(dir, "ref.json")) {
-		return nil // another lab's directory
-	}
-	return os.RemoveAll(dir)
 }
 
 func labGatewayStateExists(stateDir string, ref config.LabRef) bool {

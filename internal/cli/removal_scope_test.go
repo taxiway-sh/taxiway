@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
+	"github.com/taxiway-sh/taxiway/internal/driver"
 )
 
 func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
@@ -79,6 +80,55 @@ func TestDestroyScopeDoesNotKeepWhatItDeletes(t *testing.T) {
 	require.DirExists(t, filepath.Join(dir, "auth"))
 }
 
+// The identity of a lab goes last, so that the next command finds what is left.
+func TestRemovalIsRetriedWhileFilesOfTheLabAreLeft(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can delete any file")
+	}
+	for _, command := range [][]string{{"destroy", "--yes"}, {"rm", "demo", "--yes"}} {
+		for _, lab := range []string{"demo", "taxiway-demo"} {
+			t.Run(command[0]+" "+lab, func(t *testing.T) {
+				tmp := t.TempDir()
+				labStateDir := filepath.Join(tmp, "labs")
+				t.Setenv("TAXIWAY_CONTEXT", "dev")
+				t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
+				t.Setenv("TAXIWAY_PROXY_DIR", filepath.Join(tmp, "proxy"))
+				t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
+				writeFakeDocker(t, "#!/bin/sh\nexit 0\n")
+				require.NoError(t, config.WriteLabRef(labStateDir, "demo", config.LabRef{Lab: lab, Orch: "codex", Driver: "docker"}))
+				require.NoError(t, config.EnsureCreatedAt(labStateDir, "demo"))
+				locked := filepath.Join(labStateDir, lab, "recordings", "locked")
+				require.NoError(t, os.MkdirAll(locked, 0o755))
+				require.NoError(t, os.WriteFile(filepath.Join(locked, "work"), []byte("x"), 0o644))
+				require.NoError(t, os.Chmod(locked, 0o555))
+				t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+				run := func() (string, error) {
+					root, state, stdout, _ := buildObserveTestRoot(t, tmp)
+					state.Flags.StateDir = labStateDir
+					state.Driver = driver.NewDockerDriver(labStateDir)
+					root.AddCommand(newRmCmd(state))
+					root.SetArgs(command)
+					err := root.Execute()
+					return stdout.String(), err
+				}
+
+				for range 2 {
+					out, err := run()
+					require.ErrorContains(t, err, "recordings")
+					require.NotContains(t, out, "Labs: removed")
+					require.FileExists(t, filepath.Join(labStateDir, "demo", "ref.json"))
+				}
+
+				require.NoError(t, os.Chmod(locked, 0o755))
+				_, err := run()
+				require.NoError(t, err)
+				require.NoDirExists(t, filepath.Join(labStateDir, "demo"))
+				require.NoDirExists(t, filepath.Join(labStateDir, lab))
+			})
+		}
+	}
+}
+
 func TestRmDeletesTheDirectoryOfTheFullName(t *testing.T) {
 	root, state, _, stdout, stderr := buildAliasTestRoot(t)
 	createAliasLab(t, state, "gastown")
@@ -103,6 +153,7 @@ func TestRmSaysWhatItDeletesBeforeAsking(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Contains(t, out, labDeletionScope+"\nDelete lab \"gastown\"? [y/N]")
+	require.Contains(t, labDeletionScope, "traces in Langfuse")
 	require.Contains(t, out, "Aborted.")
 	exists, err := mock.Exists(t.Context(), id)
 	require.NoError(t, err)

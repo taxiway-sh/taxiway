@@ -323,7 +323,7 @@ func (d *DockerDriver) Delete(_ context.Context, id string) error {
 			return fmt.Errorf("docker volume rm %s: %w\n%s", labVolumeName(id), err, out)
 		}
 	}
-	return os.RemoveAll(d.idDir(id))
+	return config.RemoveLabState(d.stateDir, id)
 }
 
 // normaliseDockerState maps Docker container state strings to the Driver

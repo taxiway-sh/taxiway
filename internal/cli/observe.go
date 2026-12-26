@@ -1310,7 +1310,7 @@ func planDestroy(labStateDir string, otherDirs ...string) (destroyScope, error) 
 }
 
 // isLabStateDir reports whether a directory belongs to one of the labs, or to a
-// lab whose creation stopped before its ref.json was written.
+// lab that lost its ref.json: created_at is written after it.
 func isLabStateDir(labStateDir, name string, labs []config.LabRef) bool {
 	for _, ref := range labs {
 		// The Git repository and the recordings are under the lab's full name.
@@ -1358,7 +1358,13 @@ func (scope destroyScope) print(w io.Writer) {
 // if it is empty.
 func (scope destroyScope) removeLabDirs() error {
 	for _, name := range scope.labDirs {
-		if err := os.RemoveAll(filepath.Join(scope.labStateDir, name)); err != nil {
+		var err error
+		if config.LabDirOf(name) == name {
+			err = config.RemoveLabState(scope.labStateDir, name)
+		} else {
+			err = os.RemoveAll(filepath.Join(scope.labStateDir, name))
+		}
+		if err != nil {
 			return err
 		}
 	}
