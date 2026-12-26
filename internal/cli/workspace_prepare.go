@@ -333,13 +333,17 @@ func runInWorkspaceLabCommand(ctx context.Context, state *RootState, ref config.
 	if err != nil {
 		return "", err
 	}
+	command := argv
+	if argv[0] == "sh" { // Leave out the text of a script: the reason comes after it.
+		command = append([]string{"script"}, argv[4:]...)
+	}
 	var stdout, stderr labOutput
 	res, err := d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{Workdir: "/lab", Argv: argv, Stdout: &stdout, Stderr: &stderr})
 	if err != nil {
-		return "", fmt.Errorf("%v: %w", argv, err)
+		return "", fmt.Errorf("%v: %w", command, err)
 	}
 	if res.ExitCode != 0 {
-		return "", fmt.Errorf("%v: exit code %d\n%s", argv, res.ExitCode, stderr.String())
+		return "", fmt.Errorf("%v: exit code %d\n%s", command, res.ExitCode, stderr.String())
 	}
 	return stdout.String(), nil
 }

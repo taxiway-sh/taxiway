@@ -432,6 +432,12 @@ func TestWorkspacePreparationReplacesFilesOfAnInterruptedRun(t *testing.T) {
 	r.requireNoBundle(t)
 }
 
+func TestWorkspaceLabErrorsLeaveOutTheScript(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	_, err := runInWorkspaceLabCommand(testCtx(t), r.state, r.ref, "sh", "-c", "echo the reason >&2; exit 3 # its text", "sh", "an-argument")
+	require.EqualError(t, err, "[script an-argument]: exit code 3\nthe reason\n")
+}
+
 func TestWorkspaceGitErrorsHideCredentials(t *testing.T) {
 	for _, password := range []string{"not-a-secret", "not-a@secret"} {
 		r := newWorkspaceRemotes(t, "")
