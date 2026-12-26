@@ -1318,7 +1318,7 @@ func isLabStateDir(labStateDir, name string, labs []config.LabRef) bool {
 			return true
 		}
 	}
-	if config.LabDirOf(name) != name {
+	if config.LabDirOf(name) != name || config.ValidateLabName(name) != nil {
 		return false
 	}
 	if _, err := os.Lstat(filepath.Join(labStateDir, name, "ref.json")); !os.IsNotExist(err) {
@@ -1347,6 +1347,9 @@ func (scope destroyScope) print(w io.Writer) {
 	}
 	for _, dir := range scope.otherDirs {
 		fmt.Fprintf(w, "  %s\n", dir)
+	}
+	if _, err := os.Stat(scope.labStateDir); err == nil && len(scope.kept) == 0 {
+		fmt.Fprintf(w, "  %s, if it is then empty\n", scope.labStateDir)
 	}
 	if len(scope.kept) > 0 {
 		kept := make([]string, len(scope.kept))

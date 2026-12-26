@@ -136,6 +136,50 @@ func TestLabWithoutTracesNeedsNoLangfuse(t *testing.T) {
 	require.NoError(t, removeLabLangfuseProject(state, tmp, ref), "stopped")
 }
 
+// Postgres runs, but Langfuse has not created its tables yet.
+func TestRmNeedsNoReadyLangfuseForALabWithoutAProject(t *testing.T) {
+	for _, hasProject := range []bool{false, true} {
+		t.Run(fmt.Sprintf("project keys %v", hasProject), func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+			tmp := t.TempDir()
+			t.Setenv("TAXIWAY_CONTEXT", "dev")
+			t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
+			t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
+			t.Setenv("FAKE_DIR", tmp)
+			writeFakeDocker(t, `#!/bin/sh
+case "$*" in
+  inspect*) echo running ;;
+  *psql*) : > "$FAKE_DIR/searched"; echo 'relation "projects" does not exist' >&2; exit 3 ;;
+esac
+`)
+			id := createAliasLab(t, state, "gastown")
+			require.NoError(t, writeEnvValues(observabilityEnvPath(state), map[string]string{"LANGFUSE_SALT": "salt"}))
+			if hasProject {
+				stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+				ref, _, err := config.ReadLabRef(stateDir, id)
+				require.NoError(t, err)
+				require.NoError(t, writeLabGatewayEnv(stateDir, ref, map[string]string{labLangfuseProjectIDEnv: "project-1"}))
+				require.Error(t, removeLabLangfuseProject(state, stateDir, ref))
+				return
+			}
+
+			out, _, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes", "--dry-run")
+			require.NoError(t, err)
+			require.Contains(t, out, "Removing Langfuse project and its traces")
+			require.Contains(t, out, "Deleting the lab's local repository and recordings")
+			require.NoFileExists(t, filepath.Join(tmp, "searched"))
+
+			state.Driver = mock // the dry run left its wrapper
+			_, _, err = execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes", "--dry-run=false")
+			require.NoError(t, err)
+			require.FileExists(t, filepath.Join(tmp, "searched"), "rm looks for traces without the gateway's files")
+			exists, err := mock.Exists(t.Context(), id)
+			require.NoError(t, err)
+			require.False(t, exists)
+		})
+	}
+}
+
 func TestLangfuseProjectRemovalSQLRejectsMissingLabName(t *testing.T) {
 	_, err := langfuseProjectRemovalSQL("")
 

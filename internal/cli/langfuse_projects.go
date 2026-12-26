@@ -247,7 +247,8 @@ func removeLabLangfuseProject(state *RootState, stateDir string, ref config.LabR
 		return err
 	}
 	runtime := state.observabilityRuntime()
-	if values[labLangfuseProjectIDEnv] == "" && values[labLangfuseProjectPublicKeyEnv] == "" && values[labLangfuseProjectSecretKeyEnv] == "" {
+	hasProject := values[labLangfuseProjectIDEnv] != "" || values[labLangfuseProjectPublicKeyEnv] != "" || values[labLangfuseProjectSecretKeyEnv] != ""
+	if !hasProject {
 		// Nothing says that the lab has a project, so Langfuse is not required.
 		if !fileExists(observabilityEnvPath(state)) {
 			return nil
@@ -262,6 +263,11 @@ func removeLabLangfuseProject(state *RootState, stateDir string, ref config.LabR
 		return err
 	}
 	projectIDs, err := runLangfuseProjectIDsSQL(runtime, sql)
+	if err != nil && !hasProject {
+		// For example, Langfuse has not finished its first start.
+		fmt.Fprintf(os.Stderr, "Warning: Langfuse cannot be searched; if it has traces of lab %q, they stay.\n", ref.Lab)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

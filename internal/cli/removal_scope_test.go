@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,6 +31,7 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 	require.NoError(t, config.WriteLabRef(labStateDir, "demo", config.LabRef{Lab: "taxiway-demo", Orch: "codex", Driver: "docker"}))
 	write("taxiway-demo", "git", "pushed")
 	require.NoError(t, config.EnsureCreatedAt(labStateDir, "unfinished"))
+	require.NoError(t, config.EnsureCreatedAt(labStateDir, "not a lab"))
 	foreignDate := write("api", "created_at")
 	foreignRef := write("site", "ref.json")
 	require.NoError(t, os.WriteFile(foreignRef, []byte("{}"), 0o644))
@@ -45,10 +47,11 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 	root.SetArgs([]string{"destroy"})
 	require.NoError(t, root.Execute())
 	require.Contains(t, stdout.String(), "Aborted.")
+	require.NotContains(t, stdout.String(), "if it is then empty")
 	require.DirExists(t, filepath.Join(labStateDir, "demo"))
 	for _, text := range []string{"Labs to delete: taxiway-demo", labDeletionScope, filepath.Join(labStateDir, "demo") + "\n", filepath.Join(labStateDir, "taxiway-demo") + "\n",
 		filepath.Join(labStateDir, "unfinished") + "\n", proxyDir, observabilityDir,
-		"Kept in " + labStateDir + ", because they are not labs: \"api\", \"notes\", \"project\", \"report.pdf\", \"site\"\n",
+		"Kept in " + labStateDir + ", because they are not labs: \"api\", \"not a lab\", \"notes\", \"project\", \"report.pdf\", \"site\"\n",
 	} {
 		require.Contains(t, stdout.String(), text)
 	}
@@ -78,6 +81,15 @@ func TestDestroyScopeDoesNotKeepWhatItDeletes(t *testing.T) {
 	require.Equal(t, []string{"auth"}, scope.kept)
 	require.NoError(t, scope.removeLabDirs())
 	require.DirExists(t, filepath.Join(dir, "auth"))
+
+	empty := t.TempDir()
+	scope, err = planDestroy(empty, proxyDir)
+	require.NoError(t, err)
+	var out bytes.Buffer
+	scope.print(&out)
+	require.Contains(t, out.String(), empty+", if it is then empty\n")
+	require.NoError(t, scope.removeLabDirs())
+	require.NoDirExists(t, empty)
 }
 
 // The identity of a lab goes last, so that the next command finds what is left.
