@@ -171,6 +171,8 @@ rm -rf "$work/project"
 no_dolt_path="$bin:/usr/bin:/bin"
 mkdir -p "$work/project/.git"
 _expect_install "a plain clone without Dolt is not data" 22 "Installing Dolt 2.1.7" none PATH="$no_dolt_path"
+touch "$work/project/city.toml"
+_expect_install "a city.toml inside a clone is not data" 22 "Installing Dolt 2.1.7" none PATH="$no_dolt_path"
 mkdir -p "$work/project/.beads"
 _expect_install "a .beads directory without a database is not data" 22 "Installing Dolt 2.1.7" none PATH="$no_dolt_path"
 mkdir -p "$work/project/.beads/dolt/.dolt"
@@ -187,6 +189,12 @@ if [[ "$(id -u)" != 0 ]]; then
   _expect_install "an unreadable work directory counts as data" 0 "$kept 2.2.0" 2.2.0
   chmod 700 "$work"
 fi
+mkdir -p "$work/gc"
+mv "$bin/gc" "$home/gc.default"
+_expect_install "a tool that is not installed is not reported as kept" 22 "Keeping Beads 1.3.1, Dolt 2.2.0:" 2.2.0 PATH="$no_dolt_path"
+mv "$home/gc.default" "$bin/gc"
+rm -rf "$work"
+_expect_install "a missing work directory holds no data" 22 "Installing Dolt 2.1.7" none PATH="$no_dolt_path"
 
 echo ""
 echo "Results: $pass passed, $fail failed"

@@ -175,6 +175,10 @@ City, Beads and Dolt, and says what it did not apply. An explicit
 `beads-version` still applies. To install another `version` on the current Dolt
 release, name that release with `dolt-version`.
 
+When the lab holds data and its Dolt release is unknown, the install phase
+stops and asks for `dolt-version`: name the release that wrote the data. The
+former default was `2.2.0`.
+
 To get another Dolt release, use a new lab. An explicit `dolt-version` still
 changes it in an existing lab, but Taxiway makes no copy of the data first and
 the change may be permanent.

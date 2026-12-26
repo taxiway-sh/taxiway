@@ -66,15 +66,16 @@ installed_version() {
 
 # lab_may_hold_data succeeds unless the lab's work directory, home of the city
 # and its rigs, is missing or known to hold nothing that Dolt may have written.
-# Phase markers are not data. Without a dolt binary, only the files of a city or
-# a database count: a plain clone was never opened by Dolt.
+# Phase markers are not data. Without a dolt binary, only the city itself or a
+# database counts: a plain clone was never opened by Dolt.
 lab_may_hold_data() {
   local found
   [[ -e "$LAB_WORK_DIR" ]] || return 1
   if command -v dolt >/dev/null 2>&1; then
     found="$(find "$LAB_WORK_DIR" -mindepth 1 -maxdepth 1 ! -name '.gitkeep' ! -name '.taxiway-*' 2>/dev/null)" || return 0
   else
-    found="$(find "$LAB_WORK_DIR" \( -name city.toml -o -name .dolt \) -print 2>/dev/null)" || return 0
+    [[ ! -e "$CITY_DIR/city.toml" ]] || return 0
+    found="$(find "$LAB_WORK_DIR" -name .dolt 2>/dev/null)" || return 0
   fi
   [[ -n "$found" ]]
 }
@@ -85,7 +86,7 @@ lab_may_hold_data() {
 # beads-version still applies. The default version cannot be told from an
 # explicit one, so it is only reported as not applied.
 keep_installed_set() {
-  local installed_dolt installed_beads installed_gascity kept skipped=""
+  local installed_dolt installed_beads installed_gascity kept="" skipped=""
   local wanted_dolt="$DOLT_VERSION"
   [[ -z "${TAXIWAY_SET_DOLT_VERSION:-}" ]] || return 0
   installed_dolt="$(installed_version dolt)" || installed_dolt=""
@@ -94,23 +95,21 @@ keep_installed_set() {
   [[ -n "$installed_dolt" ]] || die "this lab holds data in $LAB_WORK_DIR, but its Dolt release is unknown; name the release that wrote it: taxiway up ${TAXIWAY_LAB:-<lab>} --set dolt-version=<version>"
 
   installed_gascity="$(installed_version gc)" || installed_gascity=""
-  installed_gascity="${installed_gascity:-$GASCITY_VERSION}"
-  if [[ "$installed_gascity" != "$GASCITY_VERSION" ]]; then
-    skipped="Gas City $GASCITY_VERSION, "
+  if [[ -n "$installed_gascity" ]]; then
+    kept="Gas City $installed_gascity, "
+    [[ "$installed_gascity" == "$GASCITY_VERSION" ]] || skipped="Gas City $GASCITY_VERSION, "
     GASCITY_VERSION="$installed_gascity"
   fi
-  kept="Gas City $GASCITY_VERSION"
   if [[ -z "${TAXIWAY_SET_BEADS_VERSION:-}" ]]; then
     installed_beads="$(installed_version bd)" || installed_beads=""
-    installed_beads="${installed_beads:-$BEADS_VERSION}"
-    if [[ "$installed_beads" != "$BEADS_VERSION" ]]; then
-      skipped="${skipped}Beads $BEADS_VERSION, "
+    if [[ -n "$installed_beads" ]]; then
+      kept="${kept}Beads $installed_beads, "
+      [[ "$installed_beads" == "$BEADS_VERSION" ]] || skipped="${skipped}Beads $BEADS_VERSION, "
       BEADS_VERSION="$installed_beads"
     fi
-    kept="$kept, Beads $BEADS_VERSION"
   fi
   DOLT_VERSION="$installed_dolt"
-  log "Keeping $kept, Dolt $DOLT_VERSION: this lab already holds data"
+  log "Keeping ${kept}Dolt $DOLT_VERSION: this lab already holds data"
   printf '  Not applied: %sDolt %s\n' "$skipped" "$wanted_dolt"
   printf '  Another Dolt release may change that data for good: use a new lab for it.\n'
 }
