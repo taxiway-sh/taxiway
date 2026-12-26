@@ -42,9 +42,9 @@ full guide lives in [docs/contributing](docs/contributing/README.md).
 ## Pull requests
 
 - Changes land through pull requests. A PR may close one or several issues
-  (`Fixes #NN`, or `Refs #NN` when
-  [some criteria stay open](docs/contributing/issues.md#pull-request-labels)) and
-  follows the
+  (`Fixes #NN`), or link one whose
+  [criteria stay partly open](docs/contributing/issues.md#pull-request-labels)
+  (`Refs #NN`), and follows the
   [PR template](.github/pull_request_template.md).
 - Commit messages follow
   [Conventional Commits](docs/contributing/development.md#commit-messages).
