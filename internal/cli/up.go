@@ -526,6 +526,12 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	}
 
 	resumedStoppedLab := false
+	if startIdx > 0 && (!opts.dryRun || inspectionAvailable) {
+		var err error
+		if resumedStoppedLab, err = resumeStoppedLab(ctx, state, ref, id, stateDir, opts, startIdx, plan); err != nil {
+			return err
+		}
+	}
 	for i, phase := range phases.Order {
 		if i < startIdx {
 			continue
@@ -670,6 +676,56 @@ func preflightResumePrerequisites(ctx context.Context, state *RootState, id, sta
 		)
 	}
 	return nil
+}
+
+// resumeStoppedLab starts a stopped lab, or finishes an interrupted creation,
+// before phases that skip creation. It brings back the gateway that `taxiway
+// down` stopped with the lab when the gateway phase is skipped too. It reports
+// whether the lab was stopped.
+func resumeStoppedLab(ctx context.Context, state *RootState, ref config.LabRef, id, stateDir string, opts runUpOpts, startIdx int, plan *dryRunPlan) (bool, error) {
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return false, err
+	}
+	running, err := d.Running(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("check lab state: %w", err)
+	}
+	created := phases.Done(stateDir, id, phases.PhaseCreate)
+	if running && created {
+		return false, nil
+	}
+	restartGateway := !running && opts.from != phases.PhaseGateway && isRunPhase(phases.Order[startIdx]) &&
+		!opts.prepareOnly && !opts.skipGateway && phases.Done(stateDir, id, phases.PhaseGateway)
+	if opts.dryRun {
+		plan.Step("create", fmt.Sprintf("Starting existing %s lab runtime", driverDisplayName(d.Name())))
+		if restartGateway {
+			plan.Step("gateway", "Reconciling LiteLLM sidecar")
+		}
+		return !running, nil
+	}
+	if running {
+		fmt.Fprintf(opts.out, "Lab %q was not completely created — finishing its setup\n", ref.Lab)
+	} else {
+		fmt.Fprintf(opts.out, "Lab %q is stopped — starting it\n", ref.Lab)
+		if err := clearStoppedLabStart(state, stateDir, id); err != nil {
+			return false, err
+		}
+	}
+	if err := d.Start(ctx, id); err != nil {
+		return false, err
+	}
+	if !created {
+		if err := phases.Mark(stateDir, id, phases.PhaseCreate); err != nil {
+			return false, fmt.Errorf("phase %s: failed to write marker: %w", phases.PhaseCreate, err)
+		}
+	}
+	if restartGateway {
+		if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref); err != nil {
+			return false, fmt.Errorf("restart lab gateway: %w", err)
+		}
+	}
+	return !running, nil
 }
 
 func prepareCommand(ref config.LabRef) string {
@@ -1044,13 +1100,24 @@ func newDownCmd(state *RootState) *cobra.Command {
 				plan.Finish()
 				return nil
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Stopping lab %q\n", args[0])
 			d, err := driverForRef(state, ref)
 			if err != nil {
 				return err
 			}
-			if err := d.Stop(ctx, id); err != nil {
+			exists, err := d.Exists(ctx, id)
+			if err != nil {
 				return err
+			}
+			if exists {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Stopping lab %q\n", args[0])
+				if err := d.Stop(ctx, id); err != nil {
+					return err
+				}
+			} else {
+				fmt.Fprintf(cmd.ErrOrStderr(),
+					"Lab %q has no container or VM left; stopping its gateway\n"+
+						"  Delete what is left with: taxiway rm %s\n",
+					args[0], args[0])
 			}
 			return stopLabLiteLLMSidecarForDown(ctx, state, ref)
 		},

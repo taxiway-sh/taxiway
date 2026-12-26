@@ -38,7 +38,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway shell <lab>` | Attach to the lab shell or orchestrator session |
 | `taxiway shell <lab> --check` | Verify that the lab session target is ready without attaching |
 | `taxiway doctor <lab>` | Diagnose the lab environment |
-| `taxiway down <lab>` | Stop a lab and preserve its state |
+| `taxiway down <lab>` | Stop a lab and its gateway, and preserve their state; `taxiway up <lab>` starts them again |
 | `taxiway rm <lab>` | Delete a lab |
 | `taxiway reset <lab> --yes` | Reset a lab and clear phase markers after success |
 

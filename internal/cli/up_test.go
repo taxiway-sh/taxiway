@@ -176,7 +176,7 @@ case "$1" in
     esac
     exit 0
     ;;
-  start)
+  start|exec)
     exit 0
     ;;
 esac
@@ -812,6 +812,135 @@ func TestUp_RestartsSidecarWhenResumingStoppedCachedLab(t *testing.T) {
 	require.Equal(t, "gastown", ensured[1].Lab)
 }
 
+// TestResumeRestartsStoppedLab covers the commands that skip the create phase
+// and the documented create-then-start restart.
+func TestResumeRestartsStoppedLab(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		commands [][]string
+	}{
+		{"up --from start", [][]string{{"up", "gastown", "--from", "start"}}},
+		{"run", [][]string{{"run", "gastown"}}},
+		{"create then start", [][]string{{"create", "gastown", "--type", "gastown"}, {"start", "gastown"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			var gatewayStarts, startsBeforeGateway int
+			orig := ensureLabLiteLLMSidecarForUp
+			ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef) error {
+				gatewayStarts++
+				startsBeforeGateway = countStr(mock.ExecLog, "start.sh")
+				return nil
+			}
+			t.Cleanup(func() { ensureLabLiteLLMSidecarForUp = orig })
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+			require.NoError(t, err)
+			_, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+			require.NoError(t, err)
+			starts := countStr(mock.ExecLog, "start.sh")
+			gatewayStarts = 0
+
+			for _, args := range tc.commands {
+				_, _, err = execUpRoot(t, root, stdout, stderr, args...)
+				require.NoError(t, err)
+			}
+
+			running, err := state.Driver.Running(testCtx(t), idName("gastown"))
+			require.NoError(t, err)
+			require.True(t, running)
+			require.Equal(t, 1, gatewayStarts)
+			require.Equal(t, starts, startsBeforeGateway, "the gateway comes back before the agents")
+			require.Equal(t, starts+1, countStr(mock.ExecLog, "start.sh"))
+		})
+	}
+}
+
+func TestResumeRetryStartsAgentsAfterGatewayFailure(t *testing.T) {
+	for _, command := range [][]string{{"up", "gastown"}, {"up", "gastown", "--from", "start"}, {"run", "gastown"}} {
+		t.Run(strings.Join(command, " "), func(t *testing.T) {
+			root, _, mock, stdout, stderr := buildUpTestRoot(t)
+			fail := false
+			orig := ensureLabLiteLLMSidecarForUp
+			ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef) error {
+				if fail {
+					return errors.New("gateway refused")
+				}
+				return nil
+			}
+			t.Cleanup(func() { ensureLabLiteLLMSidecarForUp = orig })
+			_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+			require.NoError(t, err)
+			_, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+			require.NoError(t, err)
+			starts := countStr(mock.ExecLog, "start.sh")
+
+			fail = true
+			_, _, err = execUpRoot(t, root, stdout, stderr, command...)
+			require.ErrorContains(t, err, "gateway refused")
+			fail = false
+			_, _, err = execUpRoot(t, root, stdout, stderr, command...)
+			require.NoError(t, err)
+
+			require.Equal(t, starts+1, countStr(mock.ExecLog, "start.sh"))
+		})
+	}
+}
+
+// startCountingDriver counts the calls that finish an interrupted creation.
+type startCountingDriver struct {
+	*driver.MockDriver
+	starts int
+}
+
+func (d *startCountingDriver) Start(ctx context.Context, id string) error {
+	d.starts++
+	return d.MockDriver.Start(ctx, id)
+}
+
+func TestUpFromFinishesInterruptedCreationOfRunningLab(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	lab := &startCountingDriver{MockDriver: mock}
+	state.Driver = lab
+	_, _, err := execUpRoot(t, root, stdout, stderr, "create", "gastown", "--type", "gastown")
+	require.NoError(t, err)
+	id := idName("gastown")
+	require.NoError(t, phases.Clear(state.Flags.StateDir, id, phases.PhaseCreate))
+	lab.starts = 0
+
+	_, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "bootstrap")
+
+	require.NoError(t, err)
+	require.Equal(t, 1, lab.starts)
+	require.True(t, phases.Done(state.Flags.StateDir, id, phases.PhaseCreate))
+}
+
+func TestResumeDryRunShowsStoppedLabRestart(t *testing.T) {
+	root, state, _, stdout, stderr := buildUpTestRoot(t)
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+	require.NoError(t, err)
+	_, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+	require.NoError(t, err)
+
+	out, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "start", "--dry-run")
+	require.NoError(t, err)
+	require.Contains(t, out, "Starting existing Mock lab runtime")
+	running, err := state.Driver.Running(testCtx(t), idName("gastown"))
+	require.NoError(t, err)
+	require.False(t, running)
+}
+
+func TestPhaseCommandOnStoppedLabSaysHowToStartIt(t *testing.T) {
+	root, _, _, stdout, stderr := buildUpTestRoot(t)
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+	require.NoError(t, err)
+	_, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+	require.NoError(t, err)
+
+	_, _, err = execUpRoot(t, root, stdout, stderr, "start", "gastown")
+	require.ErrorContains(t, err, `lab "gastown" is not running; start it with: taxiway up gastown`)
+}
+
 func TestUp_ReconcilesSidecarWhenGatewayCached(t *testing.T) {
 	root, _, _, stdout, stderr := buildUpTestRoot(t)
 
@@ -1438,6 +1567,35 @@ func TestDown_StopsLabLiteLLMSidecar(t *testing.T) {
 
 	require.Len(t, stopped, 1)
 	require.Equal(t, "gastown", stopped[0].Lab)
+}
+
+func TestDown_StopsGatewayOfLabWithoutRuntime(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	require.NoError(t, mock.Create(testCtx(t), idName("gastown"), driver.CreateOptions{}))
+	require.NoError(t, mock.WriteLabRef(testCtx(t), idName("gastown"), config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "docker"}))
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho 'Error: No such object: "+idName("gastown")+"' >&2\nexit 1\n"), 0o755))
+	t.Setenv("PATH", bin)
+	state.Driver = driver.NewDockerDriver(state.Flags.StateDir)
+
+	stopped := 0
+	orig := stopLabLiteLLMSidecarForDown
+	stopLabLiteLLMSidecarForDown = func(context.Context, *RootState, config.LabRef) error {
+		stopped++
+		return nil
+	}
+	t.Cleanup(func() { stopLabLiteLLMSidecarForDown = orig })
+
+	_, errOut, err := execUpRoot(t, root, stdout, stderr, "down", "gastown")
+
+	require.NoError(t, err)
+	require.Equal(t, 1, stopped)
+	require.Contains(t, errOut, "taxiway rm gastown")
+
+	out, _, err := execUpRoot(t, root, stdout, stderr, "down", "gastown", "--dry-run")
+	require.NoError(t, err)
+	require.NotContains(t, out, "Stopping lab runtime")
+	require.Contains(t, out, "Stopping LiteLLM sidecar")
 }
 
 func TestDownDryRunKeepsLabAndSidecarRunning(t *testing.T) {

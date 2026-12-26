@@ -48,14 +48,29 @@ func newCreateCmd(state *RootState) *cobra.Command {
 				if err := planCreate(state, ref, plan); err != nil {
 					return err
 				}
+				if phases.Done(config.StateDir(state.Flags.StateDir, state.RepoDir), idName(ref.Lab), phases.PhaseGateway) {
+					plan.Step("gateway", "Reconciling LiteLLM sidecar")
+				}
 				plan.Finish()
 				return nil
 			}
 			if err := labUp(ctx, state, ref, os.Stderr); err != nil {
 				return err
 			}
+			id := idName(ref.Lab)
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-			return markPhase(state, stateDir, idName(ref.Lab), phases.PhaseCreate)
+			if err := markPhase(state, stateDir, id, phases.PhaseCreate); err != nil {
+				return err
+			}
+			if !phases.Done(stateDir, id, phases.PhaseGateway) {
+				return nil
+			}
+			// `taxiway down` stopped the gateway with the lab.
+			saved, err := loadLabRef(ctx, state, id)
+			if err != nil {
+				return err
+			}
+			return ensureLabLiteLLMSidecarForUp(ctx, state, saved)
 		},
 	}
 	addTypeFlag(cmd, state, &orchType)

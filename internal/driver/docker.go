@@ -6,7 +6,7 @@
 //   - Shell   → docker exec -it bash -l
 //   - Copy    → docker cp
 //   - Stop    → docker stop
-//   - Start   → docker start
+//   - Start   → docker start, and the guest setup if Create did not finish it
 //   - Delete  → docker rm -f + docker volume rm + os.RemoveAll(idDir)
 package driver
 
@@ -182,7 +182,17 @@ func (d *DockerDriver) Create(_ context.Context, id string, opts CreateOptions) 
 		return fmt.Errorf("docker run: %w\n%s", err, out)
 	}
 
-	// 3. Install sudo — the lab scripts are written for Lima labs where sudo is
+	return setupDockerGuest(id)
+}
+
+// dockerSystemctlStubPath is made executable by the last setup step, so an
+// executable stub means that the guest setup is complete.
+const dockerSystemctlStubPath = "/usr/local/bin/systemctl"
+
+// setupDockerGuest prepares a new container for the lab scripts. Every step can
+// run again: Start calls it for a container whose creation was interrupted.
+func setupDockerGuest(id string) error {
+	// Install sudo — the lab scripts are written for Lima labs where sudo is
 	// present. The ubuntu:24.04 base image ships without it, so we install it
 	// here to keep all code paths identical between Docker and Lima.
 	// On failure we do NOT clean up the container or volume: created_at was
@@ -198,7 +208,7 @@ func (d *DockerDriver) Create(_ context.Context, id string, opts CreateOptions) 
 		return fmt.Errorf("docker: apt-get install sudo in %s: %w\n%s", id, err, out)
 	}
 
-	// 4. Create a Taxiway-owned non-root user and run lab commands as that
+	// Create a Taxiway-owned non-root user and run lab commands as that
 	// user. This keeps Docker behavior aligned with Lima and avoids tools such
 	// as Claude Code refusing privileged execution.
 	setupUserCmd := strings.Join([]string{
@@ -213,7 +223,7 @@ func (d *DockerDriver) Create(_ context.Context, id string, opts CreateOptions) 
 		return fmt.Errorf("docker: setup lab user in %s: %w\n%s", id, err, out)
 	}
 
-	// 5. Install container-environment shims so that bootstrap.sh and other
+	// Install container-environment shims so that bootstrap.sh and other
 	// lab scripts run identically inside Docker containers and Lima labs.
 	//
 	// Shim A — systemctl stub
@@ -236,12 +246,12 @@ func (d *DockerDriver) Create(_ context.Context, id string, opts CreateOptions) 
 	// container so that no shell quoting or escaping of newlines is needed on
 	// the host.
 	systemctlStub := dockerSystemctlStub
-	teeCmd := exec.Command("docker", "exec", "-i", id, "tee", "/usr/local/bin/systemctl") //nolint:gosec
+	teeCmd := exec.Command("docker", "exec", "-i", id, "tee", dockerSystemctlStubPath) //nolint:gosec
 	teeCmd.Stdin = strings.NewReader(systemctlStub)
 	if out, err := teeCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("docker: write systemctl stub in %s: %w\n%s", id, err, out)
 	}
-	if out, err := exec.Command("docker", "exec", id, "chmod", "+x", "/usr/local/bin/systemctl").CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := exec.Command("docker", "exec", id, "chmod", "+x", dockerSystemctlStubPath).CombinedOutput(); err != nil { //nolint:gosec
 		return fmt.Errorf("docker: chmod systemctl stub in %s: %w\n%s", id, err, out)
 	}
 
@@ -290,12 +300,29 @@ func dockerRunArgs(id, volName string, opts CreateOptions, image string) []strin
 	return args
 }
 
-// Start starts an existing (stopped) container.
-func (d *DockerDriver) Start(_ context.Context, id string) error {
+// dockerResumePackagesCmd lets the package installation of an interrupted Create
+// end, since it goes on in the container without its docker client, then
+// finishes one that was cut short with the container.
+const dockerResumePackagesCmd = `i=0; while grep -qsxE 'apt-get|dpkg' /proc/[0-9]*/comm; do i=$((i+1)); if [ "$i" -gt 120 ]; then echo 'a package installation is still running' >&2; exit 1; fi; sleep 1; done; dpkg --configure -a`
+
+// Start starts an existing container, which may already be running, and
+// finishes a guest setup that an interrupted Create left incomplete.
+func (d *DockerDriver) Start(ctx context.Context, id string) error {
 	if out, err := exec.Command("docker", "start", id).CombinedOutput(); err != nil { //nolint:gosec
 		return fmt.Errorf("docker start %s: %w\n%s", id, err, out)
 	}
-	return nil
+	_, err := dockerCmd(ctx, "exec", id, "test", "-x", dockerSystemctlStubPath)
+	if err == nil {
+		return nil
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+		return inspectionError("docker: check guest setup in "+id, err)
+	}
+	if out, err := exec.Command("docker", "exec", id, "sh", "-c", dockerResumePackagesCmd).CombinedOutput(); err != nil { //nolint:gosec
+		return fmt.Errorf("docker: resume package setup in %s: %w\n%s", id, err, out)
+	}
+	return setupDockerGuest(id)
 }
 
 // Stop stops a running container (does not remove it).

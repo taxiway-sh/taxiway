@@ -529,14 +529,30 @@ func execScriptToWithRefMode(ctx context.Context, state *RootState, ref config.L
 	}
 
 	res, err := d.Exec(ctx, id, req)
-	if err != nil {
-		return err
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("script exited with code %d", res.ExitCode)
 	}
-	if res.ExitCode != 0 {
-		return fmt.Errorf("script exited with code %d", res.ExitCode)
+	if err != nil {
+		if running, runErr := d.Running(ctx, id); runErr == nil && !running {
+			return fmt.Errorf("lab %q is not running; start it with: taxiway up %s: %w", ref.Lab, ref.Lab, err)
+		}
+		return err
 	}
 	if !state.Flags.DryRun {
 		return versions.persist(stateDir, id)
+	}
+	return nil
+}
+
+// clearStoppedLabStart removes the start marker of a stopped lab: its agent
+// sessions ended with it, so a resume that fails must run the start phase again
+// on the next try.
+func clearStoppedLabStart(state *RootState, stateDir, id string) error {
+	if state.Flags.DryRun {
+		return nil
+	}
+	if err := phases.Clear(stateDir, id, phases.PhaseStart); err != nil {
+		return fmt.Errorf("clear start marker of stopped lab: %w", err)
 	}
 	return nil
 }
@@ -598,16 +614,17 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		if err != nil {
 			return err
 		}
+		// Running is the runtime's state, not proof that the lab is ready: an
+		// interrupted creation leaves a running container or VM. Start finishes
+		// it before the create phase can complete.
 		if running {
-			if d.Name() == "lima" {
-				// Running is the hypervisor state, not proof of SSH/provisioning readiness.
-				// Revalidate partial startup before allowing the create phase to complete.
-				return d.Start(ctx, id)
+			fmt.Fprintf(logW, "Lab %q is already running — checking its setup\n", ref.Lab)
+		} else {
+			fmt.Fprintf(logW, "Lab %q exists — starting\n", ref.Lab)
+			if err := clearStoppedLabStart(state, stateDir, id); err != nil {
+				return err
 			}
-			fmt.Fprintf(logW, "Lab %q is already running\n", ref.Lab)
-			return nil
 		}
-		fmt.Fprintf(logW, "Lab %q exists — starting\n", ref.Lab)
 		return d.Start(ctx, id)
 	}
 
