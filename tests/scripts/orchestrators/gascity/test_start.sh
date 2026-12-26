@@ -362,6 +362,7 @@ else
   _fail "a suspended city starts" "status $status" "$out"
 fi
 _assert_contains "names the suspension" "$out" "The city is suspended: no agent runs"
+_assert_not_contains "does not wait for the agents" "$out" "Waiting for Gas City agent sessions"
 _assert_contains "names the command that lifts it" "$out" "cd $city && gc resume"
 _assert_not_contains "does not claim that agents are active" "$out" "agent sessions are active"
 _assert_contains "opens the shell session to resume it from" "$(cat "$tmp/tmux.log")" "tmux new-session -d -s gascity"

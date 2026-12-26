@@ -74,7 +74,7 @@ lab_may_hold_data() {
   if command -v dolt >/dev/null 2>&1; then
     found="$(find "$LAB_WORK_DIR" -mindepth 1 -maxdepth 1 ! -name '.gitkeep' ! -name '.taxiway-*' 2>/dev/null)" || return 0
   else
-    found="$(find "$LAB_WORK_DIR" \( -name city.toml -o -name .beads -o -name .dolt \) -print 2>/dev/null)" || return 0
+    found="$(find "$LAB_WORK_DIR" \( -name city.toml -o -name .dolt \) -print 2>/dev/null)" || return 0
   fi
   [[ -n "$found" ]]
 }
