@@ -64,6 +64,18 @@ func workspaceConfigured(ref config.LabRef) bool {
 	return ref.Workspace != nil && ref.Workspace.Repo != ""
 }
 
+// validateWorkspaceCloneWorkingDirectory reports a deleted working directory
+// before the first copy of the source, and so before a lab is provisioned. Git
+// runs in the host copy's own directory, but the driver's commands start in the
+// caller's, and a relative state directory is resolved from it.
+func validateWorkspaceCloneWorkingDirectory(state *RootState, ref config.LabRef) error {
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	if _, err := os.Stat(hostWorkspaceSourcePath(stateDir, ref)); os.IsNotExist(err) {
+		return validateWorkingDirectory()
+	}
+	return nil
+}
+
 // prepareWorkspaceRepository brings the source into the lab's mirror. The host
 // runs Git only in its own repository; the mirror belongs to the lab, so Git in
 // the lab updates it, from a bundle that holds nothing but objects and refs.
@@ -73,6 +85,9 @@ func prepareWorkspaceRepository(ctx context.Context, state *RootState, ref *conf
 	}
 	if ref == nil || !workspaceConfigured(*ref) {
 		return nil
+	}
+	if err := validateWorkspaceCloneWorkingDirectory(state, *ref); err != nil {
+		return err
 	}
 
 	labBareURL := workspaceBareRepoURL(*ref)
