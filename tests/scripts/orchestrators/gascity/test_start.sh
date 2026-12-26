@@ -103,6 +103,9 @@ case "$1 ${2:-}" in
   "session list")
     printf '{"ok":true,"sessions":[{"state":"%s","session_name":"gastown__mayor"}]}\n' "${GC_SESSION_STATE:-active}"
     ;;
+  "status --json")
+    printf '{"ok":true,"suspended":%s}\n' "${GC_CITY_SUSPENDED:-false}"
+    ;;
   "rig list")
     printf '{"ok":true,"rigs":[{"name":"demo","path":"%s"}]}\n' "${GC_RIG_PATH:-}"
     ;;
@@ -341,6 +344,23 @@ for kind in container vm; do
   _assert_not_contains "never reuses the stale supervisor ($kind)" "$gc_calls" "gc start $city"
 done
 rm -f "$tmp/running"
+
+echo ""
+echo "=== gascity start does not wait for the agents of a suspended city ==="
+: > "$tmp/tmux.log"
+set +e
+out="$(run_start env GC_RIG_PATH="$rig" GC_CITY_SUSPENDED=true GC_SESSION_STATE=creating)"
+status=$?
+set -e
+if [[ "$status" == 0 ]]; then
+  _pass "a suspended city starts"
+else
+  _fail "a suspended city starts" "status $status" "$out"
+fi
+_assert_contains "names the suspension" "$out" "The city is suspended: no agent runs"
+_assert_contains "names the command that lifts it" "$out" "cd $city && gc resume"
+_assert_not_contains "does not claim that agents are active" "$out" "agent sessions are active"
+_assert_contains "opens the shell session to resume it from" "$(cat "$tmp/tmux.log")" "tmux new-session -d -s gascity"
 
 echo ""
 echo "=== gascity start fails when sessions never become active ==="

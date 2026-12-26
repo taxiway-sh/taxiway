@@ -192,17 +192,16 @@ An idle `gastown` city keeps calling the model (see
 cd /lab/work/gc && gc suspend
 ```
 
-Before you use it again, or before a Taxiway command restarts the city:
+To use it again:
 
 ```bash
 cd /lab/work/gc && gc resume
 ```
 
 `gc suspend` stops the agent sessions, and the city stays suspended until
-`gc resume`, even when the lab is stopped and started again. Resume it before
-you stop the lab: Taxiway's start phase waits for active agent sessions, so
-restarting a suspended city times out. If that happens, `taxiway start --force`
-recreates the city, without its state; `taxiway reset` also deletes the city.
+`gc resume`, even when the lab is stopped and started again. Taxiway's start
+phase keeps it suspended: it does not wait for agents, prints the command that
+resumes the city and opens the `gascity` session.
 
 ## Reset
 
