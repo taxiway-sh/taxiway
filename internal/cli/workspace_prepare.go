@@ -2,16 +2,23 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
+	"github.com/taxiway-sh/taxiway/internal/driver"
 )
 
-var runWorkspaceGit = runWorkspaceGitCommand
+var (
+	runWorkspaceGit   = runWorkspaceGitCommand
+	runInWorkspaceLab = runInWorkspaceLabCommand
+)
 
 func workspaceRepoCloneDir(ref config.LabRef) string {
 	if ref.Workspace == nil || ref.Workspace.Repo == "" {
@@ -35,8 +42,17 @@ func workspaceBareRepoURL(ref config.LabRef) string {
 	return "file://" + barePath
 }
 
+// hostWorkspaceBareRepoPath is the host side of the lab's mirror. The lab can
+// write everything in it, settings and hooks included: never run Git there from
+// the host.
 func hostWorkspaceBareRepoPath(stateDir string, ref config.LabRef) string {
 	return filepath.Join(stateDir, ref.Lab, "git", repoBasename(ref.Workspace.Repo)+".git")
+}
+
+// hostWorkspaceSourcePath is the host's own copy of the source, which no lab
+// mounts.
+func hostWorkspaceSourcePath(stateDir string, ref config.LabRef) string {
+	return filepath.Join(stateDir, ref.Lab, "source", repoBasename(ref.Workspace.Repo)+".git")
 }
 
 func hostWorkspaceCloneDir(stateDir string, ref config.LabRef) string {
@@ -47,6 +63,9 @@ func workspaceConfigured(ref config.LabRef) bool {
 	return ref.Workspace != nil && ref.Workspace.Repo != ""
 }
 
+// prepareWorkspaceRepository brings the source into the lab's mirror. The host
+// runs Git only in its own repository; the mirror belongs to the lab, so Git in
+// the lab updates it, from a bundle that holds nothing but objects and refs.
 func prepareWorkspaceRepository(ctx context.Context, state *RootState, ref *config.LabRef) error {
 	if state.Flags.DryRun {
 		return nil
@@ -55,10 +74,7 @@ func prepareWorkspaceRepository(ctx context.Context, state *RootState, ref *conf
 		return nil
 	}
 
-	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	hostBareRepo := hostWorkspaceBareRepoPath(stateDir, *ref)
 	labBareURL := workspaceBareRepoURL(*ref)
-
 	if ref.Workspace.Fork != labBareURL {
 		ref.Workspace.Fork = labBareURL
 		if err := state.Driver.WriteLabRef(ctx, idName(ref.Lab), *ref); err != nil {
@@ -66,38 +82,220 @@ func prepareWorkspaceRepository(ctx context.Context, state *RootState, ref *conf
 		}
 	}
 
-	if err := os.MkdirAll(filepath.Dir(hostBareRepo), 0o755); err != nil {
-		return fmt.Errorf("create workspace git dir: %w", err)
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	source := hostWorkspaceSourcePath(stateDir, *ref)
+	if err := fetchWorkspaceSource(ctx, source, *ref.Workspace); err != nil {
+		return fmt.Errorf("fetch workspace source: %w", err)
 	}
-
-	if _, err := os.Stat(filepath.Join(hostBareRepo, "objects")); os.IsNotExist(err) {
-		if err := runWorkspaceGit(ctx, "", "clone", "--mirror", ref.Workspace.Repo, hostBareRepo); err != nil {
-			return fmt.Errorf("mirror workspace source: %w", err)
-		}
-	} else if err != nil {
-		return fmt.Errorf("inspect workspace bare repo: %w", err)
-	} else {
-		if err := runWorkspaceGit(ctx, hostBareRepo, "remote", "update", "--prune"); err != nil {
-			return fmt.Errorf("update workspace bare repo: %w", err)
-		}
+	if err := updateWorkspaceMirror(ctx, state, *ref, source); err != nil {
+		return fmt.Errorf("update workspace mirror in the lab: %w", err)
 	}
-
-	if ref.Workspace.Ref != "" {
-		if err := runWorkspaceGit(ctx, hostBareRepo, "fetch", "origin", ref.Workspace.Ref+":"+ref.Workspace.Ref); err != nil {
-			return fmt.Errorf("fetch workspace ref into local remote: %w", err)
-		}
-	}
-
 	return nil
 }
 
-func runWorkspaceGitCommand(ctx context.Context, dir string, args ...string) error {
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec
-	if dir != "" {
-		cmd.Dir = dir
+// fetchWorkspaceSource creates or refreshes the host's copy of the source, with
+// the requested ref as a branch of that name when it is not one already.
+func fetchWorkspaceSource(ctx context.Context, source string, workspace config.Workspace) error {
+	if err := os.MkdirAll(filepath.Dir(source), 0o700); err != nil {
+		return err
 	}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("git %v: %w\n%s", args, err, out)
+	fetch := func(args ...string) error {
+		_, err := runWorkspaceGit(ctx, filepath.Dir(source), source, append([]string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head"}, args...)...)
+		return err
+	}
+	if _, err := os.Stat(source); os.IsNotExist(err) {
+		// Only a clone takes the source's object format, and names that differ by
+		// case on a filesystem that ignores it.
+		partial := source + ".partial"
+		if err := os.RemoveAll(partial); err != nil {
+			return err
+		}
+		if _, err := runWorkspaceGit(ctx, filepath.Dir(source), "", "clone", "--quiet", "--mirror", workspace.Repo, partial); err != nil {
+			return err
+		}
+		if err := os.Rename(partial, source); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else {
+		listed, err := runWorkspaceGit(ctx, filepath.Dir(source), source, "ls-remote", "--symref", workspace.Repo, "HEAD")
+		if err != nil {
+			return err
+		}
+		branch, commit := "", ""
+		for _, line := range strings.Split(listed, "\n") {
+			if value, name, _ := strings.Cut(line, "\t"); name == "HEAD" {
+				if target, ok := strings.CutPrefix(value, "ref: "); ok {
+					branch = target
+				} else {
+					commit = value
+				}
+			}
+		}
+		refs := []string{"--prune", workspace.Repo, "+refs/*:refs/*"}
+		if branch == "" && commit != "" {
+			refs = append(refs, "HEAD") // No ref may lead to a detached HEAD.
+		}
+		if err := fetch(refs...); err != nil {
+			return err
+		}
+		if set := setWorkspaceHead(branch, commit); set != nil {
+			if _, err := runWorkspaceGit(ctx, filepath.Dir(source), source, set...); err != nil {
+				return err
+			}
+		}
+	}
+	if workspace.Ref != "" {
+		return fetch(workspace.Repo, workspace.Ref+":"+workspace.Ref)
 	}
 	return nil
+}
+
+// setWorkspaceHead returns the Git command that points HEAD to a branch or, when
+// detached, to a commit. An empty source may have neither.
+func setWorkspaceHead(branch, commit string) []string {
+	switch {
+	case branch != "":
+		return []string{"symbolic-ref", "HEAD", branch}
+	case commit != "":
+		return []string{"update-ref", "--no-deref", "HEAD", commit}
+	default:
+		return nil
+	}
+}
+
+// updateWorkspaceMirror gives the lab's mirror the refs of the host's copy. Every
+// command that touches the mirror runs in the lab.
+func updateWorkspaceMirror(ctx context.Context, state *RootState, ref config.LabRef, source string) error {
+	mirror := workspaceBareRepoPath(ref)
+	partial := mirror + ".partial"
+	bundle := strings.TrimSuffix(source, ".git") + ".bundle"
+	labBundle := path.Join(LabWorkRoot, "taxiway-"+filepath.Base(bundle))
+	lab := func(argv ...string) (string, error) { return runInWorkspaceLab(ctx, state, ref, argv...) }
+	git := func(repo string, args ...string) error {
+		_, err := lab(append([]string{"git", "-c", "safe.directory=" + repo, "--git-dir=" + repo}, args...)...)
+		return err
+	}
+
+	// An interrupted run may have left its files.
+	clean := func(ctx context.Context) error {
+		_, labErr := runInWorkspaceLab(ctx, state, ref, "rm", "-rf", labBundle, partial)
+		return errors.Join(labErr, os.RemoveAll(bundle), os.RemoveAll(bundle+".lock"))
+	}
+	if err := clean(ctx); err != nil {
+		return err
+	}
+	defer func() { _ = clean(context.WithoutCancel(ctx)) }()
+
+	// A host running as another user may have created the mirror.
+	exists, err := lab("sh", "-c", `
+if [ ! -d "$1/objects" ]; then echo no; exit; fi
+writable() { probe="$(mktemp "$1/.taxiway-XXXXXX")" && rm -f "$probe"; }
+writable "$1" 2>/dev/null || { sudo chown -R "$(id -u):$(id -g)" "$1"; writable "$1"; } || exit 1
+echo yes`, "sh", mirror)
+	if err != nil {
+		return err
+	}
+	hasMirror := strings.TrimSpace(exists) == "yes"
+
+	var commit string
+	branch, err := runWorkspaceGit(ctx, filepath.Dir(source), source, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		if commit, err = runWorkspaceGit(ctx, filepath.Dir(source), source, "rev-parse", "--verify", "HEAD"); err != nil {
+			return err
+		}
+	}
+	setHead := setWorkspaceHead(strings.TrimSpace(branch), strings.TrimSpace(commit))
+
+	refs, err := runWorkspaceGit(ctx, filepath.Dir(source), source, "for-each-ref", "--count=1")
+	if err != nil {
+		return err
+	}
+	if refs == "" {
+		// Git makes no bundle of an empty repository. An existing mirror stays as it is.
+		if hasMirror {
+			return nil
+		}
+		if err := git(mirror, "init", "--quiet", "--bare"); err != nil {
+			return err
+		}
+		return git(mirror, setHead...)
+	}
+
+	// Searching for new deltas costs far more time than it saves in a local copy.
+	if _, err := runWorkspaceGit(ctx, filepath.Dir(source), source, "-c", "pack.window=0", "bundle", "create", "--quiet", bundle, "--all"); err != nil {
+		return err
+	}
+	if err := os.Chmod(bundle, 0o600); err != nil {
+		return err
+	}
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return err
+	}
+	if err := d.Copy(ctx, idName(ref.Lab), bundle, labBundle); err != nil {
+		return err
+	}
+
+	if hasMirror {
+		fetch := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--prune", labBundle, "+refs/*:refs/*"}
+		if commit != "" {
+			fetch = append(fetch, "HEAD")
+		}
+		if err := git(mirror, fetch...); err != nil {
+			return err
+		}
+		return git(mirror, setHead...)
+	}
+	if _, err := lab("git", "-c", "clone.defaultRemoteName=origin", "clone", "--quiet", "--mirror", labBundle, partial); err != nil {
+		return err
+	}
+	// The bundle is removed below.
+	if err := git(partial, "config", "--remove-section", "remote.origin"); err != nil {
+		return err
+	}
+	if err := git(partial, setHead...); err != nil {
+		return err
+	}
+	_, err = lab("sh", "-c", `[ ! -d "$2" ] || rmdir "$2"; [ ! -e "$2" ] && mv "$1" "$2"`, "sh", partial, mirror)
+	return err
+}
+
+var workspaceURLCredentials = regexp.MustCompile(`(https?://)[^/@\s]+@`)
+
+// runWorkspaceGitCommand runs Git on the host, in repo or, without one, beside
+// the host's repositories. Neither the repository nor the working directory may
+// ever be one that a lab can write: Git would obey the settings it finds there.
+// Naming the repository is also what safe.bareRepository=explicit asks for.
+func runWorkspaceGitCommand(ctx context.Context, dir, repo string, args ...string) (string, error) {
+	argv := args
+	if repo != "" {
+		argv = append([]string{"--git-dir=" + repo}, args...)
+	}
+	cmd := exec.CommandContext(ctx, "git", argv...) //nolint:gosec
+	cmd.Dir = dir
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		message := workspaceURLCredentials.ReplaceAllString(fmt.Sprintf("%v\n%s", args, stderr.String()), "${1}***@")
+		return "", fmt.Errorf("git: %w: %s", err, message)
+	}
+	return stdout.String(), nil
+}
+
+func runInWorkspaceLabCommand(ctx context.Context, state *RootState, ref config.LabRef, argv ...string) (string, error) {
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return "", err
+	}
+	var stdout, stderr strings.Builder
+	res, err := d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{Workdir: "/lab", Argv: argv, Stdout: &stdout, Stderr: &stderr})
+	if err != nil {
+		return "", fmt.Errorf("%v: %w", argv, err)
+	}
+	if res.ExitCode != 0 {
+		return "", fmt.Errorf("%v: exit code %d\n%s", argv, res.ExitCode, stderr.String())
+	}
+	return stdout.String(), nil
 }
