@@ -75,9 +75,10 @@ login, as with the other Claude Code adapters.
 `taxiway start` stops a running city and the machine-wide Gas City supervisor,
 then starts them again with Gas City's official method for the lab's
 environment type (`TAXIWAY_GUEST_KIND`), so the supervisor carries the current
-lab environment and fragment. It then waits (bounded, 240 seconds by default)
-until the city reports active agent sessions and none is still being created,
-and opens the `gascity` tmux session used by `taxiway shell` and
+lab environment and fragment. Unless the city is
+[suspended](#pause-the-city), it then waits (bounded, 240 seconds by default)
+until the city reports active agent sessions and none is still being created.
+It then opens the `gascity` tmux session used by `taxiway shell` and
 `taxiway record`.
 
 | Lab | Guest | Supervisor |

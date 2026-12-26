@@ -74,7 +74,7 @@ if taxiway_is_plan; then
     else
         taxiway_plan_detail "vm guest: gc start with its systemd user unit"
     fi
-    log "Waiting for Gas City agent sessions"
+    log "Waiting for Gas City agent sessions unless the city is suspended"
     if taxiway_can_inspect && tmux has-session -t "$SESSION" 2>/dev/null; then
         log "Stopping existing tmux session '$SESSION'"
     fi
