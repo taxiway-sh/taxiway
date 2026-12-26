@@ -243,6 +243,41 @@ func TestAMarkCanSettleAModelWithALongerNamedSibling(t *testing.T) {
 	}
 }
 
+func TestPrepareListsANoticeThatNamesOnlyAFamily(t *testing.T) {
+	const text = "On January 15, 2027, GPT-5.6 will retire from ChatGPT, ChatGPT Work, and Codex. This retirement does not apply to the OpenAI API."
+	const exact = "  - name: gpt-5.6\n    provider: chatgpt\n    upstream: gpt-5.6\n    status: active\n"
+	family := "models:\n" + strings.ReplaceAll(gpt56Models, "STATUS", "active")
+	notice := UnreadNotice{Parent: "Models", Heading: "GPT-5.6 retirement", Text: text}
+	for _, test := range []struct {
+		name, catalog, mark string
+		listed              bool
+	}{
+		{"family", family, "", true},
+		{"family, marked before its models are recorded", family, "gpt-5.6-sol,gpt-5.6-terra", true},
+		{"family, marked and recorded", strings.ReplaceAll(family, "active", "retired"), "gpt-5.6-sol,gpt-5.6-terra", false},
+		{"a model of its own", family + exact, "", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setReadNotices(t, "")
+			if test.mark != "" {
+				setReadNotices(t, notice.key()+" "+test.mark+"\n")
+			}
+			s := fixtureSources()
+			s.ChatGPT = []byte("# Models\n## " + notice.Heading + "\n" + text + "\n## Choose a model\nChoose `gpt-6-sol`.\n")
+			_, report, _, err := Prepare([]byte(test.catalog), s, december24)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(report, UnreadNoticesHeading); got != test.listed {
+				t.Fatalf("listed = %v, want %v\n%s", got, test.listed, report)
+			}
+			if got := strings.Contains(report, "gpt-5.6 retirement applies only to"); got != (test.name == "a model of its own") {
+				t.Fatalf("report says that gpt-5.6 retires: %v\n%s", got, report)
+			}
+		})
+	}
+}
+
 func TestAMarkHoldsItsModelBackOnceTheNoticeIsGone(t *testing.T) {
 	const catalog = "models:\n  - name: gpt-5.4\n    provider: chatgpt\n    upstream: gpt-5.4\n    status: active\n"
 	for _, test := range []struct {

@@ -55,6 +55,7 @@ type Discovery struct {
 	Waiting     []Candidate
 	Retirements map[string]Retirement
 	Unread      []UnreadNotice
+	Read        map[string]UnreadNotice // the ChatGPT notice behind each retirement read
 	Notes       []string
 }
 
@@ -147,6 +148,11 @@ var chatNormalise = strings.NewReplacer(
 	string(rune(0xfeff)), "",
 )
 var whitespace = regexp.MustCompile(`\s+`)
+
+func subscriptionNote(id string) string {
+	return id + " retirement applies only to ChatGPT/Codex subscriptions; OpenAI API retirement is explicitly excluded. Replacement depends on account/plan and requires review."
+}
+
 var chatVersionID = regexp.MustCompile(`^gpt-[0-9.]+$`)
 
 func clean(s string) string { return strings.Trim(strings.TrimSpace(s), "`") }
@@ -170,7 +176,7 @@ func date(s string) (string, error) {
 
 // Discover requires every source; missing models never imply retirement.
 func Discover(s Sources) (Discovery, error) {
-	d := Discovery{Retirements: map[string]Retirement{}}
+	d := Discovery{Retirements: map[string]Retirement{}, Read: map[string]UnreadNotice{}}
 	if !finalVersion.MatchString(s.PinnedVersion) {
 		return d, fmt.Errorf("litellm: pin must be a final release version")
 	}
@@ -402,7 +408,8 @@ func Discover(s Sources) (Discovery, error) {
 			return d, fmt.Errorf("conflicting retirement dates for %s", id)
 		}
 		d.Retirements[id] = Retirement{Status: "deprecated", Date: dt, Scope: "subscription", Source: ReferenceURLs["chatgpt"]}
-		d.Notes = append(d.Notes, id+" retirement applies only to ChatGPT/Codex subscriptions; OpenAI API retirement is explicitly excluded. Replacement depends on account/plan and requires review.")
+		d.Read[id] = UnreadNotice{Parent: parent, Heading: heading, Text: text}
+		d.Notes = append(d.Notes, subscriptionNote(id))
 	}
 	sort.Slice(d.Candidates, func(i, j int) bool { return d.Candidates[i].Name < d.Candidates[j].Name })
 	sort.Strings(d.Notes)

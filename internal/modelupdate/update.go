@@ -3,6 +3,7 @@ package modelupdate
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -120,6 +121,16 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 		known = append(known, id)
 		if value(m, "status") != "retired" && value(m, "retirement_date") == "" {
 			unrecorded[id] = true
+		}
+	}
+	// "GPT-5.6 retirement" may retire any gpt-5.6 model: a person reads which.
+	for _, id := range slices.Sorted(maps.Keys(d.Read)) {
+		if isFamily(id, known) {
+			n := d.Read[id]
+			n.Reason = "names the family " + id + ", not one model"
+			d.Unread = append(d.Unread, n)
+			delete(d.Retirements, id)
+			d.Notes = slices.DeleteFunc(d.Notes, func(note string) bool { return note == subscriptionNote(id) })
 		}
 	}
 	marks, err := parseReadNotices(readNotices)
