@@ -135,7 +135,7 @@ The adapter exposes these settings through `--set`:
 |---|---|---|
 | `version` | Exact Gas City release, verified against its published checksums | `1.5.0` |
 | `beads-version` | [Beads](https://github.com/gastownhall/beads) (`bd`) release override; omitted uses the Gas City compatibility matrix | Adapter default (`1.3.1`) |
-| `dolt-version` | [Dolt](https://github.com/dolthub/dolt) release override; omitted uses the Gas City compatibility matrix | Adapter default (`2.2.0`) |
+| `dolt-version` | [Dolt](https://github.com/dolthub/dolt) release override; omitted uses the Gas City compatibility matrix | Adapter default (`2.1.7`) |
 | `template` | Template for a new city: `gastown` or `minimal` (both define always-on sessions, which start waits for) | `gastown` |
 | `claude-code-version` | Claude Code CLI release used by Gas City agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed with `--model` to every agent through LiteLLM | `claude-opus-5-5` |

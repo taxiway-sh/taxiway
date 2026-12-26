@@ -20,7 +20,7 @@ settings:
   - name: dolt-version
     description: Dolt release override; omitted uses the Gas City compatibility matrix
     examples:
-      - "2.2.0"
+      - "2.1.7"
     phases:
       - install
   - name: template

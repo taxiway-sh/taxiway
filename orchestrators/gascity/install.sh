@@ -30,7 +30,7 @@ resolve_versions() {
   # Gas City's own CI pins (deps.env) for each supported release.
   local mapped_beads="" mapped_dolt=""
   case "$GASCITY_VERSION" in
-    1.5.0) mapped_beads=1.3.1 mapped_dolt=2.2.0 ;;
+    1.5.0) mapped_beads=1.3.1 mapped_dolt=2.1.7 ;;
   esac
 
   BEADS_VERSION="${TAXIWAY_SET_BEADS_VERSION:-$mapped_beads}"
@@ -145,8 +145,8 @@ install_dolt() {
   download "https://github.com/dolthub/dolt/releases/download/v${DOLT_VERSION}/dolt-linux-${ARCH}.tar.gz" "$archive"
   # Dolt publishes no checksum file; the default release digest is pinned here.
   case "${DOLT_VERSION}/${ARCH}" in
-    2.2.0/amd64) expected=1f7ad8c2622995789420a3fb0f2d16b4aa7430000a825dd91d5938f36480cbf6 ;;
-    2.2.0/arm64) expected=a49a566d7c1ee9fdff553644855737f9d87047557c1ce1951aa7e7053277f4af ;;
+    2.1.7/amd64) expected=15983e811341ed94e5d47fbfc41d2f57d8c7aa65eee511d25a3c3fd5477e28e7 ;;
+    2.1.7/arm64) expected=3edb3e5d05889f654dca548a8b6eb367551d4418ee0be5a79d94ea1c0f40ae8d ;;
   esac
   if [[ -n "$expected" ]]; then
     verify_sha256 "$archive" "$expected"

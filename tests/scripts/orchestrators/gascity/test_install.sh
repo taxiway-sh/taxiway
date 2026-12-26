@@ -46,7 +46,7 @@ _expect() {
 echo "=== gascity install versions ==="
 _expect "default installs the pinned compatibility set" 0 "Installing Gas City 1.5.0"
 _expect "default Beads comes from the compatibility matrix" 0 "Installing Beads 1.3.1"
-_expect "default Dolt comes from the compatibility matrix" 0 "Installing Dolt 2.2.0"
+_expect "default Dolt comes from the compatibility matrix" 0 "Installing Dolt 2.1.7"
 _expect "v-prefixed exact versions are accepted" 0 "Installing Gas City 1.5.0" TAXIWAY_SET_VERSION=v1.5.0
 _expect "latest is rejected for reproducibility" 1 "must be an exact release" TAXIWAY_SET_VERSION=latest
 _expect "unmapped version requires a Beads override" 1 "set --set beads-version=<version>" TAXIWAY_SET_VERSION=9.9.9
@@ -64,7 +64,7 @@ home="$(mktemp -d)"
 trap 'rm -rf "$home"' EXIT
 bin="$home/.local/bin"
 mkdir -p "$bin"
-for spec in "gc:1.5.0" "bd:bd version 1.3.1 (test)" "dolt:dolt version 2.2.0"; do
+for spec in "gc:1.5.0" "bd:bd version 1.3.1 (test)" "dolt:dolt version 2.1.7"; do
   name="${spec%%:*}"
   cat > "$bin/$name" <<EOF
 #!/usr/bin/env bash
@@ -80,7 +80,7 @@ cat > "$bin/dolt" <<EOF
 #!/usr/bin/env bash
 printf 'dolt %s\n' "\$*" >> "$home/calls.log"
 if [[ "\${1:-}" == version ]]; then
-  echo "dolt version 2.2.0"
+  echo "dolt version 2.1.7"
   sleep 0.2
   echo "Warning: you are on an old version of Dolt. The newest version is 2.5.0."
 fi
