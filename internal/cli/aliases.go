@@ -51,6 +51,9 @@ func newCreateCmd(state *RootState) *cobra.Command {
 				plan.Finish()
 				return nil
 			}
+			if err := saveRestoredName(ctx, state, ref.Lab); err != nil {
+				return err
+			}
 			if err := labUp(ctx, state, ref, os.Stderr); err != nil {
 				return err
 			}

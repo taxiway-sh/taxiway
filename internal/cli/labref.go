@@ -84,13 +84,40 @@ func labRefToCreate(ctx context.Context, state *RootState, lab, orchType string)
 
 // nameAtCreation returns the name whose directories the lab mounts. "up
 // taxiway-demo" used to rename the lab "demo" in its ref.json, while its
-// container kept the directories of "demo".
+// container kept the directories of "demo". "up" creates empty directories under
+// either name, so only the one that alone holds files tells; otherwise the
+// recorded name stays.
 func nameAtCreation(stateDir, recorded string) string {
 	short := config.LabDirOf(recorded)
-	if info, err := os.Stat(filepath.Join(stateDir, short, "git")); err == nil && info.IsDir() {
+	if hasLabFiles(stateDir, short) && !hasLabFiles(stateDir, recorded) {
 		return short
 	}
 	return recorded
+}
+
+// hasLabFiles reports whether a lab's repository or recordings are kept under name.
+func hasLabFiles(stateDir, name string) bool {
+	for _, dir := range []string{"git", "recordings"} {
+		if entries, err := os.ReadDir(filepath.Join(stateDir, name, dir)); err == nil && len(entries) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// saveRestoredName writes the name that labRefToCreate gave back to a lab, so that
+// the commands that read ref.json, such as rm, use the same one.
+func saveRestoredName(ctx context.Context, state *RootState, lab string) error {
+	id := idName(lab)
+	stored, ok, err := state.Driver.ReadLabRef(ctx, id)
+	if err != nil || !ok || stored.Lab == "" || stored.Lab == lab {
+		return err
+	}
+	stored.Lab = lab
+	if err := state.Driver.WriteLabRef(ctx, id, stored); err != nil {
+		return fmt.Errorf("save the name of lab %q: %w", lab, err)
+	}
+	return nil
 }
 
 // existingLabNames returns every lab of the state directory. A lab whose ref.json

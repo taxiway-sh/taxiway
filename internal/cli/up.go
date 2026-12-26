@@ -253,6 +253,9 @@ Use --from <phase> to resume from a specific phase.`,
 				}
 			}
 
+			if err := saveRestoredName(ctx, state, ref.Lab); err != nil {
+				return err
+			}
 			return runUp(context.Background(), state, ref, id, stateDir, runUpOpts{
 				planName:             "up",
 				force:                force,
@@ -353,6 +356,9 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			if err := saveRestoredName(ctx, state, ref.Lab); err != nil {
+				return err
+			}
 			return runUp(ctx, state, ref, id, stateDir, runUpOpts{
 				planName:             "prepare",
 				force:                force,

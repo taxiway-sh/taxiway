@@ -105,22 +105,87 @@ func TestLabThatLostItsRefStillClashes(t *testing.T) {
 	require.ErrorContains(t, err, `lab "my_lab" would share its gateway`)
 }
 
+func writeLabFile(t *testing.T, state *RootState, parts ...string) {
+	t.Helper()
+	path := filepath.Join(append([]string{config.StateDir(state.Flags.StateDir, state.RepoDir)}, parts...)...)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte("x"), 0o644))
+}
+
+// "up" creates empty directories under the name it is given, so an empty
+// directory says nothing about the name at creation.
 func TestLabRenamedByItsPrefixGetsItsNameBack(t *testing.T) {
-	_, state, _, _, _ := buildAliasTestRoot(t)
-	createNamedLab(t, state, "taxiway-demo")
-	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	for _, tc := range []struct {
+		name  string
+		files [][]string
+		want  string
+	}{
+		{"no files", nil, "taxiway-demo"},
+		{"files under the recorded name", [][]string{{"taxiway-demo", "git", "pushed"}}, "taxiway-demo"},
+		{"repository under the short name", [][]string{{"demo", "git", "pushed"}}, "demo"},
+		{"recording under the short name", [][]string{{"demo", "recordings", "one.cast"}}, "demo"},
+		{"files under both names", [][]string{{"demo", "git", "pushed"}, {"taxiway-demo", "recordings", "one.cast"}}, "taxiway-demo"},
+	} {
+		for _, typed := range []string{"demo", "taxiway-demo"} {
+			t.Run(tc.name+", up "+typed, func(t *testing.T) {
+				_, state, _, _, _ := buildAliasTestRoot(t)
+				createNamedLab(t, state, "taxiway-demo")
+				stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+				for _, dir := range []string{"demo", "taxiway-demo"} {
+					require.NoError(t, os.MkdirAll(filepath.Join(stateDir, dir, "git"), 0o755))
+					require.NoError(t, os.MkdirAll(filepath.Join(stateDir, dir, "recordings"), 0o755))
+				}
+				for _, file := range tc.files {
+					writeLabFile(t, state, file...)
+				}
 
-	// Created under this name: its directories are in taxiway-demo.
-	require.NoError(t, os.MkdirAll(filepath.Join(stateDir, "taxiway-demo", "git"), 0o755))
-	ref, err := labRefToCreate(context.Background(), state, "demo", "codex")
-	require.NoError(t, err)
-	require.Equal(t, "taxiway-demo", ref.Lab)
+				ref, err := labRefToCreate(context.Background(), state, typed, "codex")
 
-	// Created as demo, then renamed.
-	require.NoError(t, os.MkdirAll(filepath.Join(stateDir, "demo", "git"), 0o755))
-	ref, err = labRefToCreate(context.Background(), state, "taxiway-demo", "codex")
-	require.NoError(t, err)
-	require.Equal(t, "demo", ref.Lab)
+				require.NoError(t, err)
+				require.Equal(t, tc.want, ref.Lab)
+			})
+		}
+	}
+}
+
+// Without a repository, a setting or a profile, nothing else writes ref.json.
+func TestRestoredNameIsTheOneThatRmUses(t *testing.T) {
+	for _, command := range [][]string{
+		{"up", "demo", "--type", "gastown", "--prepare-only"},
+		{"prepare", "taxiway-demo", "--type", "gastown"},
+		{"create", "demo", "--type", "gastown"},
+	} {
+		t.Run(command[0], func(t *testing.T) {
+			root, state, _, stdout, stderr := buildUpTestRoot(t)
+			ctx := context.Background()
+			id := idName("demo")
+			require.NoError(t, state.Driver.Create(ctx, id, driver.CreateOptions{}))
+			require.NoError(t, state.Driver.WriteLabRef(ctx, id, config.LabRef{Lab: "taxiway-demo", Orch: "gastown", Driver: "mock"}))
+			writeLabFile(t, state, "demo", "git", "pushed")
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, command...)
+			require.NoError(t, err)
+
+			stored, ok, err := state.Driver.ReadLabRef(ctx, id)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, "demo", stored.Lab)
+			require.Equal(t, "gastown", stored.Orch)
+
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			require.NoError(t, phases.Mark(stateDir, id, phases.PhaseGateway))
+			var stopped string
+			previous := stopLabLiteLLMSidecarForRm
+			t.Cleanup(func() { stopLabLiteLLMSidecarForRm = previous })
+			stopLabLiteLLMSidecarForRm = func(_ context.Context, _ *RootState, ref config.LabRef) error {
+				stopped = ref.Lab
+				return nil
+			}
+			_, _, err = execUpRoot(t, root, stdout, stderr, "rm", "demo", "--yes")
+			require.NoError(t, err)
+			require.Equal(t, "demo", stopped)
+		})
+	}
 }
 
 func TestRecordingsAreFoundByThePrefixedName(t *testing.T) {
