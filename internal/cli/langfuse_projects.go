@@ -238,20 +238,30 @@ func runLangfuseProjectProvisionSQL(runtime observabilityRuntime, sql string) (s
 	return projectID, nil
 }
 
+// removeLabLangfuseProject deletes the lab's traces, then its project. The project
+// is found by the lab's name and goes last: a removal that failed halfway, even
+// one that deleted the gateway's files, finds it again.
 func removeLabLangfuseProject(state *RootState, stateDir string, ref config.LabRef) error {
 	values, err := readLabGatewayEnv(stateDir, ref)
 	if err != nil {
 		return err
 	}
-	if values[labLangfuseProjectIDEnv] == "" && values[labLangfuseProjectPublicKeyEnv] == "" && values[labLangfuseProjectSecretKeyEnv] == "" {
-		return nil
-	}
 	runtime := state.observabilityRuntime()
-	sql, err := langfuseProjectRemovalSQL(ref.Lab)
+	if values[labLangfuseProjectIDEnv] == "" && values[labLangfuseProjectPublicKeyEnv] == "" && values[labLangfuseProjectSecretKeyEnv] == "" {
+		// Nothing says that the lab has a project, so Langfuse is not required.
+		if !fileExists(observabilityEnvPath(state)) {
+			return nil
+		}
+		if containerState(runtime.PostgresContainer()) != "running" {
+			fmt.Fprintf(os.Stderr, "Warning: Langfuse is not running; if it has traces of lab %q, they stay.\n", ref.Lab)
+			return nil
+		}
+	}
+	sql, err := langfuseProjectLookupSQL(ref.Lab)
 	if err != nil {
 		return err
 	}
-	projectIDs, err := runLangfuseProjectRemovalSQL(runtime, sql)
+	projectIDs, err := runLangfuseProjectIDsSQL(runtime, sql)
 	if err != nil {
 		return err
 	}
@@ -262,7 +272,22 @@ func removeLabLangfuseProject(state *RootState, stateDir string, ref config.LabR
 	if err != nil {
 		return err
 	}
-	return runLangfuseClickHouseProjectRemovalSQL(runtime, sql)
+	if err := runLangfuseClickHouseProjectRemovalSQL(runtime, sql); err != nil {
+		return err
+	}
+	sql, err = langfuseProjectRemovalSQL(ref.Lab)
+	if err != nil {
+		return err
+	}
+	_, err = runLangfuseProjectIDsSQL(runtime, sql)
+	return err
+}
+
+func langfuseProjectLookupSQL(labName string) (string, error) {
+	if labName == "" {
+		return "", fmt.Errorf("Langfuse project lab name is missing")
+	}
+	return fmt.Sprintf("select id from projects where metadata->>'taxiway_lab' = %s;\n", sqlLiteral(labName)), nil
 }
 
 func langfuseProjectRemovalSQL(labName string) (string, error) {
@@ -281,7 +306,8 @@ returning id;
 	return "", fmt.Errorf("Langfuse project lab name is missing")
 }
 
-func runLangfuseProjectRemovalSQL(runtime observabilityRuntime, sql string) ([]string, error) {
+// runLangfuseProjectIDsSQL runs a statement that returns project IDs.
+func runLangfuseProjectIDsSQL(runtime observabilityRuntime, sql string) ([]string, error) {
 	cmd := exec.Command(
 		"docker",
 		"exec",

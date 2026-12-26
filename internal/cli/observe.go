@@ -1349,7 +1349,11 @@ func (scope destroyScope) print(w io.Writer) {
 		fmt.Fprintf(w, "  %s\n", dir)
 	}
 	if len(scope.kept) > 0 {
-		fmt.Fprintf(w, "Kept in %s, because they are not labs: %s\n", scope.labStateDir, strings.Join(scope.kept, ", "))
+		kept := make([]string, len(scope.kept))
+		for i, name := range scope.kept {
+			kept[i] = fmt.Sprintf("%q", name)
+		}
+		fmt.Fprintf(w, "Kept in %s, because they are not labs: %s\n", scope.labStateDir, strings.Join(kept, ", "))
 	}
 	fmt.Fprintln(w)
 }

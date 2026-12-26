@@ -48,7 +48,7 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 	require.DirExists(t, filepath.Join(labStateDir, "demo"))
 	for _, text := range []string{"Labs to delete: taxiway-demo", labDeletionScope, filepath.Join(labStateDir, "demo") + "\n", filepath.Join(labStateDir, "taxiway-demo") + "\n",
 		filepath.Join(labStateDir, "unfinished") + "\n", proxyDir, observabilityDir,
-		"Kept in " + labStateDir + ", because they are not labs: api, notes, project, report.pdf, site\n",
+		"Kept in " + labStateDir + ", because they are not labs: \"api\", \"notes\", \"project\", \"report.pdf\", \"site\"\n",
 	} {
 		require.Contains(t, stdout.String(), text)
 	}
@@ -143,6 +143,33 @@ func TestRmDeletesTheDirectoryOfTheFullName(t *testing.T) {
 	require.NoError(t, err)
 	require.NoDirExists(t, filepath.Join(stateDir, "taxiway-gastown"))
 	require.DirExists(t, filepath.Join(stateDir, "taxiway-other"))
+}
+
+func TestRmKeepsForeignFilesNextToTheLab(t *testing.T) {
+	stateDir := t.TempDir()
+	require.NoError(t, config.WriteLabRef(stateDir, "demo", config.LabRef{Lab: "taxiway-demo", Orch: "codex", Driver: "docker"}))
+	foreign := filepath.Join(stateDir, "taxiway-demo", "notes.txt")
+	require.NoError(t, os.MkdirAll(filepath.Join(stateDir, "taxiway-demo", "recordings"), 0o755))
+	require.NoError(t, os.WriteFile(foreign, []byte("x"), 0o644))
+
+	require.NoError(t, config.RemoveLabState(stateDir, "taxiway-demo"))
+
+	require.FileExists(t, foreign)
+	require.NoDirExists(t, filepath.Join(stateDir, "taxiway-demo", "recordings"))
+	require.NoDirExists(t, filepath.Join(stateDir, "demo"))
+}
+
+func TestRemovalOfALinkedLabDirectoryKeepsItsTarget(t *testing.T) {
+	stateDir, target := t.TempDir(), t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(target, "work"), []byte("x"), 0o644))
+	link := filepath.Join(stateDir, "demo")
+	require.NoError(t, os.Symlink(target, link))
+
+	require.NoError(t, config.RemoveLabState(stateDir, "demo"))
+
+	require.FileExists(t, filepath.Join(target, "work"))
+	_, err := os.Lstat(link)
+	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
 func TestRmSaysWhatItDeletesBeforeAsking(t *testing.T) {

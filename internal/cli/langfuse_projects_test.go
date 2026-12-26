@@ -1,10 +1,14 @@
 package cli
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/taxiway-sh/taxiway/internal/config"
 )
 
 func TestLangfuseFastHashMatchesLangfuseAlgorithm(t *testing.T) {
@@ -72,6 +76,64 @@ func TestLangfuseClickHouseRemovalSQLDeletesKnownProjectTables(t *testing.T) {
 	assert.Contains(t, sql, `ALTER TABLE observations DELETE WHERE project_id IN ('project-1', 'project-2')`)
 	assert.Contains(t, sql, `ALTER TABLE project_environments DELETE WHERE project_id IN ('project-1', 'project-2')`)
 	assert.NotContains(t, sql, `analytics_traces`)
+}
+
+// ClickHouse fails once: the second removal must still find the traces.
+func TestLabTracesAreDeletedByTheNextRemovalAfterAFailure(t *testing.T) {
+	for _, gatewayFiles := range []bool{true, false} {
+		t.Run(fmt.Sprintf("gateway files %v", gatewayFiles), func(t *testing.T) {
+			tmp := t.TempDir()
+			t.Setenv("TAXIWAY_CONTEXT", "dev")
+			t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
+			t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
+			t.Setenv("FAKE_DIR", tmp)
+			// Shell builtins only: the fake is alone in PATH.
+			writeFakeDocker(t, `#!/bin/sh
+case "$*" in
+  inspect*) echo running ;;
+  *psql*)
+    sql=
+    while IFS= read -r line; do sql="$sql$line"; done
+    [ -e "$FAKE_DIR/project-deleted" ] || echo project-1
+    case "$sql" in *"delete from projects"*) : > "$FAKE_DIR/project-deleted" ;; esac ;;
+  *clickhouse-client*)
+    while read -r _; do :; done
+    [ -e "$FAKE_DIR/clickhouse-up" ] || exit 1
+    : > "$FAKE_DIR/traces-deleted" ;;
+esac
+`)
+			state := &RootState{RepoDir: tmp}
+			require.NoError(t, writeEnvValues(observabilityEnvPath(state), map[string]string{"LANGFUSE_SALT": "salt"}))
+			ref := config.LabRef{Lab: "demo", Orch: "codex", Driver: "docker"}
+			stateDir := filepath.Join(tmp, "labs")
+			if gatewayFiles {
+				require.NoError(t, writeLabGatewayEnv(stateDir, ref, map[string]string{labLangfuseProjectIDEnv: "project-1"}))
+			}
+
+			require.ErrorContains(t, removeLabLangfuseProject(state, stateDir, ref), "ClickHouse")
+			require.NoFileExists(t, filepath.Join(tmp, "project-deleted"))
+
+			require.NoError(t, os.WriteFile(filepath.Join(tmp, "clickhouse-up"), nil, 0o644))
+			require.NoError(t, removeLabLangfuseProject(state, stateDir, ref))
+			require.FileExists(t, filepath.Join(tmp, "traces-deleted"))
+			require.FileExists(t, filepath.Join(tmp, "project-deleted"))
+		})
+	}
+}
+
+func TestLabWithoutTracesNeedsNoLangfuse(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TAXIWAY_CONTEXT", "dev")
+	t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
+	t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
+	writeFakeDocker(t, "#!/bin/sh\nexit 1\n")
+	state := &RootState{RepoDir: tmp}
+	ref := config.LabRef{Lab: "demo", Orch: "codex", Driver: "docker"}
+
+	require.NoError(t, removeLabLangfuseProject(state, tmp, ref), "never installed")
+
+	require.NoError(t, writeEnvValues(observabilityEnvPath(state), map[string]string{"LANGFUSE_SALT": "salt"}))
+	require.NoError(t, removeLabLangfuseProject(state, tmp, ref), "stopped")
 }
 
 func TestLangfuseProjectRemovalSQLRejectsMissingLabName(t *testing.T) {

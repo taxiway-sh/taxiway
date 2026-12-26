@@ -72,8 +72,9 @@ func WriteLabRef(stateDir, id string, ref LabRef) error {
 
 // RemoveLabState deletes what stateDir holds for id: its directory and, for a lab
 // named "taxiway-<name>", the one that has its Git repository and recordings under
-// the full name. ref.json and created_at go last: they keep the lab listed, and
-// its removal possible again, while anything else could not be deleted.
+// the full name. That one keeps any file that is not Taxiway's. ref.json and
+// created_at go last: they keep the lab listed, and its removal possible again,
+// while anything else could not be deleted.
 func RemoveLabState(stateDir, id string) error {
 	key := LabDirOf(id)
 	dir := filepath.Join(stateDir, key)
@@ -88,8 +89,17 @@ func RemoveLabState(stateDir, id string) error {
 		// With a ref.json of its own, it is another lab's directory.
 		_, refErr := os.Lstat(filepath.Join(fullNameDir, "ref.json"))
 		if err == nil && info.IsDir() && os.IsNotExist(refErr) {
-			errs = append(errs, os.RemoveAll(fullNameDir))
+			for _, name := range []string{"git", "recordings"} {
+				errs = append(errs, os.RemoveAll(filepath.Join(fullNameDir, name)))
+			}
+			if err := os.Remove(fullNameDir); err != nil && !errors.Is(err, os.ErrExist) {
+				errs = append(errs, err)
+			}
 		}
+	}
+	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
+		// A symbolic link: what it leads to is not Taxiway's to delete.
+		return errors.Join(append(errs, os.Remove(dir))...)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {
