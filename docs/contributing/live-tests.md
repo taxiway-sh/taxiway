@@ -89,10 +89,12 @@ The helper does not synchronize subsequent refreshes between running labs.
 Codex works differently: Taxiway prepares ChatGPT authentication in the
 gateway from the existing host Codex login. Run `taxiway credentials codex`
 once in each dev/e2e context before creating a Codex lab: `taxiway up` does not
-prepare it, and without it the lab's LiteLLM gateway waits for a device login
-until the `gateway` phase times out (tracked in #6). Do not copy Claude
-credentials or host Codex auth files into Codex clients. API-key mode also uses
-gateway credentials and is not handled by the Claude OAuth-copy helper.
+prepare it, and without it stops at the `gateway` phase before starting the
+sidecar. With a prepared file that is no longer usable, the lab's LiteLLM
+gateway waits for a device login until that phase times out (tracked in #6). Do
+not copy Claude credentials or host Codex auth files into Codex clients.
+API-key mode also uses gateway credentials and is not handled by the Claude
+OAuth-copy helper.
 
 ## When authentication fails
 
