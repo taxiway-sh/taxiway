@@ -27,6 +27,9 @@ jobs:
       - name: Test scripts
         run: make test-scripts
 
+      - name: Test the installer as root
+        run: sudo bash tests/scripts/test_standalone_install.sh
+
       - name: Lint (gofmt)
         run: |
           out=$(find . -name '*.go' -not -path './vendor/*' -not -name 'provision.go' | xargs gofmt -l)
