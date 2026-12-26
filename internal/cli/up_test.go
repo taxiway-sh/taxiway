@@ -165,7 +165,7 @@ func installFakeWorkspaceGit(t *testing.T, commands *[]string) {
 	}
 	runInWorkspaceLab = func(_ context.Context, _ *RootState, _ config.LabRef, argv ...string) (string, error) {
 		record("lab", argv)
-		return "", nil
+		return "taxiway-mirror=absent\n", nil
 	}
 }
 

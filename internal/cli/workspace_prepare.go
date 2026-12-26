@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
@@ -82,7 +83,11 @@ func prepareWorkspaceRepository(ctx context.Context, state *RootState, ref *conf
 		}
 	}
 
-	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	// Git runs in another directory than the caller's.
+	stateDir, err := filepath.Abs(config.StateDir(state.Flags.StateDir, state.RepoDir))
+	if err != nil {
+		return err
+	}
 	source := hostWorkspaceSourcePath(stateDir, *ref)
 	if err := fetchWorkspaceSource(ctx, source, *ref.Workspace); err != nil {
 		return fmt.Errorf("fetch workspace source: %w", err)
@@ -171,6 +176,7 @@ func updateWorkspaceMirror(ctx context.Context, state *RootState, ref config.Lab
 	mirror := workspaceBareRepoPath(ref)
 	partial := mirror + ".partial"
 	bundle := strings.TrimSuffix(source, ".git") + ".bundle"
+	labCopy := path.Join(LabWorkRoot, "taxiway-"+filepath.Base(source))
 	labBundle := path.Join(LabWorkRoot, "taxiway-"+filepath.Base(bundle))
 	lab := func(argv ...string) (string, error) { return runInWorkspaceLab(ctx, state, ref, argv...) }
 	git := func(repo string, args ...string) error {
@@ -180,7 +186,7 @@ func updateWorkspaceMirror(ctx context.Context, state *RootState, ref config.Lab
 
 	// An interrupted run may have left its files.
 	clean := func(ctx context.Context) error {
-		_, labErr := runInWorkspaceLab(ctx, state, ref, "rm", "-rf", labBundle, partial)
+		_, labErr := runInWorkspaceLab(ctx, state, ref, "rm", "-rf", labBundle, labCopy, partial)
 		return errors.Join(labErr, os.RemoveAll(bundle), os.RemoveAll(bundle+".lock"))
 	}
 	if err := clean(ctx); err != nil {
@@ -188,16 +194,21 @@ func updateWorkspaceMirror(ctx context.Context, state *RootState, ref config.Lab
 	}
 	defer func() { _ = clean(context.WithoutCancel(ctx)) }()
 
-	// A host running as another user may have created the mirror.
-	exists, err := lab("sh", "-c", `
-if [ ! -d "$1/objects" ]; then echo no; exit; fi
-writable() { probe="$(mktemp "$1/.taxiway-XXXXXX")" && rm -f "$probe"; }
-writable "$1" 2>/dev/null || { sudo chown -R "$(id -u):$(id -g)" "$1"; writable "$1"; } || exit 1
-echo yes`, "sh", mirror)
+	// A host running as another user may have created the mirror or its directory.
+	answer, err := lab("sh", "-c", `
+writable() { [ ! -e "$1" ] || { probe="$(mktemp "$1/.taxiway-XXXXXX")" && rm -f "$probe"; }; }
+all_writable() { writable "$1" && writable "$2"; }
+all_writable "$1" "$2" 2>/dev/null || { sudo chown -R "$(id -u):$(id -g)" "$1"; all_writable "$1" "$2"; } || exit 1
+if [ -d "$2/objects" ]; then echo taxiway-mirror=present; else echo taxiway-mirror=absent; fi`, "sh", path.Dir(mirror), mirror)
 	if err != nil {
 		return err
 	}
-	hasMirror := strings.TrimSpace(exists) == "yes"
+	// On Lima, the lab user's profile may print lines of its own.
+	lines := strings.Split(answer, "\n")
+	hasMirror := slices.Contains(lines, "taxiway-mirror=present")
+	if !hasMirror && !slices.Contains(lines, "taxiway-mirror=absent") {
+		return fmt.Errorf("unexpected answer from the lab about %s", mirror)
+	}
 
 	var commit string
 	branch, err := runWorkspaceGit(ctx, filepath.Dir(source), source, "symbolic-ref", "--quiet", "HEAD")
@@ -238,28 +249,34 @@ echo yes`, "sh", mirror)
 		return err
 	}
 
+	// An existing mirror fetches from a repository rather than from the bundle,
+	// whose whole pack it would keep at each refresh.
+	staged := partial
 	if hasMirror {
-		fetch := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--prune", labBundle, "+refs/*:refs/*"}
-		if commit != "" {
-			fetch = append(fetch, "HEAD")
-		}
-		if err := git(mirror, fetch...); err != nil {
-			return err
-		}
-		return git(mirror, setHead...)
+		staged = labCopy
 	}
-	if _, err := lab("git", "-c", "clone.defaultRemoteName=origin", "clone", "--quiet", "--mirror", labBundle, partial); err != nil {
+	if _, err := lab("git", "-c", "clone.defaultRemoteName=origin", "clone", "--quiet", "--mirror", labBundle, staged); err != nil {
 		return err
 	}
-	// The bundle is removed below.
-	if err := git(partial, "config", "--remove-section", "remote.origin"); err != nil {
+	// The bundle is removed on return.
+	if err := git(staged, "config", "--remove-section", "remote.origin"); err != nil {
 		return err
 	}
-	if err := git(partial, setHead...); err != nil {
+	if err := git(staged, setHead...); err != nil {
 		return err
 	}
-	_, err = lab("sh", "-c", `[ ! -d "$2" ] || rmdir "$2"; [ ! -e "$2" ] && mv "$1" "$2"`, "sh", partial, mirror)
-	return err
+	if !hasMirror {
+		_, err := lab("sh", "-c", `[ ! -d "$2" ] || rmdir "$2"; [ ! -e "$2" ] && mv "$1" "$2"`, "sh", staged, mirror)
+		return err
+	}
+	fetch := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--prune", staged, "+refs/*:refs/*"}
+	if commit != "" {
+		fetch = append(fetch, "HEAD")
+	}
+	if err := git(mirror, fetch...); err != nil {
+		return err
+	}
+	return git(mirror, setHead...)
 }
 
 var workspaceURLCredentials = regexp.MustCompile(`(https?://)[^/@\s]+@`)
@@ -284,12 +301,23 @@ func runWorkspaceGitCommand(ctx context.Context, dir, repo string, args ...strin
 	return stdout.String(), nil
 }
 
+// labOutput keeps what a lab prints, which the lab chooses, up to a limit.
+type labOutput struct{ strings.Builder }
+
+func (o *labOutput) Write(p []byte) (int, error) {
+	const limit = 16 << 20
+	if o.Len()+len(p) > limit {
+		return 0, fmt.Errorf("the lab printed more than %d bytes", limit)
+	}
+	return o.Builder.Write(p)
+}
+
 func runInWorkspaceLabCommand(ctx context.Context, state *RootState, ref config.LabRef, argv ...string) (string, error) {
 	d, err := driverForRef(state, ref)
 	if err != nil {
 		return "", err
 	}
-	var stdout, stderr strings.Builder
+	var stdout, stderr labOutput
 	res, err := d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{Workdir: "/lab", Argv: argv, Stdout: &stdout, Stderr: &stderr})
 	if err != nil {
 		return "", fmt.Errorf("%v: %w", argv, err)

@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -162,7 +164,7 @@ func TestWorkspaceHostGitIgnoresWhatTheLabWrites(t *testing.T) {
 	})
 	t.Run("link", func(t *testing.T) {
 		// In a real lab the link leads to a path of the lab. The mock has only one
-		// filesystem, so the lab side is stopped: the host must not touch it either.
+		// filesystem, so the lab's own update of the mirror is left out.
 		r := newWorkspaceRemotes(t, "main")
 		commitFile(t, r.source, "first")
 		r.prepare(t)
@@ -171,8 +173,12 @@ func TestWorkspaceHostGitIgnoresWhatTheLabWrites(t *testing.T) {
 		gitOutput(t, r.source, "--git-dir="+other, "update-ref", "refs/heads/only-here", "main")
 		require.NoError(t, os.RemoveAll(r.mirror))
 		require.NoError(t, os.Symlink(other, r.mirror))
-		r.mock.ExecResponder = func(string, driver.ExecRequest) driver.MockExecResponse {
-			return driver.MockExecResponse{ExitCode: 1}
+		respond := r.mock.ExecResponder
+		r.mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
+			if strings.Contains(strings.Join(req.Argv, " "), "+refs/*:refs/*") {
+				return driver.MockExecResponse{ExitCode: 1}
+			}
+			return respond(id, req)
 		}
 
 		require.Error(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref))
@@ -183,16 +189,22 @@ func TestWorkspaceHostGitIgnoresWhatTheLabWrites(t *testing.T) {
 		r := newWorkspaceRemotes(t, "main")
 		commitFile(t, r.source, "first")
 		r.prepare(t)
-		marker := filepath.Join(t.TempDir(), "marker")
-		helper := filepath.Join(r.mirror, "helper")
-		write(t, helper, script(marker, `exec git-upload-pack "$@"`))
-		gitOutput(t, r.source, "--git-dir="+r.mirror, "config", "remote."+r.source+".uploadpack", helper)
-		gitOutput(t, r.source, "--git-dir="+r.mirror, "config", "url."+filepath.Dir(r.source)+"/other.insteadOf", r.source)
+		runGit := runWorkspaceGit
+		t.Cleanup(func() { runWorkspaceGit = runGit })
+		calls := 0
+		runWorkspaceGit = func(ctx context.Context, dir, repo string, args ...string) (string, error) {
+			calls++
+			require.Equal(t, filepath.Dir(r.host), dir, "git %v", args)
+			if args[0] != "clone" {
+				require.Equal(t, r.host, repo, "git %v", args)
+			}
+			return runGit(ctx, dir, repo, args...)
+		}
 		t.Chdir(r.mirror)
 		r.prepare(t)
 		require.NoError(t, os.RemoveAll(r.host))
 		r.prepare(t)
-		require.NoFileExists(t, marker)
+		require.NotZero(t, calls)
 	})
 }
 
@@ -224,6 +236,55 @@ func TestWorkspaceMirrorFollowsTheSource(t *testing.T) {
 	require.Equal(t, rewritten, r.mirrorRef(t, "refs/heads/trunk"))
 	require.Empty(t, r.mirrorRef(t, "refs/heads/old"))
 	require.Equal(t, "refs/heads/trunk", gitOutput(t, r.source, "--git-dir="+r.mirror, "symbolic-ref", "HEAD"))
+}
+
+func TestWorkspaceMirrorKeepsOneCopyOfTheSource(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	// Keep every received pack, and never repack.
+	gitOutput(t, r.source, "config", "--global", "transfer.unpackLimit", "1")
+	gitOutput(t, r.source, "config", "--global", "gc.auto", "0")
+	gitOutput(t, r.source, "config", "--global", "maintenance.auto", "false")
+	commitFile(t, r.source, "first")
+	r.prepare(t)
+	for _, name := range []string{"second", "third"} {
+		commitFile(t, r.source, name)
+		r.prepare(t)
+	}
+	objects := len(strings.Split(gitOutput(t, r.source, "rev-list", "--all", "--objects"), "\n"))
+	require.Contains(t, gitOutput(t, r.source, "--git-dir="+r.mirror, "count-objects", "-v"), fmt.Sprintf("in-pack: %d\n", objects))
+}
+
+func TestWorkspacePreparationWithARelativeStateDir(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	first := commitFile(t, r.source, "first")
+	t.Chdir(filepath.Dir(r.state.Flags.StateDir))
+	r.state.Flags.StateDir = filepath.Base(r.state.Flags.StateDir)
+	r.prepare(t)
+	r.requireNoBundle(t)
+	require.Equal(t, first, r.mirrorRef(t, "refs/heads/main"))
+}
+
+func TestWorkspaceLabAnswers(t *testing.T) {
+	r := newWorkspaceRemotes(t, "")
+	first := commitFile(t, r.source, "first")
+	respond := r.mock.ExecResponder
+	r.mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
+		response := respond(id, req)
+		response.Stdout = "a line of the profile\n" + response.Stdout
+		return response
+	}
+	r.prepare(t)
+	r.prepare(t)
+	require.Equal(t, first, r.mirrorRef(t, "refs/heads/main"))
+
+	r.mock.ExecResponder = func(string, driver.ExecRequest) driver.MockExecResponse {
+		return driver.MockExecResponse{Stdout: "something else\n"}
+	}
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "unexpected answer")
+
+	var output labOutput
+	_, err := output.Write(make([]byte, 17<<20))
+	require.Error(t, err)
 }
 
 func TestWorkspaceMirrorHasTheRequestedRef(t *testing.T) {
@@ -353,7 +414,7 @@ func TestWorkspacePreparationReplacesFilesOfAnInterruptedRun(t *testing.T) {
 	for _, dir := range []string{r.host + ".partial", r.mirror + ".partial"} {
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "objects"), 0o755))
 	}
-	for _, file := range []string{strings.TrimSuffix(r.host, ".git") + ".bundle.lock", filepath.Join(r.labWork, "taxiway-proj.bundle")} {
+	for _, file := range []string{strings.TrimSuffix(r.host, ".git") + ".bundle.lock", filepath.Join(r.labWork, "taxiway-proj.bundle"), filepath.Join(r.labWork, "taxiway-proj.git")} {
 		require.NoError(t, os.WriteFile(file, []byte("cut short"), 0o600))
 	}
 	r.prepare(t)
