@@ -153,7 +153,7 @@ claude_env = {
     "ENABLE_TOOL_SEARCH": os.environ["ENABLE_TOOL_SEARCH"],
     "ENABLE_CLAUDEAI_MCP_SERVERS": os.environ["ENABLE_CLAUDEAI_MCP_SERVERS"],
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": os.environ.get("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-    # The Gas Town pack pinned by Gas City 1.5.0 sends wheel-up to tmux copy
+    # The Gas Town pack pinned by Gas City 1.5.3 sends wheel-up to tmux copy
     # mode even over fullscreen apps, whose history is then empty. Keep the
     # classic renderer until a release ships gastownhall/gascity-packs#205
     # (tracked in #260).
@@ -171,7 +171,7 @@ lines = [
     "[upstreams.taxiway-litellm]",
     'description = "Taxiway LiteLLM gateway"',
     f"base_url = {literal('base_url', os.environ['TAXIWAY_LITELLM_BASE_URL'].rstrip('/'))}",
-    # Gas City 1.5.0 drops the builtin claude upstream_env binding for
+    # Gas City 1.5.3 drops the builtin claude upstream_env binding for
     # base = "builtin:claude" providers; name the variables explicitly until a
     # release with gastownhall/gascity#5985 is pinned (tracked in #178).
     'base_url_env = "ANTHROPIC_BASE_URL"',
