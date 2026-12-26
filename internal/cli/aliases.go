@@ -222,6 +222,20 @@ To run the start phase again without deleting anything:
 			if err != nil {
 				return err
 			}
+			if force && yes {
+				// A script that cannot run deletes nothing: keep the markers.
+				d, err := driverForRef(state, ref)
+				if err != nil {
+					return err
+				}
+				running, err := d.Running(ctx, id)
+				if err != nil {
+					return err
+				}
+				if !running {
+					return fmt.Errorf("lab %q is not running, so nothing was deleted; run `taxiway up %s`, then this command again", ref.Lab, ref.Lab)
+				}
+			}
 			if force {
 				env["TAXIWAY_FORCE"] = "true"
 				env["TAXIWAY_FORCE_CONFIRMED"] = strconv.FormatBool(yes)
@@ -234,12 +248,11 @@ To run the start phase again without deleting anything:
 			if err != nil {
 				return err
 			}
-			dropsWorkspace := manifest != nil && manifest.ForceDropsWorkspace
 			if force && yes {
 				// If this command fails, the next "taxiway up" must not find
 				// done what the deletion undid.
 				undone := []phases.Phase{phases.PhaseStart}
-				if dropsWorkspace {
+				if manifest != nil && manifest.ForceDropsWorkspace {
 					undone = append(undone, phases.PhaseWorkspace)
 				}
 				for _, phase := range undone {
@@ -250,12 +263,6 @@ To run the start phase again without deleting anything:
 			}
 			if err := execScriptWithRef(ctx, state, ref, script, env); err != nil {
 				return err
-			}
-			if dropsWorkspace && workspaceConfigured(ref) && !phases.Done(stateDir, id, phases.PhaseWorkspace) {
-				// Start has to run again once the repository is back, so "taxiway
-				// up" must not find it done.
-				fmt.Fprintf(cmd.ErrOrStderr(), "The repository is not in this lab yet.\nWork that was pushed only to the lab's repository is replaced by the next `taxiway up`: fetch it first.\nTo add it and finish the start, run: taxiway up %s\n", ref.Lab)
-				return phases.Clear(stateDir, id, phases.PhaseStart)
 			}
 			return markPhase(state, stateDir, id, phases.PhaseStart)
 		},
@@ -341,6 +348,10 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 				return nil
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			// Only start runs the crew or the agents on what this phase adds.
+			if err := phases.Clear(stateDir, id, phases.PhaseStart); err != nil {
+				return err
+			}
 			if err := runPhase(ctx, state, ref, phases.PhaseWorkspace); err != nil {
 				return err
 			}

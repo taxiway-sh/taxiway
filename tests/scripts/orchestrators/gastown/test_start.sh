@@ -299,9 +299,13 @@ force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan)"
 _assert_contains "the plan names the repository with work" "$force_output" "$force_hq/demo_rig/crew/demo_crew:"
 _assert_contains "the plan says that --yes is needed" "$force_output" "Without --yes, nothing is deleted"
 _assert_contains "the plan names the work pushed only to the lab's repository" "$force_output" "pushed only to the lab's repository"
+_assert_not_contains "the plan of a refused command announces no new HQ" "$force_output" "Initializing Gas Town HQ"
+force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE_CONFIRMED=true)"
+_assert_contains "the plan of a confirmed command announces the new HQ" "$force_output" "Initializing Gas Town HQ"
 force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_RIG_NAME=)"
 _assert_not_contains "a lab without a repository has no such work" "$force_output" "pushed only to the lab's repository"
 
+pushed_work="replaced by the next full taxiway up: fetch it first"
 # _expect_kept <name> <message> <env...>: the confirmed command fails and the HQ
 # is where it was, with its content.
 _expect_kept() {
@@ -322,6 +326,8 @@ _expect_kept() {
 }
 
 _expect_kept "keeps the HQ when its services do not stop" "could not stop the Gas Town services" GT_DOWN_STATUS=1
+_assert_contains "starts the kept HQ without copying the repository again" "$force_output" "taxiway up demo --from start"
+_assert_contains "warns about the next full up" "$force_output" "$pushed_work"
 _assert_not_contains "installs nothing while services run" "$(cat "$tmp/force-gt.log")" "gt install"
 
 python3 -c 'import socket, sys, time
@@ -338,6 +344,7 @@ kill "$listener"
 wait "$listener" 2>/dev/null || true
 
 _expect_kept "puts the HQ back when the new one cannot be created" "the previous HQ is back" GT_INSTALL_STATUS=1
+_assert_contains "starts the restored HQ without copying the repository again" "$force_output" "taxiway up demo --from start"
 if [[ ! -e "$force_hq.previous" ]]; then _pass "leaves no copy behind"; else _fail "leaves no copy behind"; fi
 
 _expect_kept "puts the HQ back when the creation is interrupted" "the previous HQ is back" GT_INSTALL_INTERRUPTED=1

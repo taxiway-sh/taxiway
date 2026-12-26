@@ -39,7 +39,7 @@ GASTOWN_LITELLM_AGENT="claude-code-litellm"
 GASTOWN_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
 TAXIWAY_LITELLM_BASE_URL="${TAXIWAY_LITELLM_BASE_URL:-http://${TAXIWAY_LAB:-lab}.litellm.internal:4000}"
 
-PUSHED_WORK_NOTICE="Work that was pushed only to the lab's repository is replaced by the next taxiway up: fetch it first."
+PUSHED_WORK_NOTICE="Work that was pushed only to the lab's repository is replaced by the next full taxiway up: fetch it first."
 
 confirm_reinitialize() {
     if [[ -n "${TAXIWAY_RIG_NAME:-}" && -d "$HQ_DIR" && -n "$(ls -A "$HQ_DIR")" ]]; then
@@ -60,6 +60,9 @@ if taxiway_is_plan; then
         log "Removing the Gas Town HQ at $HQ_DIR when there is one"
         if taxiway_can_inspect; then
             confirm_reinitialize
+            if taxiway_reinitialize_refused "$HQ_DIR"; then
+                exit 0
+            fi
         else
             taxiway_plan_detail "an existing HQ is deleted only with --yes"
             [[ -z "${TAXIWAY_RIG_NAME:-}" ]] || taxiway_plan_detail "$PUSHED_WORK_NOTICE"
@@ -348,7 +351,13 @@ set_hq_aside() {
 
 hq_kept() {
     printf '       The HQ at %s was not deleted, but some of its services may be stopped.\n' "$HQ_DIR" >&2
-    printf '       To start them again: taxiway up %s\n' "${TAXIWAY_LAB:-<lab>}" >&2
+    print_start_again
+}
+
+# The repository is still there, but the next full "up" copies it again.
+print_start_again() {
+    printf '       To start them again: taxiway up %s --from start\n' "${TAXIWAY_LAB:-<lab>}" >&2
+    [[ -z "${TAXIWAY_RIG_NAME:-}" ]] || printf '       %s\n' "$PUSHED_WORK_NOTICE" >&2
 }
 
 restore_hq() {
@@ -360,7 +369,8 @@ restore_hq() {
         # mv would move it inside a directory that still exists.
         if [[ ! -e "$HQ_DIR" ]] && mv "$HQ_DIR.previous" "$HQ_DIR"; then
             echo "ERROR: could not create a new HQ; the previous HQ is back at $HQ_DIR" >&2
-            printf '       Its services are stopped. To start them again: taxiway up %s\n' "${TAXIWAY_LAB:-<lab>}" >&2
+            echo "       Its services are stopped." >&2
+            print_start_again
         else
             echo "ERROR: could not create a new HQ; the previous HQ is at $HQ_DIR.previous" >&2
             gastown_print_restore "$HQ_DIR"

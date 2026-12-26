@@ -111,7 +111,9 @@ how to finish.
 The new HQ has no rig. With a repository, `taxiway up` adds it back and starts
 its crew. Work that was pushed only to the lab's repository is replaced by this
 `taxiway up`: fetch it first. The list above does not show it, because Git counts
-it as pushed.
+it as pushed. When the previous HQ was kept or came back, `taxiway up <lab>
+--from start` starts its services without copying the repository again; the next
+full `taxiway up` still does.
 
 ```bash
 taxiway up <lab>

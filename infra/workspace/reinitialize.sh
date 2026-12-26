@@ -105,3 +105,9 @@ taxiway_confirm_reinitialize() {
     } >&2
     return 1
 }
+
+# taxiway_reinitialize_refused <dir>: true when the command would stop because it
+# lacks --yes, so that a plan announces nothing after that.
+taxiway_reinitialize_refused() {
+    [[ "${TAXIWAY_FORCE_CONFIRMED:-false}" != "true" && -d "$1" && -n "$(ls -A "$1")" ]]
+}

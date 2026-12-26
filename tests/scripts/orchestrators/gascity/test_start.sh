@@ -370,6 +370,9 @@ fi
 _assert_contains "names the directory" "$out" "--force deletes the Gas City city at $city"
 _assert_contains "names the worktree with work" "$out" "$city/worktrees/demo: uncommitted files: 1, commits not pushed: 0, stashes: 0"
 _assert_contains "says how to confirm" "$out" "taxiway start demo --force --yes"
+out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
+_assert_contains "the plan says that --yes is needed" "$out" "Without --yes, nothing is deleted"
+_assert_not_contains "the plan of a refused command announces no new city" "$out" "Initializing Gas City city"
 _assert_not_contains "stops nothing before the confirmation" "$(cat "$tmp/gc.log")" "gc"
 
 out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=true)"

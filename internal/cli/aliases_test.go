@@ -787,6 +787,24 @@ func TestStart_ConfirmedForceRunsThePhasesAgain(t *testing.T) {
 	}
 }
 
+// The script cannot run in a stopped lab, so it deletes nothing.
+func TestStart_ConfirmedForceOnAStoppedLabKeepsThePhases(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	id := createAliasLab(t, state, "gastown")
+	require.NoError(t, os.WriteFile(filepath.Join(state.RepoDir, "orchestrators", "gastown", "manifest.yaml"), []byte("force_drops_workspace: true\n"), 0o644))
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	require.NoError(t, phases.Mark(stateDir, id, phases.PhaseWorkspace))
+	require.NoError(t, phases.Mark(stateDir, id, phases.PhaseStart))
+	require.NoError(t, mock.Stop(t.Context(), id))
+
+	_, _, err := execAlias(t, root, stdout, stderr, "start", "gastown", "--force", "--yes")
+
+	require.ErrorContains(t, err, "is not running, so nothing was deleted")
+	require.Empty(t, mock.ExecLog)
+	require.True(t, phases.Done(stateDir, id, phases.PhaseWorkspace))
+	require.True(t, phases.Done(stateDir, id, phases.PhaseStart))
+}
+
 // After a confirmed deletion the new HQ has no rig. "up" adds the repository, then
 // has to run start again: only that starts the crew.
 func TestUpAfterConfirmedForceStartsTheLabAgain(t *testing.T) {
@@ -798,6 +816,8 @@ func TestUpAfterConfirmedForceStartsTheLabAgain(t *testing.T) {
 	}{
 		{"with a repository", true, nil, []string{"workspace.sh", "start.sh"}},
 		{"with a repository, started once more", true, [][]string{{"start", "gastown", "--force=false", "--yes=false"}}, []string{"workspace.sh", "start.sh"}},
+		{"with a repository, start phase run once more", true, [][]string{{"up", "gastown", "--from", "start", "--force"}}, []string{"workspace.sh", "start.sh"}},
+		{"with a repository, workspace run alone", true, [][]string{{"workspace", "gastown"}}, []string{"start.sh"}},
 		{"without a repository", false, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -815,14 +835,14 @@ func TestUpAfterConfirmedForceStartsTheLabAgain(t *testing.T) {
 				require.NoError(t, phases.Mark(state.Flags.StateDir, id, phase))
 			}
 
-			var hints []bool
 			for _, args := range append([][]string{{"start", "gastown", "--force", "--yes"}}, tc.then...) {
 				_, errOut, err := execUpRoot(t, root, stdout, stderr, args...)
 				require.NoError(t, err)
-				hints = append(hints, strings.Contains(errOut, "taxiway up gastown") && strings.Contains(errOut, "pushed only to the lab's repository"))
+				// Only start.sh looks whether the repository is in the HQ.
+				require.NotContains(t, errOut, "repository is not in this lab")
 			}
 			mock.ExecLog = nil
-			_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--skip-gateway", "--skip-auth-check")
+			_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "gateway", "--force=false", "--skip-gateway", "--skip-auth-check")
 			require.NoError(t, err)
 
 			var again []string
@@ -832,9 +852,6 @@ func TestUpAfterConfirmedForceStartsTheLabAgain(t *testing.T) {
 				}
 			}
 			require.Equal(t, tc.again, again)
-			for _, hint := range hints {
-				require.Equal(t, tc.repo, hint, "start says what is missing")
-			}
 			require.True(t, phases.Done(state.Flags.StateDir, id, phases.PhaseStart))
 		})
 	}

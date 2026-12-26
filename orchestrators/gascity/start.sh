@@ -67,6 +67,9 @@ if taxiway_is_plan; then
         log "Removing the Gas City city at $GASCITY_CITY_DIR when there is one"
         if taxiway_can_inspect; then
             confirm_reinitialize
+            if taxiway_reinitialize_refused "$GASCITY_CITY_DIR"; then
+                exit 0
+            fi
         else
             taxiway_plan_detail "an existing city is deleted only with --yes"
         fi
