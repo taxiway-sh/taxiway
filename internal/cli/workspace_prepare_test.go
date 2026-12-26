@@ -452,7 +452,7 @@ func TestWorkspacePreparationReplacesFilesOfAnInterruptedRun(t *testing.T) {
 
 func TestWorkspaceLabErrorsLeaveOutTheScript(t *testing.T) {
 	r := newWorkspaceRemotes(t, "")
-	_, err := runInWorkspaceLabCommand(testCtx(t), r.state, r.ref, "sh", "-c", "echo the reason >&2; exit 3 # its text", "sh", "an-argument")
+	_, err := runInWorkspaceLabCommand(testCtx(t), r.state, r.ref, "", "sh", "-c", "echo the reason >&2; exit 3 # its text", "sh", "an-argument")
 	require.EqualError(t, err, "[script an-argument]: exit code 3\nthe reason\n")
 }
 
