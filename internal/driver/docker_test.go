@@ -306,7 +306,9 @@ done
 		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 	}
 
-	require.NoError(t, NewDockerDriver(stateDir).Delete(context.Background(), "taxiway-demo"))
+	// --state-dir may be relative; the mounts may not.
+	t.Chdir(filepath.Dir(stateDir))
+	require.NoError(t, NewDockerDriver(filepath.Base(stateDir)).Delete(context.Background(), "taxiway-demo"))
 
 	require.NoDirExists(t, labDir)
 	require.Equal(t, []string{
