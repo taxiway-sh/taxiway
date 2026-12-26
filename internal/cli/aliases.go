@@ -230,15 +230,16 @@ To run the start phase again without deleting anything:
 				return err
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
+			if err != nil {
+				return err
+			}
+			dropsWorkspace := manifest != nil && manifest.ForceDropsWorkspace
 			if force && yes {
 				// If this command fails, the next "taxiway up" must not find
 				// done what the deletion undid.
 				undone := []phases.Phase{phases.PhaseStart}
-				manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
-				if err != nil {
-					return err
-				}
-				if manifest != nil && manifest.ForceDropsWorkspace {
+				if dropsWorkspace {
 					undone = append(undone, phases.PhaseWorkspace)
 				}
 				for _, phase := range undone {
@@ -249,6 +250,12 @@ To run the start phase again without deleting anything:
 			}
 			if err := execScriptWithRef(ctx, state, ref, script, env); err != nil {
 				return err
+			}
+			if dropsWorkspace && workspaceConfigured(ref) && !phases.Done(stateDir, id, phases.PhaseWorkspace) {
+				// Start has to run again once the repository is back, so "taxiway
+				// up" must not find it done.
+				fmt.Fprintf(cmd.ErrOrStderr(), "The repository is not in this lab yet. To add it and finish the start, run: taxiway up %s\n", ref.Lab)
+				return phases.Clear(stateDir, id, phases.PhaseStart)
 			}
 			return markPhase(state, stateDir, id, phases.PhaseStart)
 		},

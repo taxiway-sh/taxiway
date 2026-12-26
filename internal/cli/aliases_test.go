@@ -787,6 +787,59 @@ func TestStart_ConfirmedForceRunsThePhasesAgain(t *testing.T) {
 	}
 }
 
+// After a confirmed deletion the new HQ has no rig. "up" adds the repository, then
+// has to run start again: only that starts the crew.
+func TestUpAfterConfirmedForceStartsTheLabAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		repo  bool
+		then  [][]string
+		again []string
+	}{
+		{"with a repository", true, nil, []string{"workspace.sh", "start.sh"}},
+		{"with a repository, started once more", true, [][]string{{"start", "gastown", "--force=false", "--yes=false"}}, []string{"workspace.sh", "start.sh"}},
+		{"without a repository", false, nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			id := createAliasLab(t, state, "gastown")
+			require.NoError(t, os.WriteFile(filepath.Join(state.RepoDir, "orchestrators", "gastown", "manifest.yaml"), []byte("force_drops_workspace: true\n"), 0o644))
+			require.NoError(t, os.WriteFile(filepath.Join(state.RepoDir, "orchestrators", "gastown", "workspace.sh"), []byte("#!/bin/bash\necho workspace\n"), 0o755))
+			ref := config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "mock"}
+			if tc.repo {
+				ref.Workspace = &config.Workspace{Repo: "https://github.com/acme/myrepo"}
+			}
+			require.NoError(t, mock.WriteLabRef(t.Context(), id, ref))
+			markPrepareCompleted(t, state.Flags.StateDir, id)
+			for _, phase := range []phases.Phase{phases.PhaseGateway, phases.PhaseWorkspace, phases.PhaseStart} {
+				require.NoError(t, phases.Mark(state.Flags.StateDir, id, phase))
+			}
+
+			var hints []bool
+			for _, args := range append([][]string{{"start", "gastown", "--force", "--yes"}}, tc.then...) {
+				_, errOut, err := execUpRoot(t, root, stdout, stderr, args...)
+				require.NoError(t, err)
+				hints = append(hints, strings.Contains(errOut, "taxiway up gastown"))
+			}
+			mock.ExecLog = nil
+			_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--skip-gateway", "--skip-auth-check")
+			require.NoError(t, err)
+
+			var again []string
+			for _, script := range mock.ExecLog {
+				if script == "workspace.sh" || script == "start.sh" {
+					again = append(again, script)
+				}
+			}
+			require.Equal(t, tc.again, again)
+			for _, hint := range hints {
+				require.Equal(t, tc.repo, hint, "start says what is missing")
+			}
+			require.True(t, phases.Done(state.Flags.StateDir, id, phases.PhaseStart))
+		})
+	}
+}
+
 func TestStart_MissingScript(t *testing.T) {
 	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 	createAliasLab(t, state, "codex")

@@ -107,11 +107,11 @@ stop. It then sets the HQ aside in `/lab/work/gt.previous` until the new one
 exists: if `gt install` fails, the previous HQ comes back, with its services
 stopped. If the lab is stopped halfway, the next command prints how to finish.
 
-The new HQ has no rig. With a repository, add it back afterwards:
+The new HQ has no rig. With a repository, `taxiway up` adds it back and starts
+its crew:
 
 ```bash
-taxiway workspace <lab>
-taxiway start <lab>
+taxiway up <lab>
 ```
 
 ## Rig And Crew Name Sanitization
