@@ -110,5 +110,51 @@ else
 fi
 
 echo ""
+echo "=== gascity install keeps the Dolt release of a lab that holds data ==="
+work="$home/work"
+# run_install <dolt-version> [VAR=value...]: an install over the given Dolt
+# release. Any download fails, so only a kept set can succeed.
+printf '#!/usr/bin/env bash\necho "download: $*" >&2\nexit 22\n' > "$bin/curl"
+chmod +x "$bin/curl"
+run_install() {
+  local version="$1"
+  shift
+  printf '#!/usr/bin/env bash\n[[ "${1:-}" == version ]] && echo "%s"\nexit 0\n' "${version:+dolt version $version}" > "$bin/dolt"
+  env HOME="$home" GIT_CONFIG_GLOBAL="$home/.gitconfig" TAXIWAY_LAB=demo TAXIWAY_CITY_DIR="$work/gc" "$@" bash "$INSTALL_SH" 2>&1
+}
+_expect_install() {
+  local test_name="$1" expected_status="$2" expected="$3" out status
+  shift 3
+  set +e
+  out="$(run_install "$@")"
+  status=$?
+  set -e
+  if [[ "$status" == "$expected_status" && "$out" == *"$expected"* ]]; then
+    _pass "$test_name"
+  else
+    _fail "$test_name" "status $status, expected $expected_status and: $expected" "output: $out"
+  fi
+}
+kept="Keeping Gas City 1.5.0, Beads 1.3.1 and Dolt"
+mkdir -p "$work/gc"
+_expect_install "a newer installed Dolt is not moved down" 0 "$kept 2.2.0" 2.2.0
+_expect_install "an older installed Dolt is not moved up" 0 "$kept 2.0.0" 2.0.0
+_expect_install "the command to move Dolt on purpose is named" 0 "taxiway up demo --set dolt-version=2.1.7" 2.2.0
+_expect_install "an explicit dolt-version moves Dolt" 22 "Installing Dolt 2.1.7" 2.2.0 TAXIWAY_SET_DOLT_VERSION=2.1.7
+_expect_install "an unknown Dolt release under data is refused" 1 "its Dolt release is unknown" ""
+_expect_install "a plan announces the kept set" 0 "$kept 2.2.0" 2.2.0 TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=available
+rm -rf "$work/gc"
+mkdir -p "$work/project"
+_expect_install "a workspace without a city counts as data" 0 "$kept 2.2.0" 2.2.0
+rm -rf "$work/project"
+touch "$work/.taxiway-phase"
+_expect_install "a lab without data gets the default Dolt" 22 "Installing Dolt 2.1.7" 2.2.0
+if [[ "$(id -u)" != 0 ]]; then
+  chmod 000 "$work"
+  _expect_install "an unreadable work directory counts as data" 0 "$kept 2.2.0" 2.2.0
+  chmod 700 "$work"
+fi
+
+echo ""
 echo "Results: $pass passed, $fail failed"
 [[ $fail -eq 0 ]]

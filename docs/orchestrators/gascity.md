@@ -151,6 +151,13 @@ release without a mapping requires both `beads-version` and `dolt-version`.
 Gas City and Beads archives are verified against their published checksums, and
 the default Dolt archive against a pinned digest.
 
+In a lab that already holds data in `/lab/work`, Taxiway never changes the Dolt
+release by itself: another release may change a city's data for good, or fail to
+read it. The install phase then keeps the installed Gas City, Beads and Dolt,
+and says so. Prefer a new lab for the new releases. To move an existing lab,
+stop the city, keep a copy of `/lab/work`, then set the Dolt release yourself:
+`taxiway up <lab> --set dolt-version=<version>`.
+
 Settings persist with the lab; `--clear-set` restores the default. Gateway,
 model, effort and MCP settings apply at the next `taxiway start`, which
 restarts the city.

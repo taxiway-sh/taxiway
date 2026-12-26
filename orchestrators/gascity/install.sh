@@ -20,6 +20,7 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 export PATH="$HOME/.local/bin:$PATH"
 
 GASCITY_VERSION="${TAXIWAY_SET_VERSION:-1.5.0}"
+LAB_WORK_DIR="$(dirname "${TAXIWAY_CITY_DIR:-/lab/work/gc}")"
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 
 # Releases are exact so a lab is reproducible: Gas City has no "latest" mode.
@@ -62,7 +63,41 @@ installed_version() {
     }'
 }
 
+# lab_may_hold_data succeeds unless the lab's work directory, home of the city
+# and its rigs, is missing or known to be empty. Phase markers are not data.
+lab_may_hold_data() {
+  local entries
+  [[ -e "$LAB_WORK_DIR" ]] || return 1
+  entries="$(find "$LAB_WORK_DIR" -mindepth 1 -maxdepth 1 ! -name '.gitkeep' ! -name '.taxiway-*' 2>/dev/null)" || return 0
+  [[ -n "$entries" ]]
+}
+
+# keep_installed_set keeps the installed releases when the install phase would
+# move Dolt under existing data: another Dolt release may change that data for
+# good, or fail to read it. Only an explicit dolt-version moves it.
+keep_installed_set() {
+  local installed_dolt installed_beads installed_gascity wanted="$DOLT_VERSION" upgrade
+  [[ -z "${TAXIWAY_SET_DOLT_VERSION:-}" ]] || return 0
+  installed_dolt="$(installed_version dolt)" || installed_dolt=""
+  [[ "$installed_dolt" != "$wanted" ]] || return 0
+  lab_may_hold_data || return 0
+  upgrade="taxiway up ${TAXIWAY_LAB:-<lab>} --set dolt-version="
+  [[ -n "$installed_dolt" ]] || die "this lab holds data in $LAB_WORK_DIR, but its Dolt release is unknown; name the release that wrote it: ${upgrade}<version>"
+
+  DOLT_VERSION="$installed_dolt"
+  installed_beads="$(installed_version bd)" || installed_beads=""
+  installed_gascity="$(installed_version gc)" || installed_gascity=""
+  BEADS_VERSION="${installed_beads:-$BEADS_VERSION}"
+  GASCITY_VERSION="${installed_gascity:-$GASCITY_VERSION}"
+  log "Keeping Gas City $GASCITY_VERSION, Beads $BEADS_VERSION and Dolt $DOLT_VERSION: this lab already holds data"
+  printf '  Dolt %s may change that data for good. Prefer a new lab, or keep a copy of %s first, then run:\n' "$wanted" "$LAB_WORK_DIR"
+  printf '  %s%s\n' "$upgrade" "$wanted"
+}
+
 resolve_versions
+if ! taxiway_is_plan || taxiway_can_inspect; then
+  keep_installed_set
+fi
 
 if taxiway_is_plan; then
   if taxiway_can_inspect && command -v lsof >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1 \
