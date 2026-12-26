@@ -178,8 +178,7 @@ installed one is refused, unless `dolt-version` names the Dolt release to use;
 
 When the lab holds data and its Dolt release is unknown, the install phase
 stops and asks for `dolt-version`: name the release that wrote the data. With
-Gas City 1.5.0, the default was `2.2.0` or `2.1.7`, depending on the Taxiway
-release.
+Gas City 1.5.0, the default was `2.2.0`, then `2.1.7`.
 
 To get another Dolt release, use a new lab. An explicit `dolt-version` still
 changes it in an existing lab, but Taxiway makes no copy of the data first and
