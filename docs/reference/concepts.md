@@ -101,6 +101,13 @@ The host's copy uses about as much disk as the source, and each workspace phase
 sends the lab a complete copy. `taxiway reset` keeps it, as it keeps the lab's
 bare repository; `taxiway rm` and `taxiway destroy` delete both.
 
+Useful options:
+
+| Option | Description |
+|---|---|
+| `--repo-ref <branch|tag|sha>` | Checkout a specific ref |
+| `--repo-path <subdir>` | Use a subdirectory as the working root |
+
 ### Read what a lab pushed
 
 The host sees the lab's bare repository at `<lab-state>/<lab>/git/<repo>.git`.
@@ -112,18 +119,19 @@ your own:
 git fetch --no-tags ~/.taxiway/lab-state/mylab/git/repo.git '+refs/heads/*:refs/remotes/mylab/*'
 ```
 
-Review the result like any other contribution before running it. If Git refuses
-because another user owns the lab's repository, which can happen on Linux, make
-a bundle in the lab, with `git --git-dir=/lab/git/repo.git bundle create
-/lab/git/results.bundle --all`, and fetch from
-`~/.taxiway/lab-state/mylab/git/results.bundle` with the same options.
+Fetch before the workspace phase runs again: it gives the lab's repository the
+branches of the source, and drops what the lab pushed.
 
-Useful options:
+On native Linux, the lab's files can belong to another user ID than yours, and
+Git cannot read them. For a Docker lab, let Git in the lab write a bundle to a
+file of yours, then fetch from that file with the same options:
 
-| Option | Description |
-|---|---|
-| `--repo-ref <branch|tag|sha>` | Checkout a specific ref |
-| `--repo-path <subdir>` | Use a subdirectory as the working root |
+```bash
+docker exec -u taxiway taxiway-mylab git --git-dir=/lab/git/repo.git bundle create - --all > mylab.bundle
+git fetch --no-tags ./mylab.bundle '+refs/heads/*:refs/remotes/mylab/*'
+```
+
+Review the result like any other contribution before running it.
 
 ## State
 
