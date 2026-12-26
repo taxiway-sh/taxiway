@@ -3,9 +3,9 @@
 #
 # Idempotent. Installs exact releases of gc, Beads (`bd`) and Dolt to
 # $HOME/.local/bin. Gas City and Beads archives are verified against their
-# published checksums; the default Dolt archive is verified against a pinned
-# digest. Also installs the process tools Gas City relies on (lsof, pgrep,
-# flock, jq).
+# published checksums; the Dolt archives of the mapped releases are verified
+# against pinned digests. Also installs the process tools Gas City relies on
+# (lsof, pgrep, flock, jq).
 
 set -euo pipefail
 
@@ -19,7 +19,8 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
 export PATH="$HOME/.local/bin:$PATH"
 
-GASCITY_VERSION="${TAXIWAY_SET_VERSION:-1.5.0}"
+DEFAULT_GASCITY_VERSION=1.5.3
+GASCITY_VERSION="${TAXIWAY_SET_VERSION:-$DEFAULT_GASCITY_VERSION}"
 CITY_DIR="${TAXIWAY_CITY_DIR:-/lab/work/gc}"
 LAB_WORK_DIR="$(dirname "$CITY_DIR")"
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
@@ -27,12 +28,13 @@ SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 # Releases are exact so a lab is reproducible: Gas City has no "latest" mode.
 resolve_versions() {
   GASCITY_VERSION="${GASCITY_VERSION#v}"
-  [[ "$GASCITY_VERSION" =~ $SEMVER ]] || die "Gas City version must be an exact release such as 1.5.0 (got '${GASCITY_VERSION}')"
+  [[ "$GASCITY_VERSION" =~ $SEMVER ]] || die "Gas City version must be an exact release such as 1.5.3 (got '${GASCITY_VERSION}')"
 
   # Gas City's own CI pins (deps.env) for each supported release.
   local mapped_beads="" mapped_dolt=""
   case "$GASCITY_VERSION" in
     1.5.0) mapped_beads=1.3.1 mapped_dolt=2.1.7 ;;
+    1.5.3) mapped_beads=1.3.2 mapped_dolt=2.6.0 ;;
   esac
 
   BEADS_VERSION="${TAXIWAY_SET_BEADS_VERSION:-$mapped_beads}"
@@ -198,10 +200,12 @@ install_dolt() {
   tmp="$(mktemp -d "$WORK_DIR/dolt.XXXXXX")"
   archive="$tmp/dolt.tar.gz"
   download "https://github.com/dolthub/dolt/releases/download/v${DOLT_VERSION}/dolt-linux-${ARCH}.tar.gz" "$archive"
-  # Dolt publishes no checksum file; the default release digest is pinned here.
+  # Dolt publishes no checksum file; the digests of the mapped releases are pinned here.
   case "${DOLT_VERSION}/${ARCH}" in
     2.1.7/amd64) expected=15983e811341ed94e5d47fbfc41d2f57d8c7aa65eee511d25a3c3fd5477e28e7 ;;
     2.1.7/arm64) expected=3edb3e5d05889f654dca548a8b6eb367551d4418ee0be5a79d94ea1c0f40ae8d ;;
+    2.6.0/amd64) expected=a8d4c2e2e94b85fd3592cb80748044f846ccfd03d25a536ed1f754baf7da6401 ;;
+    2.6.0/arm64) expected=6ca5cba6af38e6b52acd66fa23471e392f054f6bd15c0004498c491b9ba6ecde ;;
   esac
   if [[ -n "$expected" ]]; then
     verify_sha256 "$archive" "$expected"

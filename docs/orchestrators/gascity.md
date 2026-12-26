@@ -136,9 +136,9 @@ The adapter exposes these settings through `--set`:
 
 | Setting | Description | Default |
 |---|---|---|
-| `version` | Exact Gas City release, verified against its published checksums | `1.5.0` |
-| `beads-version` | [Beads](https://github.com/gastownhall/beads) (`bd`) release override; omitted uses the Gas City compatibility matrix, except in a [lab that holds data](#dolt-and-existing-data) | Adapter default (`1.3.1`) |
-| `dolt-version` | [Dolt](https://github.com/dolthub/dolt) release override; omitted uses the Gas City compatibility matrix, except in a [lab that holds data](#dolt-and-existing-data) | Adapter default (`2.1.7`) |
+| `version` | Exact Gas City release, verified against its published checksums | `1.5.3` |
+| `beads-version` | [Beads](https://github.com/gastownhall/beads) (`bd`) release override; omitted uses the Gas City compatibility matrix, except in a [lab that holds data](#dolt-and-existing-data) | Adapter default (`1.3.2`) |
+| `dolt-version` | [Dolt](https://github.com/dolthub/dolt) release override; omitted uses the Gas City compatibility matrix, except in a [lab that holds data](#dolt-and-existing-data) | Adapter default (`2.6.0`) |
 | `template` | Template for a new city: `gastown` or `minimal` (both define always-on sessions, which start waits for) | `gastown` |
 | `claude-code-version` | Claude Code CLI release used by Gas City agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed with `--model` to every agent through LiteLLM | `claude-opus-5-5` |
@@ -151,7 +151,7 @@ Releases are exact, so a lab is reproducible: `latest` is not accepted for
 created or changed. The compatibility matrix follows Gas City's own CI pins; a Gas City
 release without a mapping requires both `beads-version` and `dolt-version`.
 Gas City and Beads archives are verified against their published checksums, and
-the default Dolt archive against a pinned digest.
+the Dolt archives of the mapped releases against pinned digests.
 
 Settings persist with the lab; `--clear-set` restores the default, except for
 the installed releases of a [lab that holds data](#dolt-and-existing-data).
@@ -178,12 +178,14 @@ City, Beads and Dolt, and says what it did not apply. An explicit
 release, name that release with `dolt-version`.
 
 When the lab holds data and its Dolt release is unknown, the install phase
-stops and asks for `dolt-version`: name the release that wrote the data. The
-former default was `2.2.0`.
+stops and asks for `dolt-version`: name the release that wrote the data. With
+Gas City 1.5.0, the default was `2.2.0` or `2.1.7`, depending on the Taxiway
+release.
 
 To get another Dolt release, use a new lab. An explicit `dolt-version` still
 changes it in an existing lab, but Taxiway makes no copy of the data first and
-the change may be permanent.
+the change may be permanent: Gas City calls the move from Dolt 2.2 to 2.6
+[one-way](https://github.com/gastownhall/gascity/releases/tag/v1.5.2).
 
 ## Shell Behavior
 
@@ -233,14 +235,14 @@ fails without deleting anything.
 
 ## Limitations
 
-- Gas City 1.5.0 drops the builtin Claude upstream binding for providers based
+- Gas City 1.5.3 drops the builtin Claude upstream binding for providers based
   on `builtin:claude`, so the fragment names `base_url_env` and
   `auth_token_env` explicitly. Removing this workaround once a release
   containing [gastownhall/gascity#5985](https://github.com/gastownhall/gascity/pull/5985)
   is pinned is tracked in #178.
 - Agent sessions run Claude Code with its classic renderer
   (`CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1`). The Gas Town pack that Gas City
-  1.5.0 pins (commit `33d3a43`) sends wheel-up to tmux copy mode even
+  1.5.3 pins (commit `33d3a43`) sends wheel-up to tmux copy mode even
   over fullscreen applications, whose tmux history is empty, so wheel-up could
   not scroll an agent session back. Removing this workaround once a release
   bundles [gastownhall/gascity-packs#205](https://github.com/gastownhall/gascity-packs/pull/205)
@@ -254,7 +256,7 @@ fails without deleting anything.
 - On Lima, the gateway key is also stored in Gas City's supervisor unit, and
   sessions receive it through `tmux -e` arguments; see
   [Gateway key exposure](#gateway-key-exposure) (tracked in #180).
-- An idle `gastown` city keeps calling the model. Gas City 1.5.0 pins the Gas
+- An idle `gastown` city keeps calling the model. Gas City 1.5.3 pins the Gas
   Town pack at commit `33d3a43`, whose always-on patrol agents restart instead
   of backing off and reload their full prompt on each fresh start
   ([gastownhall/gascity#5727](https://github.com/gastownhall/gascity/issues/5727),

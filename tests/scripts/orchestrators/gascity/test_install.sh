@@ -44,9 +44,10 @@ _expect() {
 }
 
 echo "=== gascity install versions ==="
-_expect "default installs the pinned compatibility set" 0 "Installing Gas City 1.5.0"
-_expect "default Beads comes from the compatibility matrix" 0 "Installing Beads 1.3.1"
-_expect "default Dolt comes from the compatibility matrix" 0 "Installing Dolt 2.1.7"
+_expect "default installs the pinned compatibility set" 0 "Installing Gas City 1.5.3"
+_expect "default Beads comes from the compatibility matrix" 0 "Installing Beads 1.3.2"
+_expect "default Dolt comes from the compatibility matrix" 0 "Installing Dolt 2.6.0"
+_expect "an earlier mapped release keeps its own Dolt" 0 "Installing Dolt 2.1.7" TAXIWAY_SET_VERSION=1.5.0
 _expect "v-prefixed exact versions are accepted" 0 "Installing Gas City 1.5.0" TAXIWAY_SET_VERSION=v1.5.0
 _expect "latest is rejected for reproducibility" 1 "must be an exact release" TAXIWAY_SET_VERSION=latest
 _expect "unmapped version requires a Beads override" 1 "set --set beads-version=<version>" TAXIWAY_SET_VERSION=9.9.9
@@ -64,7 +65,7 @@ home="$(mktemp -d)"
 trap 'rm -rf "$home"' EXIT
 bin="$home/.local/bin"
 mkdir -p "$bin"
-for spec in "gc:1.5.0" "bd:bd version 1.3.1 (test)" "dolt:dolt version 2.1.7"; do
+for spec in "gc:1.5.3" "bd:bd version 1.3.2 (test)" "dolt:dolt version 2.6.0"; do
   name="${spec%%:*}"
   cat > "$bin/$name" <<EOF
 #!/usr/bin/env bash
@@ -80,9 +81,9 @@ cat > "$bin/dolt" <<EOF
 #!/usr/bin/env bash
 printf 'dolt %s\n' "\$*" >> "$home/calls.log"
 if [[ "\${1:-}" == version ]]; then
-  echo "dolt version 2.1.7"
+  echo "dolt version 2.6.0"
   sleep 0.2
-  echo "Warning: you are on an old version of Dolt. The newest version is 2.5.0."
+  echo "Warning: you are on an old version of Dolt. The newest version is 2.7.0."
 fi
 exit 0
 EOF
@@ -140,15 +141,18 @@ _expect_install() {
     _fail "$test_name" "status $status, expected $expected_status and: $expected" "output: $out"
   fi
 }
+# The lab was made with an earlier set.
+printf '#!/usr/bin/env bash\necho 1.5.0\n' > "$bin/gc"
+printf '#!/usr/bin/env bash\necho "bd version 1.3.1 (test)"\n' > "$bin/bd"
 kept="Keeping Gas City 1.5.0, Beads 1.3.1, Dolt"
 warning="Another Dolt release may change that data for good: use a new lab for it."
 mkdir -p "$work/gc"
-_expect_install "a newer installed Dolt is not moved down" 0 "$kept 2.2.0" 2.2.0
-_expect_install "an older installed Dolt is not moved up" 0 "$kept 2.0.0" 2.0.0
+_expect_install "a newer installed Dolt is not moved down" 0 "$kept 2.7.0" 2.7.0
+_expect_install "an older installed Dolt is not moved up" 0 "$kept 2.1.7" 2.1.7
 _expect_install "only the release that differs is reported, with the warning" 0 "$kept 2.2.0: this lab already holds data
   Not applied: Dolt 2.1.7
-  $warning" 2.2.0
-_expect_install "an explicit dolt-version moves Dolt" 22 "Installing Dolt 2.1.7" 2.2.0 TAXIWAY_SET_DOLT_VERSION=2.1.7
+  $warning" 2.2.0 TAXIWAY_SET_VERSION=1.5.0
+_expect_install "an explicit dolt-version moves Dolt" 22 "Installing Dolt 2.6.0" 2.2.0 TAXIWAY_SET_DOLT_VERSION=2.6.0
 _expect_install "an unknown Dolt release under data is refused" 1 "name the release that wrote it: taxiway up demo --set dolt-version=<version>" ""
 _expect_install "a plan announces the kept set" 0 "$kept 2.2.0" 2.2.0 TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=available
 _expect_install "an explicit beads-version still applies" 22 "Installing Beads 1.4.0" 2.2.0 TAXIWAY_SET_BEADS_VERSION=1.4.0
@@ -160,7 +164,7 @@ cp "$bin/bd" "$home/bd.default"
 printf '#!/usr/bin/env bash\necho 1.4.9\n' > "$bin/gc"
 printf '#!/usr/bin/env bash\necho "bd version 1.2.9 (test)"\n' > "$bin/bd"
 _expect_install "an older installed set is kept whole" 0 "Keeping Gas City 1.4.9, Beads 1.2.9, Dolt 2.0.0" 2.0.0
-_expect_install "the default release is reported as not applied" 0 "Not applied: Gas City 1.5.0, Beads 1.3.1, Dolt 2.1.7" 2.0.0 TAXIWAY_SET_VERSION=1.5.0
+_expect_install "the default release is reported as not applied" 0 "Not applied: Gas City 1.5.3, Beads 1.3.2, Dolt 2.6.0" 2.0.0 TAXIWAY_SET_VERSION=1.5.3
 mv "$home/gc.default" "$bin/gc"
 mv "$home/bd.default" "$bin/bd"
 rm -rf "$work/gc"
@@ -170,11 +174,11 @@ rm -rf "$work/project"
 # Without Dolt, PATH leaves out a Dolt of the machine that runs the tests.
 no_dolt_path="$bin:/usr/bin:/bin"
 mkdir -p "$work/project/.git"
-_expect_install "a plain clone without Dolt is not data" 22 "Installing Dolt 2.1.7" none PATH="$no_dolt_path"
+_expect_install "a plain clone without Dolt is not data" 22 "Installing Dolt 2.6.0" none PATH="$no_dolt_path"
 touch "$work/project/city.toml"
-_expect_install "a city.toml inside a clone is not data" 22 "Installing Dolt 2.1.7" none PATH="$no_dolt_path"
+_expect_install "a city.toml inside a clone is not data" 22 "Installing Dolt 2.6.0" none PATH="$no_dolt_path"
 mkdir -p "$work/project/.beads"
-_expect_install "a .beads directory without a database is not data" 22 "Installing Dolt 2.1.7" none PATH="$no_dolt_path"
+_expect_install "a .beads directory without a database is not data" 22 "Installing Dolt 2.6.0" none PATH="$no_dolt_path"
 mkdir -p "$work/project/.beads/dolt/.dolt"
 _expect_install "a database without Dolt is refused" 1 "its Dolt release is unknown" none PATH="$no_dolt_path"
 rm -rf "$work/project"
@@ -183,7 +187,7 @@ touch "$work/gc/city.toml"
 _expect_install "a city without Dolt is refused" 1 "its Dolt release is unknown" none PATH="$no_dolt_path"
 rm -rf "$work/gc"
 touch "$work/.taxiway-phase" "$work/.gitkeep"
-_expect_install "a lab without data gets the default Dolt" 22 "Installing Dolt 2.1.7" 2.2.0
+_expect_install "a lab without data gets the default Dolt" 22 "Installing Dolt 2.6.0" 2.2.0
 if [[ "$(id -u)" != 0 ]]; then
   chmod 000 "$work"
   _expect_install "an unreadable work directory counts as data" 0 "$kept 2.2.0" 2.2.0
@@ -194,7 +198,7 @@ mv "$bin/gc" "$home/gc.default"
 _expect_install "a tool that is not installed is not reported as kept" 22 "Keeping Beads 1.3.1, Dolt 2.2.0:" 2.2.0 PATH="$no_dolt_path"
 mv "$home/gc.default" "$bin/gc"
 rm -rf "$work"
-_expect_install "a missing work directory holds no data" 22 "Installing Dolt 2.1.7" none PATH="$no_dolt_path"
+_expect_install "a missing work directory holds no data" 22 "Installing Dolt 2.6.0" none PATH="$no_dolt_path"
 
 echo ""
 echo "Results: $pass passed, $fail failed"
