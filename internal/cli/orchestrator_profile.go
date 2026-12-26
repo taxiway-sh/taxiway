@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -11,7 +12,11 @@ import (
 	"github.com/taxiway-sh/taxiway/internal/config"
 )
 
-const labOrchestratorProfileDir = "/lab/orchestrator-profile"
+// labOrchestratorProfileDir returns the profile's path in the lab: the adapter's
+// directory is mounted there, with its profiles.
+func labOrchestratorProfileDir(orch, name string) string {
+	return path.Join("/lab/orchestrators", orch, "profiles", name)
+}
 
 type profileSelection struct {
 	name  string
@@ -73,7 +78,7 @@ func persistProfileIfExists(ctx context.Context, state *RootState, id string, re
 	return nil
 }
 
-func prepareOrchestratorProfileRuntime(ctx context.Context, state *RootState, ref config.LabRef, env map[string]string, clear bool) error {
+func prepareOrchestratorProfileRuntime(state *RootState, ref config.LabRef, env map[string]string, clear bool) error {
 	if clear {
 		env["TAXIWAY_ORCH_PROFILE_CLEAR"] = "true"
 		return nil
@@ -90,11 +95,8 @@ func prepareOrchestratorProfileRuntime(ctx context.Context, state *RootState, re
 	} else if !info.IsDir() {
 		return fmt.Errorf("orchestrator profile %q is not a directory: %s", ref.OrchestratorProfile.Name, src)
 	}
-	if err := state.Driver.Copy(ctx, idName(ref.Lab), src, labOrchestratorProfileDir); err != nil {
-		return fmt.Errorf("copy orchestrator profile to lab: %w", err)
-	}
 	env["TAXIWAY_ORCH_PROFILE_NAME"] = ref.OrchestratorProfile.Name
-	env["TAXIWAY_ORCH_PROFILE_DIR"] = labOrchestratorProfileDir
+	env["TAXIWAY_ORCH_PROFILE_DIR"] = labOrchestratorProfileDir(ref.Orch, ref.OrchestratorProfile.Name)
 	return nil
 }
 

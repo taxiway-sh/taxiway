@@ -12,18 +12,23 @@ taxiway shell mylab
 ```
 
 Workspace repository access is resolved by Git on the host before the lab uses a
-local bare mirror. Gas Town runs a single Claude Code preset through the per-lab
-LiteLLM endpoint generated during `taxiway up`. Run `taxiway observe up`
+local bare mirror. Gas Town runs Claude Code through the per-lab LiteLLM
+endpoint generated during `taxiway up`, with one model for every role unless you
+select a [profile](#profiles). Run `taxiway observe up`
 separately when you also want Langfuse traces.
 
 Taxiway does not vendor or copy a full Gas Town default configuration. During
 start, it copies any selected profile settings first, then patches only the
 runtime routing keys needed for LiteLLM:
 
-- `settings/config.json` sets `default_agent` and known `role_agents` to the
-  Taxiway-managed Claude Code preset.
-- `settings/agents.json` defines that preset with the LiteLLM base URL and
-  authentication headers.
+- `settings/agents.json` defines the Taxiway-managed Claude Code preset with the
+  LiteLLM base URL and authentication headers. The Claude agents of a profile
+  move there from `settings/config.json` and use the same launcher.
+- `settings/config.json` sets `default_agent` and known `role_agents` to that
+  preset, except the roles for which the profile names one of its Claude agents.
+
+When these files change, Taxiway restarts the Gas Town daemon, which reads
+`agents.json` only once.
 
 The preset launches Claude through `orchestrators/gastown/launch-agent.sh`.
 Before each launch, the launcher calls the Claude workspace-trust hook to trust
@@ -44,6 +49,22 @@ The launcher also reloads the selected Claude authentication mode. In
 native `ANTHROPIC_AUTH_TOKEN` credential. Subscription mode clears that managed
 override and uses the saved native OAuth login.
 This does not change Codex configuration or other Claude permission dialogs.
+
+## Profiles
+
+`--profile budget` on `taxiway up` gives each role a cheaper model: Haiku for
+`boot` and `dog`, Sonnet for the other roles. It also lowers their effort and
+schedules at most six polecats at a time. `--no-profile` goes back to one model.
+
+```bash
+taxiway up mylab --type gastown --profile budget
+```
+
+With this profile, the `model` setting no longer applies to any role. Sonnet and
+Haiku are the versions that the lab's gateway uses by default. Each start copies
+the profile's settings again, over changes made to `settings/config.json` in the
+lab. Agents that are already running keep their model, also after a handoff, until
+they are started again.
 
 ## Settings
 

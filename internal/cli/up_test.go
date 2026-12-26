@@ -335,9 +335,6 @@ func TestUp_NoProfileLeavesOrchestratorDefaults(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Nil(t, ref.OrchestratorProfile)
-	for _, cp := range mock.CopyLog {
-		require.NotEqual(t, "/lab/orchestrator-profile", cp.Dst)
-	}
 	for _, env := range mock.ExecEnvLog {
 		require.NotContains(t, env, "TAXIWAY_ORCH_PROFILE_NAME")
 		require.NotContains(t, env, "TAXIWAY_ORCH_PROFILE_DIR")
@@ -365,17 +362,6 @@ func TestUp_ProfilePersistsAndInjectsRuntimeEnv(t *testing.T) {
 	_, err = os.Stat(filepath.Join(state.Flags.StateDir, "gastown", "orchestrator-profile"))
 	require.True(t, os.IsNotExist(err), "profile content must not be snapshotted into .ID-state")
 
-	var profileCopy *driver.MockCopyCall
-	for i := range mock.CopyLog {
-		if mock.CopyLog[i].Dst == "/lab/orchestrator-profile" {
-			profileCopy = &mock.CopyLog[i]
-			break
-		}
-	}
-	require.NotNil(t, profileCopy)
-	require.Equal(t, idName("gastown"), profileCopy.ID)
-	require.Equal(t, filepath.Join(state.RepoDir, "orchestrators", "gastown", "profiles", "budget"), profileCopy.Src)
-
 	var startEnv map[string]string
 	for i, script := range mock.ExecLog {
 		if script == "start.sh" {
@@ -385,7 +371,7 @@ func TestUp_ProfilePersistsAndInjectsRuntimeEnv(t *testing.T) {
 	}
 	require.NotNil(t, startEnv)
 	require.Equal(t, "budget", startEnv["TAXIWAY_ORCH_PROFILE_NAME"])
-	require.Equal(t, "/lab/orchestrator-profile", startEnv["TAXIWAY_ORCH_PROFILE_DIR"])
+	require.Equal(t, "/lab/orchestrators/gastown/profiles/budget", startEnv["TAXIWAY_ORCH_PROFILE_DIR"])
 	require.NotContains(t, startEnv, "TAXIWAY_ORCH_PROFILE_CLEAR")
 }
 
@@ -512,6 +498,34 @@ func TestUp_ProfileMissingErrorsClearly(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "orchestrator profile \"missing\"")
 	require.Contains(t, err.Error(), "orchestrators/gastown/profiles/missing")
+}
+
+// Only start uses the profile.
+func TestUp_ChangedProfileRunsOnlyStartAgain(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	addOrchestratorProfile(t, state, "gastown", "budget", map[string]string{
+		"settings/config.json": `{"type":"town-settings","default_agent":"claude-sonnet"}`,
+	})
+	require.NoError(t, os.WriteFile(filepath.Join(state.RepoDir, "orchestrators", "gastown", "workspace.sh"), []byte("#!/bin/bash\necho workspace\n"), 0o755))
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown", "--repo", "https://github.com/org/repo.git")
+	require.NoError(t, err)
+	require.True(t, containsStr(mock.ExecLog, "workspace.sh"))
+
+	for _, args := range [][]string{{"up", "gastown", "--type", "gastown", "--profile", "budget"}, {"run", "gastown", "--no-profile"}} {
+		mock.ExecLog = nil
+		_, _, err = execUpRoot(t, root, stdout, stderr, args...)
+		require.NoError(t, err)
+		require.True(t, containsStr(mock.ExecLog, "start.sh"))
+		require.False(t, containsStr(mock.ExecLog, "workspace.sh"))
+	}
+
+	mock.ExecLog, mock.ExecEnvLog = nil, nil
+	_, _, err = execUpRoot(t, root, stdout, stderr, "workspace", "gastown")
+	require.NoError(t, err)
+	require.True(t, containsStr(mock.ExecLog, "workspace.sh"))
+	for _, env := range mock.ExecEnvLog {
+		require.NotContains(t, env, "TAXIWAY_ORCH_PROFILE_NAME")
+	}
 }
 
 func TestRunNoProfileClearsPersistedProfile(t *testing.T) {
