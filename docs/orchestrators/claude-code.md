@@ -46,8 +46,8 @@ not check whether the login is still valid, and does not copy a newer one from
 the host. If Claude Code reports that the login expired or was revoked, open its
 session with `taxiway shell mylab` and run `/login`.
 
-In a Gas Town or Gas City lab, run `/login` in the Mayor session, which you join
-from the lab shell: see Shell Behavior for
+In a Gas Town or Gas City lab, run `/login` in an agent session, such as the
+Mayor, which you join from the lab shell: see Shell Behavior for
 [Gas Town](gastown.md#shell-behavior) and [Gas City](gascity.md#shell-behavior).
 
 ## Settings
