@@ -94,7 +94,7 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 	if err != nil {
 		return err
 	}
-	if opts.ClearProfile && (phase == phases.PhaseWorkspace || phase == phases.PhaseStart) {
+	if opts.ClearProfile && phase == phases.PhaseStart {
 		(&dryRunPlan{out: stdout}).Step("profile", "Clearing the configured orchestrator profile")
 	}
 

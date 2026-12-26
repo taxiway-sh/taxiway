@@ -44,6 +44,8 @@ if taxiway_is_plan; then
     if [[ -n "${TAXIWAY_ORCH_PROFILE_NAME:-}" ]]; then
         log "Applying Gas Town profile settings"
         taxiway_plan_detail "profile: $TAXIWAY_ORCH_PROFILE_NAME"
+    elif taxiway_can_inspect && [[ -f "$PROFILE_MARKER" && "$FORCE" != "true" ]]; then
+        log "Resetting the Gas Town settings of the removed profile"
     fi
     log "Checking Gas Town runtime health"
     log "Starting Gas Town daemon if required"
@@ -203,7 +205,9 @@ def routed(name):
 
 default_role_agent = routed(town_settings.get("default_agent"))
 # Gas Town falls back to default_agent when it does not know a role's agent. The
-# preset is always in agents.json, so a fallback stays behind the gateway.
+# preset is always in agents.json, so that fallback stays behind the gateway. One
+# exception, with or without a profile: Gas Town starts "dog" with its own Haiku
+# command and ignores the role's agent when that agent's provider is Claude.
 town_settings["default_agent"] = agent_name
 role_agents = town_settings.get("role_agents")
 if not isinstance(role_agents, dict):

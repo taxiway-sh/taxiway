@@ -325,9 +325,26 @@ import sys
 settings = json.load(open(sys.argv[1]))
 settings["scheduler"] = {"max_polecats": 3}
 json.dump(settings, open(sys.argv[1], "w"))
+path = sys.argv[1].replace("config.json", "agents.json")
+registry = json.load(open(path))
+registry["agents"]["own-agent"] = {"command": "own-command"}
+json.dump(registry, open(path, "w"))
 PY
 _start_profile_hq
 _assert_contains "without a profile, a start keeps the lab's own settings" "$(cat "$hq_profile/settings/config.json")" '"max_polecats": 3'
+_assert_contains "without a profile, a start keeps the lab's own agents" "$(cat "$hq_profile/settings/agents.json")" '"own-command"'
+
+touch "$hq_profile/from-the-former-hq"
+_start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$profile_dir" TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=true
+if [[ ! -e "$hq_profile/from-the-former-hq" ]]; then _pass "a forced start replaces the HQ"; else _fail "a forced start replaces the HQ"; fi
+_expect_routing "a forced start installs the profile in the new HQ" budget
+
+_profile_plan() {
+  env PATH="$fake_bin:$PATH" HOME="$home" GT_LOG="$gt_log" TMUX_LOG="$tmux_log" TAXIWAY_EXECUTION_MODE=plan \
+    TAXIWAY_HQ_DIR="$hq_profile" TAXIWAY_LITELLM_API_KEY="test-key" TAXIWAY_SET_MODEL="test-selected-claude-model" "$@" bash "$START_SH"
+}
+_assert_contains "the plan says that the settings of a removed profile are reset" "$(_profile_plan)" "Resetting the Gas Town settings of the removed profile"
+_assert_not_contains "the plan of a selected profile resets nothing" "$(_profile_plan TAXIWAY_ORCH_PROFILE_NAME=budget)" "Resetting the Gas Town settings"
 
 echo "=== gastown start logs daemon output when gt up fails ==="
 

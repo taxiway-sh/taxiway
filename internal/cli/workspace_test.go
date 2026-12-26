@@ -276,25 +276,6 @@ func TestGastownBudgetProfileIsValidTownSettings(t *testing.T) {
 	require.Equal(t, "claude-sonnet", settings["default_agent"])
 }
 
-// Until start routes them through the gateway, the settings of a profile name
-// agents that a running Gas Town would start with its own Claude command.
-func TestGastownTownSettingsInstalledOnlyByStart(t *testing.T) {
-	read := func(name string) string {
-		content, err := os.ReadFile(filepath.Join("..", "..", "orchestrators", "gastown", name))
-		require.NoError(t, err)
-		return string(content)
-	}
-
-	require.NotContains(t, read("workspace.sh"), "settings/config.json")
-
-	startScript := read("start.sh")
-	require.Contains(t, startScript, `TAXIWAY_ORCH_PROFILE_CLEAR`)
-	require.Contains(t, startScript, `for file in config.json agents.json`)
-	require.Contains(t, startScript, `${TAXIWAY_ORCH_PROFILE_DIR:-}/settings/$file`)
-	require.Contains(t, startScript, `$HQ_DIR/settings/$file`)
-	require.NotContains(t, startScript, `orchestrators/gastown/settings/config.json`)
-}
-
 func TestGastownStartConfiguresLiteLLMClaudeCodeAgent(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join("..", "..", "orchestrators", "gastown", "start.sh"))
 	require.NoError(t, err)
@@ -314,22 +295,6 @@ func TestGastownStartConfiguresLiteLLMClaudeCodeAgent(t *testing.T) {
 	require.Contains(t, script, `--dangerously-skip-permissions`)
 	require.Contains(t, script, `json.dump`)
 	require.NotContains(t, script, `orchestrators/gastown/settings/config.json`)
-}
-
-func TestGastownStartPreservesProfileSettingsWhenAddingLiteLLMOverlay(t *testing.T) {
-	content, err := os.ReadFile(filepath.Join("..", "..", "orchestrators", "gastown", "start.sh"))
-	require.NoError(t, err)
-
-	script := string(content)
-	require.Contains(t, script, `town_settings = load_json(config_path)`)
-	require.Contains(t, script, `town_settings.setdefault("type", "town-settings")`)
-	require.Contains(t, script, `town_settings.setdefault("version", 1)`)
-	require.Contains(t, script, `role_agents = town_settings.get("role_agents")`)
-	require.Contains(t, script, `agent_registry = load_json(agents_path)`)
-	require.Contains(t, script, `agents = agent_registry.get("agents")`)
-	require.Contains(t, script, `agents[agent_name] = {`)
-	require.NotContains(t, script, `town_settings = {`)
-	require.NotContains(t, script, `agent_registry = {`)
 }
 
 func TestGastownStartPreflightsLiteLLMBeforeHQInitialization(t *testing.T) {

@@ -14,7 +14,9 @@ taxiway shell mylab
 Workspace repository access is resolved by Git on the host before the lab uses a
 local bare mirror. Gas Town runs Claude Code through the per-lab LiteLLM
 endpoint generated during `taxiway up`, with one model for every role unless you
-select a [profile](#profiles). Run `taxiway observe up`
+select a [profile](#profiles). The `dog` role is an exception: Gas Town starts it
+with its own Claude command and the Haiku model, whatever Taxiway or a profile
+configures. Run `taxiway observe up`
 separately when you also want Langfuse traces.
 
 Taxiway does not vendor or copy a full Gas Town default configuration. During
@@ -45,15 +47,15 @@ On every launch, including handoff, the launcher reloads the managed Lab gateway
 configuration from `~/.config/taxiway/env`. Gateway credentials are not placed
 in command arguments, and missing gateway configuration stops the launch.
 The launcher also reloads the selected Claude authentication mode. In
-`auth_mode=api-key`, every role and handoff receives the gateway key as the
+`auth_mode=api-key`, every role and handoff that uses the launcher receives the gateway key as the
 native `ANTHROPIC_AUTH_TOKEN` credential. Subscription mode clears that managed
 override and uses the saved native OAuth login.
 This does not change Codex configuration or other Claude permission dialogs.
 
 ## Profiles
 
-`--profile budget` on `taxiway up` gives each role a cheaper model: Haiku for
-`boot` and `dog`, Sonnet for the other roles. It also lowers their effort and
+`--profile budget` on `taxiway up` gives the roles a cheaper model: Haiku for
+`boot`, Sonnet for the others. Gas Town already runs `dog` on Haiku. It also lowers their effort and
 schedules at most six polecats at a time. `--no-profile` goes back to one model.
 
 ```bash
