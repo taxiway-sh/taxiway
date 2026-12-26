@@ -85,37 +85,34 @@ lab_may_hold_data() {
 # beads-version still applies. The default version cannot be told from an
 # explicit one, so it is only reported as not applied.
 keep_installed_set() {
-  local installed_dolt installed_beads installed_gascity kept skipped upgrade
+  local installed_dolt installed_beads installed_gascity kept skipped=""
   local wanted_dolt="$DOLT_VERSION"
   [[ -z "${TAXIWAY_SET_DOLT_VERSION:-}" ]] || return 0
   installed_dolt="$(installed_version dolt)" || installed_dolt=""
   [[ "$installed_dolt" != "$wanted_dolt" ]] || return 0
   lab_may_hold_data || return 0
-  upgrade="taxiway up ${TAXIWAY_LAB:-<lab>} --set dolt-version="
-  [[ -n "$installed_dolt" ]] || die "this lab holds data in $LAB_WORK_DIR, but its Dolt release is unknown; name the release that wrote it: ${upgrade}<version>"
+  [[ -n "$installed_dolt" ]] || die "this lab holds data in $LAB_WORK_DIR, but its Dolt release is unknown; name the release that wrote it: taxiway up ${TAXIWAY_LAB:-<lab>} --set dolt-version=<version>"
 
   installed_gascity="$(installed_version gc)" || installed_gascity=""
-  skipped="Gas City $GASCITY_VERSION"
-  DOLT_VERSION="$installed_dolt"
-  GASCITY_VERSION="${installed_gascity:-$GASCITY_VERSION}"
-  if [[ -n "${TAXIWAY_SET_BEADS_VERSION:-}" ]]; then
-    kept="Gas City $GASCITY_VERSION and Dolt $DOLT_VERSION"
-    skipped="$skipped and Dolt $wanted_dolt"
-  else
-    skipped="$skipped, Beads $BEADS_VERSION and Dolt $wanted_dolt"
-    installed_beads="$(installed_version bd)" || installed_beads=""
-    BEADS_VERSION="${installed_beads:-$BEADS_VERSION}"
-    kept="Gas City $GASCITY_VERSION, Beads $BEADS_VERSION and Dolt $DOLT_VERSION"
+  installed_gascity="${installed_gascity:-$GASCITY_VERSION}"
+  if [[ "$installed_gascity" != "$GASCITY_VERSION" ]]; then
+    skipped="Gas City $GASCITY_VERSION, "
+    GASCITY_VERSION="$installed_gascity"
   fi
-  log "Keeping $kept: this lab already holds data"
-  printf '  Not applied: the set of %s\n' "$skipped"
-  printf '  Dolt %s may change that data for good. Prefer a new lab. To move this one:\n' "$wanted_dolt"
-  printf "  1. In 'taxiway shell %s', stop the city: gc stop %s; gc supervisor stop --wait\n" "${TAXIWAY_LAB:-<lab>}" "$CITY_DIR"
-  printf "  2. There, check that no Dolt server is left: pgrep -af 'db-proxy-child|dolt sql-server'\n"
-  printf "     If one is, run 'bd dolt stop' in %s and in each rig, then check again.\n" "$CITY_DIR"
-  printf '     If one remains, do not go on and do not kill it: use a new lab.\n'
-  printf '  3. Run no other gc or bd command, which could start it again, and keep a copy of %s\n' "$LAB_WORK_DIR"
-  printf '  4. Run: %s%s\n' "$upgrade" "$wanted_dolt"
+  kept="Gas City $GASCITY_VERSION"
+  if [[ -z "${TAXIWAY_SET_BEADS_VERSION:-}" ]]; then
+    installed_beads="$(installed_version bd)" || installed_beads=""
+    installed_beads="${installed_beads:-$BEADS_VERSION}"
+    if [[ "$installed_beads" != "$BEADS_VERSION" ]]; then
+      skipped="${skipped}Beads $BEADS_VERSION, "
+      BEADS_VERSION="$installed_beads"
+    fi
+    kept="$kept, Beads $BEADS_VERSION"
+  fi
+  DOLT_VERSION="$installed_dolt"
+  log "Keeping $kept, Dolt $DOLT_VERSION: this lab already holds data"
+  printf '  Not applied: %sDolt %s\n' "$skipped" "$wanted_dolt"
+  printf '  Another Dolt release may change that data for good: use a new lab for it.\n'
 }
 
 resolve_versions

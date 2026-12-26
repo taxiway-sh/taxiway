@@ -175,19 +175,9 @@ City, Beads and Dolt, and says what it did not apply. An explicit
 `beads-version` still applies. To install another `version` on the current Dolt
 release, name that release with `dolt-version`.
 
-Prefer a new lab for the new releases. To move an existing lab:
-
-1. In `taxiway shell <lab>`, stop the city:
-   `gc stop /lab/work/gc; gc supervisor stop --wait`.
-2. There, check that no Dolt server is left; it can outlive `gc stop`:
-   `pgrep -af 'db-proxy-child|dolt sql-server'` must print nothing. If it prints
-   a process, run `bd dolt stop` in `/lab/work/gc` and in each rig, then check
-   again. If one remains, do not go on and do not kill it, because it may be
-   writing: use a new lab.
-3. Keep a copy of `/lab/work`. Run no other `gc` or `bd` command between the
-   check and the end of the copy: even one that only reads can start the server
-   again.
-4. Run `taxiway up <lab> --set dolt-version=<version>`.
+To get another Dolt release, use a new lab. An explicit `dolt-version` still
+changes it in an existing lab, but Taxiway makes no copy of the data first and
+the change may be permanent.
 
 ## Shell Behavior
 
