@@ -63,8 +63,8 @@ taxiway up mylab --type gastown --profile budget
 With this profile, the `model` setting no longer applies to any role. Sonnet and
 Haiku are the versions that the lab's gateway uses by default. Each start copies
 the profile's settings again, over changes made to `settings/config.json` in the
-lab. Agents that are
-already running keep their model until they are started again.
+lab. Agents that are already running keep their model, also after a handoff, until
+they are started again.
 
 ## Settings
 

@@ -138,6 +138,9 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 		if err != nil {
 			return err
 		}
+		if err := prepareOrchestratorProfileRuntime(state, ref, baseEnv, opts.ClearProfile); err != nil {
+			return err
+		}
 		return planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts)
 	case phases.PhaseGateway:
 		return planGateway(state, ref, &dryRunPlan{out: stdout})

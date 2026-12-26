@@ -67,7 +67,6 @@ if taxiway_is_plan; then
     else
         log "Initializing Gas Town HQ at $HQ_DIR"
     fi
-    log "Applying Gas Town profile settings"
     log "Adding rig '$TAXIWAY_RIG_NAME' from ${TAXIWAY_RIG_SOURCE_URL:-$TAXIWAY_REPO_URL} when missing"
     if [[ -n "${TAXIWAY_REPO_REF:-}" ]]; then
         log "Checking out rig ref ${TAXIWAY_REPO_REF}"

@@ -255,7 +255,8 @@ _start_profile_hq() {
     "$@" bash "$START_SH" >/dev/null
 }
 
-# _check_routing <models>: "budget", or "single" for the preset alone.
+# _check_routing <models>: "budget", "single" for the preset alone, or "removed" for
+# the preset alone after a profile.
 _check_routing() {
   python3 - "$hq_profile" "$1" <<'PY'
 import json
@@ -281,6 +282,13 @@ assert settings["default_agent"] == "claude-code-litellm", settings["default_age
 assert "claude-code-litellm" in registry
 if routing == "budget":
     assert settings["role_effort"]["boot"] == "low"
+else:
+    for key in ("role_effort", "cost_tier", "scheduler"):
+        assert key not in settings, key
+if routing == "removed":
+    # A running agent hands off to the agent it was started with.
+    for name in ("claude-sonnet", "claude-haiku"):
+        assert registry[name]["command"] == "/lab/orchestrators/gastown/launch-agent.sh", name
 PY
 }
 
@@ -303,12 +311,23 @@ _assert_not_contains "the daemon keeps running when nothing changed" "$(cat "$gt
 
 : > "$gt_log"
 _start_profile_hq
-_expect_routing "a start without the profile goes back to the single model" single
+_expect_routing "a start without the profile goes back to the single model" removed
 _assert_contains "the daemon restarts after that too" "$(cat "$gt_log")" "gt daemon stop"
 
 _start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$profile_dir"
 _start_profile_hq TAXIWAY_ORCH_PROFILE_CLEAR=true
-_expect_routing "removing the profile restores the single model" single
+_expect_routing "removing the profile restores the single model" removed
+
+python3 - "$hq_profile/settings/config.json" <<'PY'
+import json
+import sys
+
+settings = json.load(open(sys.argv[1]))
+settings["scheduler"] = {"max_polecats": 3}
+json.dump(settings, open(sys.argv[1], "w"))
+PY
+_start_profile_hq
+_assert_contains "without a profile, a start keeps the lab's own settings" "$(cat "$hq_profile/settings/config.json")" '"max_polecats": 3'
 
 echo "=== gastown start logs daemon output when gt up fails ==="
 
