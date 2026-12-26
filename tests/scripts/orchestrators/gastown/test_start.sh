@@ -357,6 +357,64 @@ _start_profile_hq
 _expect_routing "removing the profile after a forced start restores the single model" removed
 _assert_contains "removing a profile keeps the lab's own agents" "$(cat "$hq_profile/settings/agents.json")" '"own-command"'
 
+echo "=== gastown start keeps every role on a launcher agent ==="
+# The user's own Claude agent, added in the lab without a profile.
+python3 - "$hq_profile/settings/config.json" <<'PY'
+import json
+import sys
+
+settings = json.load(open(sys.argv[1]))
+settings["agents"] = {"own-claude": {"command": "claude", "args": ["--model", "own-model"], "env": {"ANTHROPIC_BASE_URL": "http://own.example"}}}
+json.dump(settings, open(sys.argv[1], "w"))
+PY
+_start_profile_hq
+if python3 - "$hq_profile/settings" <<'PY'
+import json
+import sys
+
+settings = json.load(open(f"{sys.argv[1]}/config.json"))
+registry = json.load(open(f"{sys.argv[1]}/agents.json"))["agents"]
+assert settings["agents"] == {"own-claude": {"command": "claude", "args": ["--model", "own-model"], "env": {"ANTHROPIC_BASE_URL": "http://own.example"}}}
+assert "own-claude" not in registry
+PY
+then
+  _pass "without a profile, a start leaves the user's own Claude agent alone"
+else
+  _fail "without a profile, a start leaves the user's own Claude agent alone"
+fi
+
+other_profile="$tmp/other-profile"
+mkdir -p "$other_profile/settings"
+cat > "$other_profile/settings/config.json" <<'JSON'
+{
+  "default_agent": "cheap",
+  "agents": {
+    "cheap": {"command": "claude", "args": ["--model", "sonnet"]},
+    "not-claude": {"command": "other-tool"}
+  },
+  "role_agents": {"mayor": "missing", "crew": "not-claude", "witness": "cheap"}
+}
+JSON
+_start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$other_profile"
+if python3 - "$hq_profile/settings" <<'PY'
+import json
+import sys
+
+roles = json.load(open(f"{sys.argv[1]}/config.json"))["role_agents"]
+registry = json.load(open(f"{sys.argv[1]}/agents.json"))["agents"]
+assert roles["mayor"] == "claude-code-litellm", roles
+assert roles["crew"] == "claude-code-litellm", roles
+assert roles["witness"] == "cheap", roles
+assert roles["deacon"] == "cheap", roles
+for role, name in roles.items():
+    assert registry[name]["command"] == "/lab/orchestrators/gastown/launch-agent.sh", role
+PY
+then
+  _pass "a role with an unknown or other agent uses the lab's preset"
+else
+  _fail "a role with an unknown or other agent uses the lab's preset"
+fi
+
 echo "=== gastown start logs daemon output when gt up fails ==="
 
 tmp_failure="$(mktemp -d)"

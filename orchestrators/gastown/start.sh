@@ -174,8 +174,9 @@ def full_model(args):
 # The Claude agents of a profile run through the launcher too, which loads the
 # gateway settings. They move to agents.json: Gas Town reads config.json first
 # and starts its own Claude command for some roles when it finds them there.
+# Without a profile, the agents in config.json are the user's own: leave them.
 town_agents = town_settings.get("agents")
-if isinstance(town_agents, dict):
+if profile_config and isinstance(town_agents, dict):
     for name, agent in list(town_agents.items()):
         if isinstance(agent, dict) and agent.get("command") == "claude":
             agents[name] = {**agent, **launched(full_model(agent.get("args") or []))}

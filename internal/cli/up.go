@@ -986,9 +986,6 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		if script == "" {
 			return nil // no workspace.sh = skip silently
 		}
-		if err := prepareOrchestratorProfileRuntime(state, ref, baseEnv, clearProfile); err != nil {
-			return err
-		}
 		if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
 			return err
 		}

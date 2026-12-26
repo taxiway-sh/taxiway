@@ -518,6 +518,14 @@ func TestUp_ChangedProfileRunsOnlyStartAgain(t *testing.T) {
 		require.True(t, containsStr(mock.ExecLog, "start.sh"))
 		require.False(t, containsStr(mock.ExecLog, "workspace.sh"))
 	}
+
+	mock.ExecLog, mock.ExecEnvLog = nil, nil
+	_, _, err = execUpRoot(t, root, stdout, stderr, "workspace", "gastown")
+	require.NoError(t, err)
+	require.True(t, containsStr(mock.ExecLog, "workspace.sh"))
+	for _, env := range mock.ExecEnvLog {
+		require.NotContains(t, env, "TAXIWAY_ORCH_PROFILE_NAME")
+	}
 }
 
 func TestRunNoProfileClearsPersistedProfile(t *testing.T) {
