@@ -131,6 +131,9 @@ Analyze one named recording:
 taxiway record analyze mylab --record delivery-run
 ```
 
+When several recordings have that name, pass the ID shown by `record list`
+instead.
+
 Taxiway generates an analysis prompt and runs it with the configured local
 runner.
 

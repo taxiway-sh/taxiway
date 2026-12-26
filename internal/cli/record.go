@@ -277,7 +277,7 @@ Supported runners:
 			return runRecordAnalyze(cmd, state, args[0], recordName, promptOnly, runnerName, detailLevel, !noProgress, pretty, interactive, language)
 		},
 	}
-	cmd.Flags().StringVar(&recordName, "record", "", "recording name to analyze")
+	cmd.Flags().StringVar(&recordName, "record", "", "name or ID of the recording to analyze")
 	cmd.Flags().BoolVar(&promptOnly, "prompt-only", false, "print the generated prompt without launching an agent runner")
 	cmd.Flags().BoolVar(&interactive, "interactive", false, "launch the selected runner in its native interactive UI")
 	cmd.Flags().StringVar(&runnerName, "runner", "", "agent runner for this invocation (codex or claude-code; overrides TAXIWAY_ANALYZE_RUNNER)")
@@ -744,16 +744,21 @@ func runRecordAnalyze(cmd *cobra.Command, state *RootState, lab, recordName stri
 
 func selectAnalysisRecordings(lab string, idx recording.Index, recordName string) ([]recording.Session, error) {
 	if recordName != "" {
+		var named []recording.Session
 		for _, session := range idx.Sessions {
-			if session.Name != recordName {
-				continue
+			if session.Name == recordName || session.ID == recordName {
+				named = append(named, session)
 			}
-			if session.State != recording.StateStopped {
-				return nil, fmt.Errorf("recording %q for lab %q is not stopped; stop it before analysis", recordName, lab)
-			}
-			return []recording.Session{session}, nil
 		}
-		return nil, fmt.Errorf("recording %q not found for lab %q", recordName, lab)
+		switch {
+		case len(named) == 0:
+			return nil, fmt.Errorf("recording %q not found for lab %q", recordName, lab)
+		case len(named) > 1:
+			return nil, fmt.Errorf("recording name %q is ambiguous for lab %q; pass its ID from record list to --record", recordName, lab)
+		case named[0].State != recording.StateStopped:
+			return nil, fmt.Errorf("recording %q for lab %q is not stopped; stop it before analysis", recordName, lab)
+		}
+		return named, nil
 	}
 
 	var selected []recording.Session
