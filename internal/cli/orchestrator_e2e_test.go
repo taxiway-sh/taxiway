@@ -20,7 +20,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -1596,34 +1595,28 @@ git -C "$clone" -c user.name=e2e -c user.email=e2e@example.invalid commit --quie
 git -C "$clone" push --quiet origin "HEAD:refs/heads/$2"`, branch)
 }
 
-// assertE2EMirrorBranchReadable fetches as the documentation says: from the
-// mirror or, when another user owns it, from a bundle that the lab writes out.
+// assertE2EMirrorBranchReadable reads the lab's push as the documentation says:
+// from a bundle that Git in the lab writes out.
 func assertE2EMirrorBranchReadable(t *testing.T, state *RootState, id, branch string) {
 	t.Helper()
-	ref := e2eWorkspaceRef(t, state, id)
-	mirror := hostWorkspaceBareRepoPath(config.StateDir(state.Flags.StateDir, state.RepoDir), ref)
-	info, err := os.Stat(filepath.Dir(mirror))
+	path := filepath.Join(t.TempDir(), "lab.bundle")
+	bundle, err := os.Create(path)
 	require.NoError(t, err)
-	if owner, ok := info.Sys().(*syscall.Stat_t); ok && int(owner.Uid) != os.Getuid() {
-		mirror = filepath.Join(t.TempDir(), "lab.bundle")
-		bundle, err := os.Create(mirror)
-		require.NoError(t, err)
-		defer bundle.Close()
-		var stderr bytes.Buffer
-		res, err := state.Driver.Exec(context.Background(), id, driver.ExecRequest{
-			Workdir: "/lab",
-			Argv:    []string{"git", "--git-dir=" + workspaceBareRepoPath(ref), "bundle", "create", "-", "--all"},
-			Stdout:  bundle,
-			Stderr:  &stderr,
-		})
-		require.NoError(t, err)
-		require.Zero(t, res.ExitCode, "make a bundle in the lab: %s", stderr.String())
-	}
+	defer bundle.Close()
+	var stderr bytes.Buffer
+	res, err := state.Driver.Exec(context.Background(), id, driver.ExecRequest{
+		Workdir: "/lab",
+		Argv:    []string{"git", "--git-dir=" + workspaceBareRepoPath(e2eWorkspaceRef(t, state, id)), "bundle", "create", "-", "--all"},
+		Stdout:  bundle,
+		Stderr:  &stderr,
+	})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "make a bundle in the lab: %s", stderr.String())
 	results := filepath.Join(t.TempDir(), "results")
 	var subject string
 	for _, args := range [][]string{
 		{"init", "--quiet", results},
-		{"-C", results, "fetch", "--quiet", "--no-tags", mirror, "+refs/heads/*:refs/remotes/lab/*"},
+		{"-C", results, "fetch", "--quiet", "--no-tags", path, "+refs/heads/*:refs/remotes/lab/*"},
 		{"-C", results, "log", "-1", "--format=%s", "refs/remotes/lab/" + branch},
 	} {
 		out, err := exec.Command("git", args...).CombinedOutput()
