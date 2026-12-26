@@ -79,8 +79,9 @@ issue is summarized for the maintainer; a new problem goes through
 ### External PR
 
 1. **Acknowledge** and thank the contributor.
-2. **Shape.** Check the link to an issue (`Fixes #NN`), that the change stays
-   within that issue's scope, the
+2. **Shape.** Check the link to an issue, as
+   [Pull request labels](../../../docs/contributing/issues.md#pull-request-labels)
+   describes it, that the change stays within that issue's scope, the
    [PR template](../../../.github/pull_request_template.md) sections and a
    [Conventional Commits](../../../docs/contributing/development.md#commit-messages)
    title. Check whether the head is behind `main` and whether it merges
