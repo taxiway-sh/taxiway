@@ -982,7 +982,8 @@ func dockerNetworkMissing(output, network string) bool {
 	for _, line := range strings.Split(output, "\n") {
 		switch strings.TrimSpace(line) {
 		case "Error response from daemon: network " + network + " not found",
-			"Error response from daemon: No such network: " + network:
+			"Error response from daemon: No such network: " + network,
+			"Error: No such network: " + network: // printed by the client, up to Docker 20.10
 			return true
 		}
 	}

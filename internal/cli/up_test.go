@@ -2342,12 +2342,20 @@ func TestDryRunOfAVersionChangeKeepsPhaseMarkers(t *testing.T) {
 	require.Equal(t, "0.159.0", saved.Settings["codex-version"])
 }
 
-func TestDryRunOfRunSaysThatANewVersionNeedsPrepare(t *testing.T) {
+func TestDryRunOfRunSaysThatTheLabNeedsPrepare(t *testing.T) {
 	for _, tc := range []struct {
-		version string
-		dryRun  bool
-		stops   bool
-	}{{"0.160.0", true, true}, {"0.159.0", true, false}, {"0.160.0", false, true}} {
+		version  string
+		verified bool
+		dryRun   bool
+		stops    bool
+	}{
+		{"0.160.0", true, true, true},
+		{"0.160.0", true, false, true},
+		{"0.159.0", true, true, false},
+		// The real command has already saved this version, or prepare is not finished.
+		{"0.159.0", false, true, true},
+		{"0.159.0", false, false, true},
+	} {
 		root, state, mock, out, errOut := buildUpTestRoot(t)
 		ref := config.LabRef{Lab: "pinned", Orch: "gastown", Driver: "mock", Settings: map[string]string{"codex-version": "0.159.0"}}
 		id := idName(ref.Lab)
@@ -2355,6 +2363,9 @@ func TestDryRunOfRunSaysThatANewVersionNeedsPrepare(t *testing.T) {
 		require.NoError(t, mock.WriteLabRef(context.Background(), id, ref))
 		for _, phase := range phases.Order {
 			require.NoError(t, phases.Mark(state.Flags.StateDir, id, phase))
+		}
+		if !tc.verified {
+			require.NoError(t, phases.Clear(state.Flags.StateDir, id, phases.PhaseVerify))
 		}
 		if tc.dryRun {
 			state.Driver = driver.NewDryRun(mock)

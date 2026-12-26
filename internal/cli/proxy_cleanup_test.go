@@ -124,6 +124,7 @@ func TestConnectProxyToRouteNetworksMissingNetwork(t *testing.T) {
 	for _, detail := range []string{
 		"Error response from daemon: network gone_default not found",
 		"Error response from daemon: No such network: gone_default",
+		"Error: No such network: gone_default",
 		"WARNING: unrelated notice\nError response from daemon: network gone_default not found",
 	} {
 		t.Run(detail, func(t *testing.T) {
@@ -260,6 +261,7 @@ func TestDisconnectProxyAcceptsANetworkAlreadyRemoved(t *testing.T) {
 	for _, detail := range []string{
 		"Error response from daemon: network gone_default not found",
 		"Error response from daemon: No such network: gone_default",
+		"Error: No such network: gone_default",
 	} {
 		writeFakeDocker(t, fmt.Sprintf("#!/bin/sh\necho %q >&2\nexit 1\n", detail))
 		require.NoError(t, disconnectProxyFromNetwork(&RootState{}, "gone_default"), detail)
