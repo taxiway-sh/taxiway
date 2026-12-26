@@ -85,7 +85,7 @@ func newListCmd(state *RootState) *cobra.Command {
 }
 
 // labDeletionScope says what goes with a lab. rm and destroy print it.
-const labDeletionScope = "This deletes the workspace with its unpushed work, the work pushed to the lab's local repository, the recordings, and the lab's traces in Langfuse."
+const labDeletionScope = "This deletes the workspace with its unpushed work, the work pushed to the lab's local repository, the recordings, and the lab's Langfuse project."
 
 // newRmCmd: taxiway rm <lab> — delete lab runtime state + clear phase markers
 func newRmCmd(state *RootState) *cobra.Command {

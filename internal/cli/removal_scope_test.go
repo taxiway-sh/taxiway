@@ -192,7 +192,7 @@ func TestRmSaysWhatItDeletesBeforeAsking(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Contains(t, out, labDeletionScope+"\nDelete lab \"gastown\"? [y/N]")
-	require.Contains(t, labDeletionScope, "traces in Langfuse")
+	require.Contains(t, labDeletionScope, "the lab's Langfuse project")
 	require.Contains(t, out, "Aborted.")
 	exists, err := mock.Exists(t.Context(), id)
 	require.NoError(t, err)

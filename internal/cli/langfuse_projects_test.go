@@ -165,7 +165,7 @@ esac
 
 			out, _, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes", "--dry-run")
 			require.NoError(t, err)
-			require.Contains(t, out, "Removing Langfuse project and its traces")
+			require.Contains(t, out, "Removing the lab's Langfuse project")
 			require.Contains(t, out, "Deleting the lab's local repository and recordings")
 			require.NoFileExists(t, filepath.Join(tmp, "searched"))
 
