@@ -42,6 +42,12 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway rm <lab>` | Delete a lab |
 | `taxiway reset <lab> --yes` | Reset a lab and clear phase markers after success |
 
+A lab that cannot be inspected is listed with the status `unknown`.
+`taxiway list` and `taxiway status` still show every other lab, then print the
+error and exit with a nonzero status. `taxiway list` itself needs the program
+of the selected driver, `docker` or `limactl`. Any other state that Docker or
+Lima reports, such as `paused` or `broken`, is shown under its own name.
+
 ## Runtime
 
 | Command | Description |

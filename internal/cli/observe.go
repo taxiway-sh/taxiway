@@ -1670,7 +1670,7 @@ func printStatusLabs(w interface{ Write([]byte) (int, error) }, state *RootState
 		return nil
 	}
 	printStatusLabDetails(w, rows)
-	return nil
+	return labInspectionErrors(rows)
 }
 
 func printStatusLabDetails(w interface{ Write([]byte) (int, error) }, rows []labRuntimeRow) {

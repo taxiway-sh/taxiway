@@ -387,10 +387,11 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			out, err := exec.CommandContext(ctx, "docker", "unpause", id).CombinedOutput()
 			require.NoError(t, err, "resume owned lab: %s", out)
 		})
-		runE2EAssert(t, "assert:paused-lab-reported-stopped", func(t *testing.T) {
+		runE2EAssert(t, "assert:paused-lab-reported-paused", func(t *testing.T) {
 			st, err := state.Driver.Status(context.Background(), id)
 			require.NoError(t, err)
-			require.Equal(t, "stopped", st.State, "paused lab must stay within the status contract")
+			require.Equal(t, "paused", st.State, "a paused lab must not be reported as stopped")
+			require.Contains(t, runE2ECommand(t, root, tb, "list", lab), "paused")
 		})
 	})
 

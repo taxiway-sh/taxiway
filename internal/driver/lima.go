@@ -44,18 +44,25 @@ func (l *LimaDriver) Exists(ctx context.Context, id string) (bool, error) {
 }
 
 func (l *LimaDriver) Running(ctx context.Context, id string) (bool, error) {
+	state, err := limaState(ctx, id)
+	return state == "running", err
+}
+
+// limaState returns the status that Lima reports for a VM, in lower case, or an
+// empty string when it reports none.
+func limaState(ctx context.Context, id string) (string, error) {
 	out, err := exec.CommandContext(ctx, "limactl", "list", "--format={{.Name}} {{.Status}}").Output()
 	if err != nil {
-		return false, inspectionError("limactl list", err)
+		return "", inspectionError("limactl list", err)
 	}
 	scanner := bufio.NewScanner(strings.NewReader(string(out)))
 	for scanner.Scan() {
 		parts := strings.Fields(scanner.Text())
 		if len(parts) >= 2 && parts[0] == id {
-			return parts[1] == "Running", nil
+			return strings.ToLower(parts[1]), nil
 		}
 	}
-	return false, nil
+	return "", nil
 }
 
 // LimaTemplateData holds the values injected into agent-lab.yaml.tmpl.
@@ -204,13 +211,12 @@ func (l *LimaDriver) Status(ctx context.Context, id string) (Status, error) {
 	if !exists {
 		return Status{Name: id, State: "absent", Driver: "lima"}, nil
 	}
-	running, err := l.Running(ctx, id)
+	state, err := limaState(ctx, id)
 	if err != nil {
 		return Status{}, err
 	}
-	state := "stopped"
-	if running {
-		state = "running"
+	if state == "" {
+		return Status{}, fmt.Errorf("limactl list %s: no state reported", id)
 	}
 	st := Status{Name: id, State: state, Driver: "lima"}
 	if raw, err := os.ReadFile(filepath.Join(l.stateDir, config.LabDirOf(id), "created_at")); err == nil {
@@ -235,9 +241,9 @@ func (l *LimaDriver) List(ctx context.Context) ([]Status, error) {
 		if !strings.HasPrefix(name, config.DefaultPrefix) {
 			continue
 		}
-		state := "stopped"
-		if len(parts) >= 2 && parts[1] == "Running" {
-			state = "running"
+		state := "unknown"
+		if len(parts) >= 2 {
+			state = strings.ToLower(parts[1])
 		}
 		st := Status{Name: name, State: state, Driver: "lima"}
 		if raw, err := os.ReadFile(filepath.Join(l.stateDir, config.LabDirOf(name), "created_at")); err == nil {
