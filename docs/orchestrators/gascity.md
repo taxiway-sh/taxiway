@@ -179,8 +179,15 @@ Prefer a new lab for the new releases. To move an existing lab:
 
 1. In `taxiway shell <lab>`, stop the city:
    `gc stop /lab/work/gc; gc supervisor stop --wait`.
-2. Keep a copy of `/lab/work`.
-3. Run `taxiway up <lab> --set dolt-version=<version>`.
+2. There, check that no Dolt server is left; it can outlive `gc stop`:
+   `pgrep -af 'db-proxy-child|dolt sql-server'` must print nothing. If it prints
+   a process, run `bd dolt stop` in `/lab/work/gc` and in each rig, then check
+   again. If one remains, do not go on and do not kill it, because it may be
+   writing: use a new lab.
+3. Keep a copy of `/lab/work`. Run no other `gc` or `bd` command between the
+   check and the end of the copy: even one that only reads can start the server
+   again.
+4. Run `taxiway up <lab> --set dolt-version=<version>`.
 
 ## Shell Behavior
 

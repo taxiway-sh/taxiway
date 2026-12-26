@@ -111,8 +111,11 @@ keep_installed_set() {
   printf '  Not applied: the set of %s\n' "$skipped"
   printf '  Dolt %s may change that data for good. Prefer a new lab. To move this one:\n' "$wanted_dolt"
   printf "  1. In 'taxiway shell %s', stop the city: gc stop %s; gc supervisor stop --wait\n" "${TAXIWAY_LAB:-<lab>}" "$CITY_DIR"
-  printf '  2. Keep a copy of %s\n' "$LAB_WORK_DIR"
-  printf '  3. Run: %s%s\n' "$upgrade" "$wanted_dolt"
+  printf "  2. There, check that no Dolt server is left: pgrep -af 'db-proxy-child|dolt sql-server'\n"
+  printf "     If one is, run 'bd dolt stop' in %s and in each rig, then check again.\n" "$CITY_DIR"
+  printf '     If one remains, do not go on and do not kill it: use a new lab.\n'
+  printf '  3. Run no other gc or bd command, which could start it again, and keep a copy of %s\n' "$LAB_WORK_DIR"
+  printf '  4. Run: %s%s\n' "$upgrade" "$wanted_dolt"
 }
 
 resolve_versions
