@@ -322,6 +322,7 @@ func (l *LimaDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 	args := append([]string{"shell", "--workdir=" + req.Workdir, id, "--"}, req.Argv...)
 	//nolint:gosec
 	cmd := exec.CommandContext(ctx, "limactl", args...)
+	cmd.Stdin = req.Stdin
 
 	stdout := req.Stdout
 	if stdout == nil {

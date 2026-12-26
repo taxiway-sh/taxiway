@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -533,7 +534,11 @@ func (d *DockerDriver) Exec(ctx context.Context, id string, req ExecRequest) (Ex
 	}
 
 	// docker exec -w <workdir> <id> <argv...>
-	dockerArgs := append(dockerUserExecArgs(), "-w", workdir, id) //nolint:gocritic
+	execArgs := dockerUserExecArgs()
+	if req.Stdin != nil {
+		execArgs = append(execArgs, "-i") // Without it, docker exec drops the input.
+	}
+	dockerArgs := append(slices.Clone(execArgs), "-w", workdir, id) //nolint:gocritic
 	dockerArgs = append(dockerArgs, req.Argv...)
 
 	//nolint:gosec
@@ -542,7 +547,7 @@ func (d *DockerDriver) Exec(ctx context.Context, id string, req ExecRequest) (Ex
 	// Build environment: docker exec -e KEY=VALUE ...
 	if len(req.Env) > 0 {
 		envArgs := make([]string, 0, len(req.Env)*2+len(dockerArgs))
-		envArgs = append(envArgs, dockerUserExecArgs()...)
+		envArgs = append(envArgs, execArgs...)
 		for k, v := range req.Env {
 			envArgs = append(envArgs, "-e", k+"="+v)
 		}
@@ -551,6 +556,7 @@ func (d *DockerDriver) Exec(ctx context.Context, id string, req ExecRequest) (Ex
 		//nolint:gosec
 		cmd = exec.CommandContext(ctx, "docker", envArgs...)
 	}
+	cmd.Stdin = req.Stdin
 
 	stdout := req.Stdout
 	if stdout == nil {

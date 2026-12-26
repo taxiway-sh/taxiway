@@ -322,6 +322,17 @@ exit 9
 	}, readCommandLog(t, logPath))
 }
 
+func TestLimaExecForwardsInput(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+[ "$2" = "--workdir=/" ] || /bin/cat >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+`)
+	_, err := NewLimaDriver(t.TempDir()).Exec(context.Background(), "taxiway-demo", ExecRequest{
+		Workdir: "/lab", Argv: []string{"cat"}, Stdin: strings.NewReader("one line\n"),
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"one line"}, readCommandLog(t, logPath))
+}
+
 func installFakeLimactl(t *testing.T, script string) string {
 	t.Helper()
 	binDir := t.TempDir()

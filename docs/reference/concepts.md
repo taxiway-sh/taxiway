@@ -101,6 +101,29 @@ The host's copy uses about as much disk as the source, and each workspace phase
 sends the lab a complete copy. `taxiway reset` keeps it, as it keeps the lab's
 bare repository; `taxiway rm` and `taxiway destroy` delete both.
 
+When the workspace phase runs again, Taxiway brings source updates into that
+local remote without discarding what the lab pushed: branches, tags, pull
+request refs and notes. One that the lab changed is kept, even if the source
+deletes it, with a warning when the source moves it differently. One that the lab
+deleted stays deleted, unless `--repo-ref` selects it. The source version stays
+available in the lab under `refs/taxiway/source/`, for example
+`git fetch origin refs/taxiway/source/heads/main`. A ref selected with
+`--repo-ref`, such as `pull/1/head`, follows the source in the same way. On a
+filesystem that ignores case, as on most Macs, refs whose names or folders
+differ only by case are not updated, and Taxiway names them in a warning.
+
+In a lab created with v0.4.0 or earlier, Taxiway cannot tell which branches the
+lab changed. It then only adds newer source commits to existing branches, and
+deletes none. To follow the source fully, save the lab's work elsewhere, then
+delete the lab with `taxiway rm` and create it again.
+
+Useful options:
+
+| Option | Description |
+|---|---|
+| `--repo-ref <branch|tag|sha>` | Checkout a specific ref |
+| `--repo-path <subdir>` | Use a subdirectory as the working root |
+
 ### Read what a lab pushed
 
 The host sees the lab's bare repository at `<lab-state>/<lab>/git/<repo>.git`.
@@ -117,13 +140,6 @@ because another user owns the lab's repository, which can happen on Linux, make
 a bundle in the lab, with `git --git-dir=/lab/git/repo.git bundle create
 /lab/git/results.bundle --all`, and fetch from
 `~/.taxiway/lab-state/mylab/git/results.bundle` with the same options.
-
-Useful options:
-
-| Option | Description |
-|---|---|
-| `--repo-ref <branch|tag|sha>` | Checkout a specific ref |
-| `--repo-path <subdir>` | Use a subdirectory as the working root |
 
 ## State
 
