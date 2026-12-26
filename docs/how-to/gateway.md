@@ -89,6 +89,12 @@ Codex, `anthropic` for Claude Code and Gas Town. This lets Claude's helper agent
 use Haiku or Sonnet while the main agent uses Opus. It does not make a model
 available on an account whose subscription or API permissions exclude it.
 
+A gateway needs at least one usable model. ChatGPT models count only once
+[`taxiway credentials codex`](#codex-subscription-routing) has prepared their
+credentials, so a Codex lab without them stops at the `gateway` phase, and the
+error lists why each candidate model was excluded. `--skip-auth-check` and
+`auth_mode=api-key` do not lift this.
+
 Run `taxiway describe codex` or `taxiway describe claude-code` to inspect the
 catalog. Deprecated models show their retirement date and replacement; they
 remain routable when explicitly selected as the main model or an alias default.
@@ -275,7 +281,8 @@ gateway has exported them.
 |---|---|
 | Gateway URL unavailable | Run `taxiway status`; verify Docker, the shared proxy, and the lab gateway containers |
 | LiteLLM UI auth fails | Use `admin` and the `Password/API key` printed by `taxiway access` |
-| Codex route fails auth | Run `codex login`, then `taxiway credentials codex`, then `taxiway gateway <lab>` |
+| `taxiway up` stops at the `gateway` phase of a Codex lab with `no usable LiteLLM models` | Run `codex login`, then `taxiway credentials codex`, then `taxiway up <lab>` |
+| Codex route of a started lab fails auth | Run `codex login`, then `taxiway credentials codex`, then `taxiway gateway <lab>` |
 | Claude route fails auth | Verify Claude Code is logged in and `forward_client_headers_to_llm_api` is enabled |
 | Langfuse has no traces | Start observability, refresh the gateway, then send model traffic through LiteLLM |
 

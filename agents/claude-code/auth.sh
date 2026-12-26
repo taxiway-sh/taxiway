@@ -59,6 +59,8 @@ fi
 log "Starting Claude Code interactive authentication"
 printf 'Complete the Claude Code login flow below. When finished, exit Claude Code to continue with taxiway.\n\n'
 
+# As in every start path: without it, this session can turn on Remote Control.
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-1}"
 "$CLAUDE"
 
 if [ -s "${HOME}/.claude/.credentials.json" ]; then
