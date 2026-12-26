@@ -105,9 +105,10 @@ By default, taxiway up runs prepare then run.
 --type <orch>   required when creating a new lab (defaults to claude-code)
                 ignored when resuming — type is read from ref.json instead
 
-auth            checks declared agent authentication during auth and may
-                prompt interactively. Use --skip-auth-check only for tests or
-                intentionally unmanaged labs.
+auth            checks the auth mode and a required host login before
+                creating a lab, then checks declared agent authentication
+                during auth and may prompt interactively. Use --skip-auth-check
+                only for tests or intentionally unmanaged labs.
 
 --profile <name>
                 selects an orchestrator profile from
@@ -549,6 +550,12 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	}
 	if opts.from != "" && !opts.dryRun {
 		if err := preflightResumePrerequisites(ctx, state, id, stateDir, ref, opts, startIdx); err != nil {
+			return err
+		}
+	}
+
+	if !opts.dryRun && !opts.prepareOnly && !opts.skipAuthCheck {
+		if err := checkLoginsBeforeCreate(ctx, state, ref, id); err != nil {
 			return err
 		}
 	}
