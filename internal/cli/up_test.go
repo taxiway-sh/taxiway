@@ -926,6 +926,21 @@ func TestResumePreflightUsesRecordedDriver(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestUp_BootstrapFailureDoesNotMarkCompletion(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	id := idName("gastown")
+	mock.FailExec["bootstrap.sh"] = errors.New("Node.js 22 and a working npm are required")
+
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+	require.ErrorContains(t, err, "Node.js 22 and a working npm are required")
+	require.True(t, phases.Done(stateDir, id, phases.PhaseCreate))
+	for _, phase := range []phases.Phase{phases.PhaseBootstrap, phases.PhaseInstall, phases.PhaseVerify} {
+		require.False(t, phases.Done(stateDir, id, phase), "failed bootstrap must not complete %s", phase)
+	}
+	require.False(t, containsStr(mock.ExecLog, "install.sh"), "agent installation must not follow a failed bootstrap")
+}
+
 // TestUp_FailureMidway: if install fails, its marker is absent; bootstrap marker is present.
 func TestUp_FailureMidway(t *testing.T) {
 	root, state, mock, stdout, stderr := buildUpTestRoot(t)
@@ -2301,6 +2316,30 @@ func TestVersionChangeFailureInvalidatesCachedInstallForResume(t *testing.T) {
 	_, _, err = execUpRoot(t, root, out, errOut, "up", ref.Lab, "--prepare-only")
 	require.NoError(t, err)
 	require.Contains(t, mock.ExecLog, "install.sh")
+}
+
+func TestDryRunOfAVersionChangeKeepsPhaseMarkers(t *testing.T) {
+	_, state, mock, _, _ := buildUpTestRoot(t)
+	ref := config.LabRef{Lab: "pinned", Orch: "codex", Driver: "mock", Settings: map[string]string{"codex-version": "0.159.0"}}
+	id := idName(ref.Lab)
+	require.NoError(t, mock.Create(context.Background(), id, driver.CreateOptions{}))
+	require.NoError(t, mock.WriteLabRef(context.Background(), id, ref))
+	for _, phase := range phases.Order {
+		require.NoError(t, phases.Mark(state.Flags.StateDir, id, phase))
+	}
+	state.Flags.DryRun = true
+	state.Driver = driver.NewDryRun(mock)
+
+	changed, err := applySettingsFromFlags(context.Background(), state, id, &ref, []string{"codex-version=0.160.0"}, nil)
+
+	require.NoError(t, err)
+	require.True(t, changed, "the plan must still show the change")
+	for _, phase := range phases.Order {
+		require.True(t, phases.Done(state.Flags.StateDir, id, phase), "phase %s", phase)
+	}
+	saved, _, err := mock.ReadLabRef(context.Background(), id)
+	require.NoError(t, err)
+	require.Equal(t, "0.159.0", saved.Settings["codex-version"])
 }
 
 func TestVersionChangeUsesPersistedLabDriver(t *testing.T) {
