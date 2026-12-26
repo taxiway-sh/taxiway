@@ -142,21 +142,28 @@ func TestLabWithoutTracesNeedsNoLangfuse(t *testing.T) {
 
 // A renamed lab has a project under its first name.
 func TestLangfuseProjectIsFoundByTheIDInTheGatewayFiles(t *testing.T) {
-	for _, exists := range []bool{true, false} {
-		t.Run(fmt.Sprintf("project exists %v", exists), func(t *testing.T) {
+	for project, deleted := range map[string]bool{"renamed": true, "of the user": false, "none": false} {
+		t.Run(project, func(t *testing.T) {
 			tmp := t.TempDir()
 			t.Setenv("TAXIWAY_CONTEXT", "dev")
 			t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
 			t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
 			t.Setenv("FAKE_DIR", tmp)
-			t.Setenv("PROJECT_EXISTS", fmt.Sprint(exists))
+			t.Setenv("PROJECT", project)
 			writeFakeDocker(t, `#!/bin/sh
 case "$*" in
   *psql*)
     sql=
     while IFS= read -r line; do sql="$sql$line"; done
-    case "$PROJECT_EXISTS $sql" in "true "*"or id = 'project-1'"*) echo project-1 ;; esac
-    case "$sql" in *"delete from projects"*) : > "$FAKE_DIR/project-deleted" ;; esac ;;
+    found=
+    case "$PROJECT $sql" in
+      # Only a project that Taxiway created has taxiway_lab.
+      "renamed "*"or (id = 'project-1' and metadata->>'taxiway_lab' is not null)"*) found=1 ;;
+      "of the user "*"is not null"*) ;;
+      "of the user "*"id = 'project-1'"*) found=1 ;;
+    esac
+    [ -z "$found" ] || echo project-1
+    case "$found$sql" in 1*"delete from projects"*) : > "$FAKE_DIR/project-deleted" ;; esac ;;
   *clickhouse-client*) while read -r _; do :; done ;;
 esac
 `)
@@ -168,8 +175,8 @@ esac
 				require.NoError(t, removeLabLangfuseProject(state, tmp, ref))
 			})
 
-			require.Equal(t, exists, fileExists(filepath.Join(tmp, "project-deleted")))
-			require.Equal(t, !exists, strings.Contains(warnings, "no Langfuse project was found"), warnings)
+			require.Equal(t, deleted, fileExists(filepath.Join(tmp, "project-deleted")))
+			require.Equal(t, !deleted, strings.Contains(warnings, "no Langfuse project was found"), warnings)
 		})
 	}
 }

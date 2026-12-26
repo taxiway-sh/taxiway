@@ -180,6 +180,17 @@ func TestRmKeepsForeignFilesNextToTheLab(t *testing.T) {
 	require.NoDirExists(t, filepath.Join(stateDir, "demo"))
 }
 
+func TestRemovalWithoutALabNameDeletesNothing(t *testing.T) {
+	stateDir := t.TempDir()
+	require.NoError(t, config.WriteLabRef(stateDir, "taxiway-", config.LabRef{Lab: "taxiway-", Orch: "codex", Driver: "docker"}))
+	require.NoError(t, config.WriteLabRef(stateDir, "demo", config.LabRef{Lab: "demo", Orch: "codex", Driver: "docker"}))
+
+	require.ErrorContains(t, config.RemoveLabState(stateDir, "taxiway-"), "has no name")
+
+	require.FileExists(t, filepath.Join(stateDir, "demo", "ref.json"))
+	require.FileExists(t, filepath.Join(stateDir, "ref.json"))
+}
+
 func TestRemovalOfALinkedLabDirectoryKeepsItsTarget(t *testing.T) {
 	stateDir, target := t.TempDir(), t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(target, "work"), []byte("x"), 0o644))

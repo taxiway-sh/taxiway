@@ -273,7 +273,7 @@ func removeLabLangfuseProject(state *RootState, stateDir string, ref config.LabR
 	}
 	if len(projectIDs) == 0 {
 		if hasProject {
-			fmt.Fprintf(os.Stderr, "Warning: no Langfuse project was found for lab %q; it is already deleted, or remains under another name.\n", ref.Lab)
+			fmt.Fprintf(os.Stderr, "Warning: no Langfuse project was found for lab %q; it is already deleted, was not created by Taxiway, or remains under another name.\n", ref.Lab)
 		}
 		return nil
 	}
@@ -318,14 +318,16 @@ returning id;
 }
 
 // langfuseProjectMatchSQL finds a lab's project by the lab's name, and by the ID in
-// its gateway's files when there is one: a renamed lab keeps its first project.
+// its gateway's files when there is one: a renamed lab keeps its first project. That
+// ID can also name a project that the user created before the lab, with the same
+// name; it has no taxiway_lab, and stays.
 func langfuseProjectMatchSQL(labName, projectID string) (string, error) {
 	if labName == "" {
 		return "", fmt.Errorf("Langfuse project lab name is missing")
 	}
 	match := "metadata->>'taxiway_lab' = " + sqlLiteral(labName)
 	if projectID != "" {
-		match += " or id = " + sqlLiteral(projectID)
+		match += " or (id = " + sqlLiteral(projectID) + " and metadata->>'taxiway_lab' is not null)"
 	}
 	return match, nil
 }
@@ -350,7 +352,7 @@ func runLangfuseProjectIDsSQL(runtime observabilityRuntime, sql string) ([]strin
 	out, err := cmd.CombinedOutput()
 	text := strings.TrimSpace(string(out))
 	if err != nil {
-		return nil, fmt.Errorf("remove Langfuse project in DB: %w\n%s", err, text)
+		return nil, fmt.Errorf("query Langfuse projects in DB: %w\n%s", err, text)
 	}
 	if text == "" {
 		return nil, nil

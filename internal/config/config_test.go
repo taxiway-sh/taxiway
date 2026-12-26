@@ -345,7 +345,7 @@ func TestValidateLabName(t *testing.T) {
 	for _, n := range valid {
 		require.NoError(t, ValidateLabName(n), "expected valid: %s", n)
 	}
-	invalid := []string{"", "bad name", "bad!", "a/b", "../../etc", "help", "version"}
+	invalid := []string{"", "bad name", "bad!", "a/b", "../../etc", "help", "version", "taxiway-"}
 	for _, n := range invalid {
 		require.Error(t, ValidateLabName(n), "expected invalid: %s", n)
 	}

@@ -77,6 +77,9 @@ func WriteLabRef(stateDir, id string, ref LabRef) error {
 // while anything else could not be deleted.
 func RemoveLabState(stateDir, id string) error {
 	key := LabDirOf(id)
+	if key == "" {
+		return fmt.Errorf("lab id %q has no name: its directory would be the one of all labs", id)
+	}
 	dir := filepath.Join(stateDir, key)
 	ref, ok, err := ReadLabRef(stateDir, id)
 	if err != nil {
