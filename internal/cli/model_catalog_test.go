@@ -64,19 +64,20 @@ func TestLabGatewayRejectsUnavailableModelsBeforeCompose(t *testing.T) {
 func TestLabGatewayExposesOnlyUsableProviderModels(t *testing.T) {
 	for _, tc := range []struct {
 		name, providers, catalog string
-		auth                     bool
+		auth                     string
 		want                     []string
 	}{
-		{"provider restriction", "anthropic", "models: [{name: claude, provider: anthropic, upstream: claude}, {name: other, provider: chatgpt, upstream: other}]", false, []string{"claude"}},
-		{"prepared ChatGPT auth", "chatgpt", "models: [{name: codex, provider: chatgpt, upstream: codex}]", true, []string{"codex"}},
-		{"mixed providers without ChatGPT auth", "anthropic, chatgpt", "models: [{name: claude, provider: anthropic, upstream: claude}, {name: codex, provider: chatgpt, upstream: codex}]", false, []string{"claude"}},
+		{"provider restriction", "anthropic", "models: [{name: claude, provider: anthropic, upstream: claude}, {name: other, provider: chatgpt, upstream: other}]", "", []string{"claude"}},
+		{"prepared ChatGPT auth", "chatgpt", "models: [{name: codex, provider: chatgpt, upstream: codex}]", `{"access_token":"a","refresh_token":"r","id_token":"i"}`, []string{"codex"}},
+		{"mixed providers without ChatGPT auth", "anthropic, chatgpt", "models: [{name: claude, provider: anthropic, upstream: claude}, {name: codex, provider: chatgpt, upstream: codex}]", "", []string{"claude"}},
+		{"mixed providers with a pending ChatGPT login", "anthropic, chatgpt", "models: [{name: claude, provider: anthropic, upstream: claude}, {name: codex, provider: chatgpt, upstream: codex}]", `{"device_code_requested_at":123}`, []string{"claude"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			state, ref, stateDir, authDir := gatewaySelectionTestState(t, tc.catalog, tc.providers, "")
-			if tc.auth {
+			if tc.auth != "" {
 				path := liteLLMChatGPTAuthStatePath(authDir)
 				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0700))
-				require.NoError(t, os.WriteFile(path, []byte("{}"), 0600))
+				require.NoError(t, os.WriteFile(path, []byte(tc.auth), 0600))
 			}
 			files, err := prepareLabLiteLLMSidecarFiles(state, stateDir, authDir, ref)
 			require.NoError(t, err)

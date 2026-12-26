@@ -332,11 +332,9 @@ func prepareLabLiteLLMSidecarFiles(state *RootState, labStateDir, authDir string
 	if err := os.MkdirAll(labDir, 0o700); err != nil {
 		return labLiteLLMSidecarFiles{}, fmt.Errorf("create lab LiteLLM sidecar dir: %w", err)
 	}
-	includeCodexModels := false
-	if _, err := os.Stat(liteLLMChatGPTAuthStatePath(authDir)); err == nil {
-		includeCodexModels = true
-	} else if err != nil && !os.IsNotExist(err) {
-		return labLiteLLMSidecarFiles{}, fmt.Errorf("stat LiteLLM ChatGPT auth: %w", err)
+	includeCodexModels, err := liteLLMChatGPTAuthReady(authDir)
+	if err != nil {
+		return labLiteLLMSidecarFiles{}, err
 	}
 	enableCodexSessionMapper, err := labUsesAgent(state, ref, "codex")
 	if err != nil {

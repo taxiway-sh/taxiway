@@ -40,7 +40,33 @@ func writeCodexGlobalAuth(t *testing.T) {
 	t.Setenv("TAXIWAY_AUTH_DIR", authDir)
 	path := filepath.Join(authDir, "providers", "codex", "chatgpt_token", "auth.json")
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
-	require.NoError(t, os.WriteFile(path, []byte(`{"access_token":"access","refresh_token":"refresh"}`), 0o600))
+	require.NoError(t, os.WriteFile(path, []byte(`{"access_token":"access","refresh_token":"refresh","id_token":"id"}`), 0o600))
+}
+
+func TestLiteLLMChatGPTAuthReady(t *testing.T) {
+	for name, tc := range map[string]struct {
+		content string
+		want    bool
+	}{
+		"tokens":          {`{"access_token":"a","refresh_token":"r","id_token":"i"}`, true},
+		"pending login":   {`{"device_code_requested_at":123}`, false},
+		"a token missing": {`{"access_token":"a","refresh_token":"r"}`, false},
+		"malformed":       {`{`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			ready, err := liteLLMChatGPTAuthReady(dir)
+			require.NoError(t, err)
+			require.False(t, ready, "no file")
+
+			path := liteLLMChatGPTAuthStatePath(dir)
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o600))
+			ready, err = liteLLMChatGPTAuthReady(dir)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, ready)
+		})
+	}
 }
 
 func TestFlatVerbs_AuthRunsInteractiveScript(t *testing.T) {
