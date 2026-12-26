@@ -334,6 +334,15 @@ func TestWorkspaceMirrorOfAnUnusualSource(t *testing.T) {
 		require.Equal(t, first, r.mirrorRef(t, "refs/heads/Fix"))
 		require.Equal(t, first, r.mirrorRef(t, "refs/heads/fix"))
 	})
+	t.Run("a branch named like a full ref", func(t *testing.T) {
+		r := newWorkspaceRemotes(t, "")
+		first := commitFile(t, r.source, "first")
+		gitOutput(t, r.source, "update-ref", "refs/heads/refs/heads/main", first)
+		r.prepare(t)
+		r.prepare(t)
+		require.Equal(t, first, r.mirrorRef(t, "refs/heads/main"))
+		require.Equal(t, first, r.mirrorRef(t, "refs/heads/refs/heads/main"))
+	})
 	t.Run("sha256", func(t *testing.T) {
 		r := newWorkspaceRemotes(t, "")
 		require.NoError(t, os.RemoveAll(r.source))
@@ -424,9 +433,11 @@ func TestWorkspacePreparationReplacesFilesOfAnInterruptedRun(t *testing.T) {
 }
 
 func TestWorkspaceGitErrorsHideCredentials(t *testing.T) {
-	r := newWorkspaceRemotes(t, "")
-	r.ref.Workspace.Repo = "http://user:not-a-secret@127.0.0.1:1/proj"
-	err := prepareWorkspaceRepository(testCtx(t), r.state, &r.ref)
-	require.ErrorContains(t, err, "http://***@127.0.0.1:1/proj")
-	require.NotContains(t, err.Error(), "not-a-secret")
+	for _, password := range []string{"not-a-secret", "not-a@secret"} {
+		r := newWorkspaceRemotes(t, "")
+		r.ref.Workspace.Repo = "http://user:" + password + "@127.0.0.1:1/proj"
+		err := prepareWorkspaceRepository(testCtx(t), r.state, &r.ref)
+		require.ErrorContains(t, err, "http://***@127.0.0.1:1/proj")
+		require.NotContains(t, err.Error(), "secret")
+	}
 }

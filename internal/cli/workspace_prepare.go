@@ -235,7 +235,8 @@ if [ -d "$2/objects" ]; then echo taxiway-mirror=present; else echo taxiway-mirr
 	}
 
 	// Searching for new deltas costs far more time than it saves in a local copy.
-	if _, err := runWorkspaceGit(ctx, filepath.Dir(source), source, "-c", "pack.window=0", "bundle", "create", "--quiet", bundle, "--all"); err != nil {
+	// With the warning on, Git leaves out a ref whose name another one hides.
+	if _, err := runWorkspaceGit(ctx, filepath.Dir(source), source, "-c", "pack.window=0", "-c", "core.warnAmbiguousRefs=false", "bundle", "create", "--quiet", bundle, "--all"); err != nil {
 		return err
 	}
 	if err := os.Chmod(bundle, 0o600); err != nil {
@@ -279,7 +280,7 @@ if [ -d "$2/objects" ]; then echo taxiway-mirror=present; else echo taxiway-mirr
 	return git(mirror, setHead...)
 }
 
-var workspaceURLCredentials = regexp.MustCompile(`(https?://)[^/@\s]+@`)
+var workspaceURLCredentials = regexp.MustCompile(`(https?://)[^/\s]+@`)
 
 // runWorkspaceGitCommand runs Git on the host, in repo or, without one, beside
 // the host's repositories. Neither the repository nor the working directory may
