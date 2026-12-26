@@ -290,7 +290,8 @@ Supported runners:
 
 // recordedLabName returns the name under which the lab's recordings are kept. They
 // stay readable when its ref.json is lost or damaged.
-func recordedLabName(stateDir, lab string) (string, error) {
+func recordedLabName(ctx context.Context, state *RootState, lab string) (string, error) {
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	ref, ok, err := config.ReadLabRef(stateDir, idName(lab))
 	if err != nil || !ok || ref.Lab == "" {
 		return lab, nil
@@ -298,7 +299,7 @@ func recordedLabName(stateDir, lab string) (string, error) {
 	if err := checkRefNamesLab(ref, idName(lab)); err != nil {
 		return "", err
 	}
-	return nameAtCreation(stateDir, ref.Lab), nil
+	return nameAtCreation(ctx, state, ref), nil
 }
 
 func runRecordStart(cmd *cobra.Command, state *RootState, lab, name string) error {
@@ -326,7 +327,7 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 	}
 
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	lab = nameAtCreation(stateDir, ref.Lab)
+	lab = nameAtCreation(ctx, state, ref)
 	store := recording.NewStore(stateDir, lab)
 	idx, err := store.Load()
 	if err != nil {
@@ -386,7 +387,7 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 	}
 
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	lab = nameAtCreation(stateDir, ref.Lab)
+	lab = nameAtCreation(ctx, state, ref)
 	store := recording.NewStore(stateDir, lab)
 	idx, err := store.Load()
 	if err != nil {
@@ -426,7 +427,7 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 
 func runRecordList(cmd *cobra.Command, state *RootState, lab string) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	lab, err := recordedLabName(stateDir, lab)
+	lab, err := recordedLabName(cmd.Context(), state, lab)
 	if err != nil {
 		return err
 	}
@@ -551,7 +552,7 @@ func runRecordRmByID(cmd *cobra.Command, state *RootState, lab, recordingID stri
 }
 func removeRecording(cmd *cobra.Command, state *RootState, lab, name, recordingID string, force bool) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	lab, err := recordedLabName(stateDir, lab)
+	lab, err := recordedLabName(cmd.Context(), state, lab)
 	if err != nil {
 		return err
 	}
@@ -619,7 +620,7 @@ func runRecordAnalyze(cmd *cobra.Command, state *RootState, lab, recordName stri
 	progress.Stepf("Preparing record analysis for lab %q.", lab)
 
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	lab, err := recordedLabName(stateDir, lab)
+	lab, err := recordedLabName(cmd.Context(), state, lab)
 	if err != nil {
 		return err
 	}
@@ -1326,7 +1327,7 @@ func runRecordPlayer(cmd *cobra.Command, state *RootState, lab string, port int,
 		return fmt.Errorf("--port must be greater than 0")
 	}
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	lab, err := recordedLabName(stateDir, lab)
+	lab, err := recordedLabName(cmd.Context(), state, lab)
 	if err != nil {
 		return err
 	}

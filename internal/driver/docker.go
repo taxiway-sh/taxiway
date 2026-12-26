@@ -599,3 +599,16 @@ func (d *DockerDriver) WriteLabRef(_ context.Context, id string, ref config.LabR
 func (d *DockerDriver) ReadLabRef(_ context.Context, id string) (config.LabRef, bool, error) {
 	return config.ReadLabRef(d.stateDir, id)
 }
+
+// RecordingsDir reads the recordings mount of the container.
+func (d *DockerDriver) RecordingsDir(ctx context.Context, id string) (string, error) {
+	out, err := dockerCmd(ctx, "inspect", `--format={{range .Mounts}}{{if eq .Destination "/lab/recordings"}}{{.Source}}{{end}}{{end}}`, id)
+	if err != nil {
+		return "", inspectionError("inspect recordings mount of "+id, err)
+	}
+	dir := strings.TrimSpace(string(out))
+	if dir == "" {
+		return "", fmt.Errorf("lab %q does not mount /lab/recordings", id)
+	}
+	return dir, nil
+}

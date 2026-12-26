@@ -11,6 +11,7 @@ import (
 
 	"github.com/taxiway-sh/taxiway/internal/config"
 	"github.com/taxiway-sh/taxiway/internal/discover"
+	"github.com/taxiway-sh/taxiway/internal/driver"
 )
 
 const defaultOrchType = "claude-code"
@@ -67,7 +68,7 @@ func labRefToCreate(ctx context.Context, state *RootState, lab, orchType string)
 			return config.LabRef{}, err
 		}
 		if existing.Lab != "" {
-			ref.Lab = nameAtCreation(stateDir, existing.Lab)
+			ref.Lab = nameAtCreation(ctx, state, existing)
 		}
 		return ref, nil
 	}
@@ -76,33 +77,44 @@ func labRefToCreate(ctx context.Context, state *RootState, lab, orchType string)
 	}
 	for _, other := range existingLabNames(stateDir) {
 		if other != lab && labLiteLLMSlug(other) == labLiteLLMSlug(lab) {
-			return config.LabRef{}, fmt.Errorf("lab %q cannot be created: lab %q would share its gateway, because names that differ only by case, dashes or underscores give the same one; choose another name", lab, other)
+			return config.LabRef{}, fmt.Errorf("lab %q cannot be created: lab %q would share its gateway, because names that differ only by case, or by a dash instead of an underscore, give the same one; choose another name", lab, other)
 		}
 	}
 	return ref, nil
 }
 
 // nameAtCreation returns the name whose directories the lab mounts. "up
-// taxiway-demo" used to rename the lab "demo" in its ref.json, while its
-// container kept the directories of "demo". "up" creates empty directories under
-// either name, so only the one that alone holds files tells; otherwise the
-// recorded name stays.
-func nameAtCreation(stateDir, recorded string) string {
-	short := config.LabDirOf(recorded)
-	if hasLabFiles(stateDir, short) && !hasLabFiles(stateDir, recorded) {
-		return short
-	}
-	return recorded
-}
-
-// hasLabFiles reports whether a lab's repository or recordings are kept under name.
-func hasLabFiles(stateDir, name string) bool {
-	for _, dir := range []string{"git", "recordings"} {
-		if entries, err := os.ReadDir(filepath.Join(stateDir, name, dir)); err == nil && len(entries) > 0 {
-			return true
+// taxiway-demo" used to rename the lab "demo" in its ref.json, and the reverse,
+// while the lab kept the directories of its creation. The recorded name stays
+// when the lab does not exist or does not answer.
+func nameAtCreation(ctx context.Context, state *RootState, ref config.LabRef) string {
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	short := config.LabDirOf(ref.Lab)
+	if ref.Lab == short {
+		// Only a lab that was also used by its prefixed name has this directory.
+		if _, err := os.Stat(filepath.Join(stateDir, config.DefaultPrefix+short)); err != nil {
+			return ref.Lab
 		}
 	}
-	return false
+	var d driver.Driver
+	var err error
+	if state.Driver == nil { // commands that need no driver
+		d, err = newDriverByName(ref.Driver, stateDir)
+	} else {
+		d, err = driverForRef(state, ref)
+	}
+	if err != nil {
+		return ref.Lab
+	}
+	dir, err := d.RecordingsDir(ctx, idName(ref.Lab))
+	if err != nil {
+		return ref.Lab
+	}
+	mounted := filepath.Base(filepath.Dir(dir))
+	if mounted != short && mounted != config.DefaultPrefix+short {
+		return ref.Lab
+	}
+	return mounted
 }
 
 // saveRestoredName writes the name that labRefToCreate gave back to a lab, so that
@@ -136,6 +148,10 @@ func existingLabNames(stateDir string) []string {
 		ref, ok, err := config.ReadLabRef(stateDir, name)
 		if err == nil && ok && ref.Lab != "" {
 			names = append(names, ref.Lab)
+			if ref.Lab != name {
+				// A renamed lab can still have the gateway of its first name.
+				names = append(names, name)
+			}
 			continue
 		}
 		if _, statErr := os.Stat(config.CreatedAtPath(stateDir, name)); err != nil || statErr == nil {
@@ -209,7 +225,7 @@ func validateLabArg(lab string) error {
 }
 
 func labNameHelpText() string {
-	return fmt.Sprintf("Lab names must be %d characters or fewer and contain only letters, numbers, dashes, or underscores.\nA new name starts and ends with a letter or a number, has no two dashes or underscores in a row, and differs from existing names by more than case, dashes or underscores.", config.MaxLabNameLength)
+	return fmt.Sprintf("Lab names must be %d characters or fewer and contain only letters, numbers, dashes, or underscores.\nA new name starts and ends with a letter or a number, has no two dashes or underscores in a row, and differs from existing names by more than case or a dash instead of an underscore.", config.MaxLabNameLength)
 }
 
 // completeActiveLabs returns a completion function for active lab names.

@@ -112,27 +112,37 @@ func writeLabFile(t *testing.T, state *RootState, parts ...string) {
 	require.NoError(t, os.WriteFile(path, []byte("x"), 0o644))
 }
 
-// "up" creates empty directories under the name it is given, so an empty
-// directory says nothing about the name at creation.
-func TestLabRenamedByItsPrefixGetsItsNameBack(t *testing.T) {
+// mountLab makes the lab answer that it mounts the directories of name.
+func mountLab(state *RootState, id, name string) {
+	mock := state.Driver.(*driver.MockDriver)
+	mock.RecordingsDirs = map[string]string{id: filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), name, "recordings")}
+}
+
+// The mount tells the name at creation; the files on the host do not.
+func TestRenamedLabGetsTheNameOfItsMounts(t *testing.T) {
+	demo, prefixed := []string{"demo", "git", "pushed"}, []string{"taxiway-demo", "git", "pushed"}
 	for _, tc := range []struct {
-		name  string
-		files [][]string
-		want  string
+		name, recorded, mounted string
+		files                   [][]string
+		want                    string
 	}{
-		{"no files", nil, "taxiway-demo"},
-		{"files under the recorded name", [][]string{{"taxiway-demo", "git", "pushed"}}, "taxiway-demo"},
-		{"repository under the short name", [][]string{{"demo", "git", "pushed"}}, "demo"},
-		{"recording under the short name", [][]string{{"demo", "recordings", "one.cast"}}, "demo"},
-		{"files under both names", [][]string{{"demo", "git", "pushed"}, {"taxiway-demo", "recordings", "one.cast"}}, "taxiway-demo"},
+		{"no files", "taxiway-demo", "demo", nil, "demo"},
+		{"files under both names", "taxiway-demo", "demo", [][]string{demo, prefixed}, "demo"},
+		{"repository under the recorded name only", "taxiway-demo", "demo", [][]string{prefixed}, "demo"},
+		{"created with the prefix", "taxiway-demo", "taxiway-demo", [][]string{demo}, "taxiway-demo"},
+		{"created with the prefix, then renamed", "demo", "taxiway-demo", nil, "taxiway-demo"},
+		{"no answer", "taxiway-demo", "", [][]string{demo}, "taxiway-demo"},
+		{"mount of another lab", "taxiway-demo", "other", nil, "taxiway-demo"},
 	} {
 		for _, typed := range []string{"demo", "taxiway-demo"} {
 			t.Run(tc.name+", up "+typed, func(t *testing.T) {
 				_, state, _, _, _ := buildAliasTestRoot(t)
-				createNamedLab(t, state, "taxiway-demo")
+				id := createNamedLab(t, state, tc.recorded)
+				if tc.mounted != "" {
+					mountLab(state, id, tc.mounted)
+				}
 				stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 				for _, dir := range []string{"demo", "taxiway-demo"} {
-					require.NoError(t, os.MkdirAll(filepath.Join(stateDir, dir, "git"), 0o755))
 					require.NoError(t, os.MkdirAll(filepath.Join(stateDir, dir, "recordings"), 0o755))
 				}
 				for _, file := range tc.files {
@@ -148,6 +158,16 @@ func TestLabRenamedByItsPrefixGetsItsNameBack(t *testing.T) {
 	}
 }
 
+func TestNewNameMustNotClashWithTheFirstNameOfARenamedLab(t *testing.T) {
+	_, state, _, _, _ := buildAliasTestRoot(t)
+	id := createNamedLab(t, state, "my_lab")
+	require.NoError(t, state.Driver.WriteLabRef(context.Background(), id, config.LabRef{Lab: "taxiway-my_lab", Orch: "codex", Driver: "mock"}))
+
+	_, err := labRefToCreate(context.Background(), state, "my-lab", "codex")
+
+	require.ErrorContains(t, err, `lab "my_lab" would share its gateway`)
+}
+
 // Without a repository, a setting or a profile, nothing else writes ref.json.
 func TestRestoredNameIsTheOneThatRmUses(t *testing.T) {
 	for _, command := range [][]string{
@@ -161,7 +181,7 @@ func TestRestoredNameIsTheOneThatRmUses(t *testing.T) {
 			id := idName("demo")
 			require.NoError(t, state.Driver.Create(ctx, id, driver.CreateOptions{}))
 			require.NoError(t, state.Driver.WriteLabRef(ctx, id, config.LabRef{Lab: "taxiway-demo", Orch: "gastown", Driver: "mock"}))
-			writeLabFile(t, state, "demo", "git", "pushed")
+			mountLab(state, id, "demo")
 
 			_, _, err := execUpRoot(t, root, stdout, stderr, command...)
 			require.NoError(t, err)
@@ -201,8 +221,7 @@ func TestRecordingsAreFoundByThePrefixedName(t *testing.T) {
 	require.Contains(t, out, "kept")
 
 	// The lab "demo", renamed in its ref.json only.
-	require.NoError(t, os.MkdirAll(filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), "demo", "git"), 0o755))
-	createNamedLab(t, state, "taxiway-demo")
+	mountLab(state, createNamedLab(t, state, "taxiway-demo"), "demo")
 
 	out, _, err = execAlias(t, root, stdout, stderr, "record", "list", "demo")
 
