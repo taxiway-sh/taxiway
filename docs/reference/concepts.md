@@ -109,14 +109,14 @@ Git, an editor or another tool inside it. Fetch from it into a repository of
 your own:
 
 ```bash
-git fetch ~/.taxiway/lab-state/mylab/git/repo.git '+refs/heads/*:refs/remotes/mylab/*'
+git fetch --no-tags ~/.taxiway/lab-state/mylab/git/repo.git '+refs/heads/*:refs/remotes/mylab/*'
 ```
 
 Review the result like any other contribution before running it. If Git refuses
 because another user owns the lab's repository, which can happen on Linux, make
 a bundle in the lab, with `git --git-dir=/lab/git/repo.git bundle create
 /lab/git/results.bundle --all`, and fetch from
-`~/.taxiway/lab-state/mylab/git/results.bundle` in the same way.
+`~/.taxiway/lab-state/mylab/git/results.bundle` with the same options.
 
 Useful options:
 
