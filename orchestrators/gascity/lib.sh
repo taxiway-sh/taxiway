@@ -25,12 +25,22 @@ esac
 
 # gascity_rig_root prints the repository clone used as the rig root. Gas City
 # rigs are whole repositories, so --repo-path does not move the rig.
+# Taxiway cleans that path in TAXIWAY_WORKSPACE_DIR (sub/ and ./sub become sub), but
+# passes TAXIWAY_REPO_PATH as the user typed it, so it is cleaned here too.
 gascity_rig_root() {
-    local dir="${TAXIWAY_WORKSPACE_DIR:-}"
-    if [[ -n "${TAXIWAY_REPO_PATH:-}" ]]; then
-        dir="${dir%/"$TAXIWAY_REPO_PATH"}"
-    fi
-    printf '%s\n' "$dir"
+    local dir="${TAXIWAY_WORKSPACE_DIR:-}" path="" part parts
+    IFS=/ read -ra parts <<<"${TAXIWAY_REPO_PATH:-}"
+    for part in ${parts[@]+"${parts[@]}"}; do
+        case "$part" in
+            ''|.) ;;
+            ..)
+                # A path that leaves the repository has no part to remove.
+                [[ -n "$path" ]] || break
+                path="${path%/*}" ;;
+            *) path+="/$part" ;;
+        esac
+    done
+    printf '%s\n' "${dir%"$path"}"
 }
 
 # gascity_rig_name prints the rig name derived from the repository directory.
@@ -44,12 +54,43 @@ gascity_rig_name() {
     printf '%s\n' "$name"
 }
 
+# gascity_clone_takes_city_path: true when the workspace repository is cloned to the
+# city's own path or below it. This is the case of a repository named gc.
+gascity_clone_takes_city_path() {
+    [[ "$(gascity_rig_root)/" == "$GASCITY_CITY_DIR"/* ]]
+}
+
+# gascity_repository_in_city_path: true when the city's own path holds a Git
+# repository that is not a city.
+gascity_repository_in_city_path() {
+    [[ -e "$GASCITY_CITY_DIR/.git" && ! -f "$GASCITY_CITY_DIR/city.toml" ]]
+}
+
 # gascity_ensure_city creates the city non-interactively when it is missing.
 # The template only applies to a new city; an existing city keeps its own.
 gascity_ensure_city() {
     if [[ -f "$GASCITY_CITY_DIR/city.toml" ]]; then
         echo "Gas City city already initialized at $GASCITY_CITY_DIR"
         return 0
+    fi
+    if gascity_clone_takes_city_path && [[ -e "$(gascity_rig_root)/.git" ]]; then
+        {
+            printf 'ERROR: the Git repository at %s is where the Gas City city goes. It was not deleted.\n' "$(gascity_rig_root)"
+            printf '       A repository named %q needs its own city.toml in a Gas City lab.\n' "$(basename "$GASCITY_CITY_DIR")"
+            printf '       "git push" in the lab does not reach the source repository. To keep work from this\n'
+            printf '       lab, commit and push it there, then copy it out before the workspace phase runs again:\n'
+            printf '       https://github.com/taxiway-sh/taxiway/blob/main/docs/reference/concepts.md#read-what-a-lab-pushed\n'
+            printf '       Then give the source repository another name, and create a lab with its new URL:\n'
+            printf '       taxiway up <new-lab> --type gascity --repo <new-url>\n'
+        } >&2
+        return 1
+    fi
+    if gascity_repository_in_city_path; then
+        {
+            printf 'ERROR: the Git repository at %s is where the Gas City city goes. It was not deleted.\n' "$GASCITY_CITY_DIR"
+            printf '       If it is your city, restore its city.toml. If not, move the directory away.\n'
+        } >&2
+        return 1
     fi
     # Never adopt a half-initialized directory: gc init refuses to overwrite.
     rm -rf "$GASCITY_CITY_DIR"

@@ -51,6 +51,17 @@ if taxiway_is_plan; then
     if [[ -n "${TAXIWAY_REPO_REF:-}" ]]; then
         log "Checking out workspace ref ${TAXIWAY_REPO_REF}"
     fi
+    if gascity_clone_takes_city_path \
+        && ! { taxiway_can_inspect && [[ -f "$GASCITY_CITY_DIR/city.toml" ]]; }; then
+        log "Stopping there unless the repository has its own city.toml"
+        taxiway_plan_detail "its clone is where the Gas City city goes: $GASCITY_CITY_DIR"
+        exit 0
+    fi
+    if taxiway_can_inspect && gascity_repository_in_city_path; then
+        log "Stopping there: a Git repository is where the Gas City city goes"
+        taxiway_plan_detail "$GASCITY_CITY_DIR"
+        exit 0
+    fi
     if taxiway_can_inspect && [[ -f "$GASCITY_CITY_DIR/city.toml" ]]; then
         log "Gas City city already initialized at $GASCITY_CITY_DIR"
     else

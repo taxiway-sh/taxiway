@@ -39,6 +39,14 @@ A rig with the same name but another path fails explicitly. Gas City rigs are
 whole repositories, so `--repo-path` is ignored with a warning. Without
 `--repo`, the start phase creates the city without a rig.
 
+A repository named `gc` is cloned to `/lab/work/gc`, where the city goes. If it
+has no `city.toml` of its own, the workspace phase stops after the clone and keeps
+it. Give the source repository another name, then create a lab with its new URL.
+`git push` in the lab does not reach the source repository: to keep work from the
+lab, commit and push it there, then
+[copy it out](../reference/concepts.md#read-what-a-lab-pushed) before the workspace
+phase runs again.
+
 `gc init` fetches the selected template's pack from GitHub, pinned by commit, so
 the lab needs network access to GitHub when the city is created.
 
