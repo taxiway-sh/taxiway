@@ -1818,12 +1818,17 @@ func printProxyRuntimeStatus(w interface{ Write([]byte) (int, error) }, state *R
 			reason = "proxy container exists but is not running"
 		}
 	}
+	if status == "running" && proxyRuntimePortAvailable(runtime) && !proxyAnswers(runtime.Port, proxyAnswerTimeout) {
+		status = "not responding"
+		// A reload, as in `taxiway repair`, does not publish the port again.
+		reason = fmt.Sprintf("the container runs, but gave no answer on 127.0.0.1:%d within %d seconds; run `taxiway status` again and, if it persists, `docker restart %s`, which cuts the model responses in progress in every lab", runtime.Port, int(proxyAnswerTimeout.Seconds()), runtime.Container)
+	}
 
 	fmt.Fprintln(w, "Proxy:")
 	fmt.Fprintf(w, "  Status: %s\n", status)
 	fmt.Fprintf(w, "  Container: %s\n", runtime.Container)
 	url := "unavailable (not started)"
-	if status == "running" {
+	if status == "running" || status == "not responding" {
 		url = localRuntimeURL(runtime.Port)
 	}
 	fmt.Fprintf(w, "  URL: %s\n", url)
@@ -1834,6 +1839,39 @@ func printProxyRuntimeStatus(w interface{ Write([]byte) (int, error) }, state *R
 
 func proxyRuntimePortAvailable(runtime proxyRuntime) bool {
 	return runtime.Port > 0
+}
+
+// proxyAnswerTimeout is the longest that `taxiway status` waits for the proxy.
+const proxyAnswerTimeout = 2 * time.Second
+
+// proxyAnswers reports whether the proxy's published port gives an HTTP answer,
+// whatever its status code. A proxy that has just started may refuse the first
+// requests, so an error is tried again until the timeout.
+func proxyAnswers(port int, timeout time.Duration) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	client := &http.Client{
+		// Without the HTTP proxy that the environment may name.
+		Transport: &http.Transport{DisableKeepAlives: true},
+		// A redirect is an answer, wherever it leads.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", port), nil)
+		if err != nil {
+			return false
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func containerState(name string) string {
