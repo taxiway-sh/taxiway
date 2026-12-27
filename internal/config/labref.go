@@ -85,7 +85,7 @@ func ReadLabRef(stateDir, id string) (LabRef, bool, error) {
 	}
 	var f LabRefFile
 	if err := json.Unmarshal(data, &f); err != nil {
-		return LabRef{}, false, fmt.Errorf("labref: parse %s: %w", id, err)
+		return LabRef{}, false, fmt.Errorf("labref: parse %s (%s): %w", id, labRefPath(stateDir, id), err)
 	}
 	return LabRef{
 		Lab:                 f.Lab,

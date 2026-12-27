@@ -170,24 +170,17 @@ Use --from <phase> to resume from a specific phase.`,
 			typeExplicit := cmd.Flags().Changed("type")
 			ctx := context.Background()
 			id := idName(ref.Lab)
-			if existing, ok, rErr := state.Driver.ReadLabRef(ctx, id); ok && rErr == nil {
+			existing, ok, err := state.Driver.ReadLabRef(ctx, id)
+			if err != nil {
+				return fmt.Errorf("read lab ref for %s: %w", ref.Lab, err)
+			}
+			if ok {
 				if existing.Driver == "" {
 					return fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
 				}
 				ref.Driver = existing.Driver
-				if existing.Orch != "" && !typeExplicit {
-					ref.Orch = existing.Orch
-				} else if existing.Orch != "" && existing.Orch != ref.Orch {
-					fmt.Fprintf(cmd.ErrOrStderr(),
-						"⚠  Lab %q already exists with --type=%s\n"+
-							"   Omit --type to re-use the existing lab, or create another lab: taxiway up <new-lab> --type <type>\n"+
-							"   "+labDeletionWarning+"\n",
-						ref.Lab, existing.Orch, ref.Lab,
-					)
-					return fmt.Errorf(
-						"lab %q already exists with orchestrator type %q (requested %q)",
-						ref.Lab, existing.Orch, ref.Orch,
-					)
+				if err := keepSavedType(&ref, existing.Orch, typeExplicit, cmd.ErrOrStderr()); err != nil {
+					return err
 				}
 
 				// Repo-switch guard: refuse if existing sidecar has a different repo URL.
@@ -206,9 +199,7 @@ Use --from <phase> to resume from a specific phase.`,
 					)
 					ref.Workspace = existing.Workspace
 				}
-				if !profileSel.set && !profileSel.clear && existing.OrchestratorProfile != nil {
-					ref.OrchestratorProfile = existing.OrchestratorProfile
-				}
+				ref.OrchestratorProfile = existing.OrchestratorProfile
 				ref.Settings = existing.Settings
 			}
 			if ref.Driver == "" {
@@ -267,9 +258,17 @@ Use --from <phase> to resume from a specific phase.`,
 			// directory prematurely, causing Exists to return true and labUp to
 			// skip Create and fail trying to start a non-existent lab.
 			if ref.Workspace != nil {
-				if idExists, _ := state.Driver.Exists(ctx, id); idExists {
-					if wErr := state.Driver.WriteLabRef(ctx, id, ref); wErr != nil {
-						return fmt.Errorf("persisting workspace config: %w", wErr)
+				d, err := driverForRef(state, ref)
+				if err != nil {
+					return err
+				}
+				exists, err := d.Exists(ctx, id)
+				if err != nil {
+					return fmt.Errorf("check lab %s: %w", ref.Lab, err)
+				}
+				if exists {
+					if err := d.WriteLabRef(ctx, id, ref); err != nil {
+						return fmt.Errorf("persisting workspace config: %w", err)
 					}
 				}
 			}
@@ -301,6 +300,29 @@ Use --from <phase> to resume from a specific phase.`,
 	return cmd
 }
 
+// keepSavedType gives ref the orchestrator type saved for its lab, and refuses
+// another explicit one.
+func keepSavedType(ref *config.LabRef, saved string, typeExplicit bool, errOut io.Writer) error {
+	if saved == "" || saved == ref.Orch {
+		return nil
+	}
+	if !typeExplicit {
+		ref.Orch = saved
+		return nil
+	}
+	fmt.Fprintf(errOut,
+		"⚠  Lab %q already exists with --type=%s\n"+
+			"   For another type, create another lab; this one stays as it is: taxiway up <new-lab> --type <type>\n"+
+			"   If its container or VM is still there, omit --type to re-use it.\n"+
+			"   "+labDeletionWarning+"\n",
+		ref.Lab, saved, ref.Lab,
+	)
+	return fmt.Errorf(
+		"lab %q already exists with orchestrator type %q (requested %q)",
+		ref.Lab, saved, ref.Orch,
+	)
+}
+
 func newPrepareCmd(state *RootState) *cobra.Command {
 	var (
 		orchType    string
@@ -314,7 +336,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "prepare <lab> [--type <orch>] [flags]",
 		Short:             "Run prepare phases: create, bootstrap, install, verify",
-		Long:              "Run prepare phases: create -> bootstrap -> install -> verify.\n\n" + labNameHelpText() + "\n\nBecause prepare may create the lab, pass --type <orch>. If omitted, --type defaults to claude-code.\n\nUse --profile <name> to select an orchestrator profile for later runtime phases. Use --no-profile to clear the persisted profile.",
+		Long:              "Run prepare phases: create -> bootstrap -> install -> verify.\n\n" + labNameHelpText() + "\n\nBecause prepare may create the lab, pass --type <orch>. If omitted, --type defaults to claude-code. An existing lab keeps its type; another one is refused.\n\nUse --profile <name> to select an orchestrator profile for later runtime phases. Use --no-profile to clear the persisted profile.",
 		ValidArgsFunction: completeActiveLabs(state),
 		Args:              cobra.ExactArgs(1),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -336,26 +358,31 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := config.InstallScript(state.RepoDir, ref.Orch); err != nil {
-				return err
-			}
 			ctx := context.Background()
 			id := idName(ref.Lab)
-			if existing, ok, rErr := state.Driver.ReadLabRef(ctx, id); ok && rErr == nil {
+			existing, ok, err := state.Driver.ReadLabRef(ctx, id)
+			if err != nil {
+				return fmt.Errorf("read lab ref for %s: %w", ref.Lab, err)
+			}
+			if ok {
 				if existing.Driver == "" {
 					return fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
 				}
 				ref.Driver = existing.Driver
+				if err := keepSavedType(&ref, existing.Orch, cmd.Flags().Changed("type"), cmd.ErrOrStderr()); err != nil {
+					return err
+				}
 				if existing.Workspace != nil {
 					ref.Workspace = existing.Workspace
 				}
-				if !profileSel.set && !profileSel.clear && existing.OrchestratorProfile != nil {
-					ref.OrchestratorProfile = existing.OrchestratorProfile
-				}
+				ref.OrchestratorProfile = existing.OrchestratorProfile
 				ref.Settings = existing.Settings
 			}
 			if ref.Driver == "" {
 				ref.Driver = state.Driver.Name()
+			}
+			if _, err := config.InstallScript(state.RepoDir, ref.Orch); err != nil {
+				return err
 			}
 			settingsChanged, err := applySettingsSelection(ctx, state, id, &ref, settingsSel)
 			if err != nil {
