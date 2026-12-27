@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -86,4 +87,23 @@ func TestMultiSink(t *testing.T) {
 	require.NoError(t, multi.Handle(ctx, ev))
 	require.Len(t, c1.Events, 1)
 	require.Len(t, c2.Events, 1)
+}
+
+func TestSplitOutputReadsPastLongLines(t *testing.T) {
+	long := strings.Repeat("x", 200*1024)
+	input := "before\r\n" + long + "\n\n" +
+		`LAB_AGENT_EVENT {"type":"log","msg":"` + long + `"}` + "\n" +
+		"last line without a newline"
+	r := strings.NewReader(input)
+	var out strings.Builder
+	sink := &CollectorSink{}
+
+	SplitOutput(context.Background(), r, &out, sink, "stdout")
+
+	require.Zero(t, r.Len(), "the output must be read to its end")
+	// Not require.Equal: a failure would print the long lines.
+	require.True(t, out.String() == "before\n"+long+"\n\nlast line without a newline\n", "every other line is forwarded whole and in order")
+	require.Len(t, sink.Events, 1)
+	require.True(t, sink.Events[0].Fields["msg"] == long, "the long event is kept whole")
+	require.Equal(t, "stdout", sink.Events[0].Source)
 }

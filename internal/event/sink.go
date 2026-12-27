@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -147,21 +148,31 @@ func (c *CollectorSink) Close() error { return nil }
 
 // SplitOutput reads from r line by line; lines matching LAB_AGENT_EVENT are
 // parsed and emitted to sink (if non-nil), all other lines are written to out.
-// Returns when r is closed.
+// Lines have no length limit: stopping before r ends would break the pipe of the
+// command that writes to it. Returns when r is closed.
 func SplitOutput(ctx context.Context, r io.Reader, out io.Writer, sink Sink, source string) {
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if ev, ok := Parse(line); ok {
-			ev.Source = source
-			if sink != nil {
-				_ = sink.Handle(ctx, ev)
-			}
-			// Do not forward event lines to out
-		} else {
-			if out != nil {
-				_, _ = fmt.Fprintln(out, line)
-			}
+	reader := bufio.NewReader(r)
+	for {
+		line, err := reader.ReadString('\n')
+		if line != "" {
+			splitLine(ctx, strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"), out, sink, source)
 		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func splitLine(ctx context.Context, line string, out io.Writer, sink Sink, source string) {
+	if ev, ok := Parse(line); ok {
+		ev.Source = source
+		if sink != nil {
+			_ = sink.Handle(ctx, ev)
+		}
+		// Do not forward event lines to out
+		return
+	}
+	if out != nil {
+		_, _ = fmt.Fprintln(out, line)
 	}
 }
