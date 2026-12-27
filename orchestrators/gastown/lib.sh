@@ -15,11 +15,10 @@ gastown_stop_hq() {
     (cd "$hq" && timeout 180 gt down --all --polecats)
 }
 
-# gastown_hq_processes <hq> prints the processes that work in the HQ, or in
-# a deleted one of the same name. tmux servers
-# are left out: gt down keeps the town's server alive on purpose, it stays in the
-# directory where it was started, and it writes nothing there. What runs in its
-# panes is listed.
+# gastown_hq_processes <hq> prints the processes that work in the HQ, or in a
+# deleted one of the same name. tmux servers are left out: gt down keeps the town's
+# server alive on purpose, it stays in the directory where it was started, and it
+# writes nothing there. What runs in its panes is listed.
 gastown_hq_processes() {
     local hq="$1" proc cwd name
     for proc in "${GASTOWN_PROC_DIR:-/proc}"/[0-9]*; do
