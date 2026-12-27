@@ -138,21 +138,27 @@ gascity_wait_for_work_processes() {
 }
 
 # gascity_finish_stop runs after gascity_stop_city, before the workspace is deleted.
-# It stops what the city left behind, and fails with the names of what remains.
+# It stops what the city left behind, and fails with the names of what remains. A
+# second `gc stop` helps when the first one failed or when the bead store came back,
+# not for processes that a successful one left as they were.
 gascity_finish_stop() {
-    local attempt stop_error=""
+    local attempt before after stop_error=""
     gascity_wait_for_work_processes && return 0
     for attempt in 1 2; do
         echo "Processes still use the workspace; stopping the city without its supervisor ($attempt/2)"
+        before="$(gascity_work_processes)"
         gascity_stop_pollers
         if [[ -f "$GASCITY_CITY_DIR/city.toml" ]]; then
-            stop_error="$(cd "$GASCITY_CITY_DIR" && timeout 180 gc stop "$GASCITY_CITY_DIR" 2>&1 >/dev/null)" && stop_error=""
+            stop_error="$(cd "$GASCITY_CITY_DIR" && timeout 180 gc stop "$GASCITY_CITY_DIR" 2>&1 >/dev/null)" \
+                && stop_error="" || stop_error="${stop_error:-no message}"
         fi
         gascity_stop_pollers
         gascity_wait_for_work_processes && return 0
+        after="$(gascity_work_processes)"
+        [[ -n "$stop_error" || "$after" != "$before" ]] || break
     done
     printf 'ERROR: processes still use %s, so nothing was deleted:\n%s\n' \
-        "$(dirname "$GASCITY_CITY_DIR")" "$(gascity_work_processes)" >&2
+        "$(dirname "$GASCITY_CITY_DIR")" "$after" >&2
     [[ -z "$stop_error" ]] || printf 'gc stop reported:\n%s\n' "$(tail -n 5 <<<"$stop_error")" >&2
     return 1
 }

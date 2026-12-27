@@ -50,7 +50,7 @@ case "$1 ${2:-}" in
     if (( $(grep -c '^gc stop' "$GC_LOG") >= ${GC_STOP_WORKS_ON:-1} )); then
       rm -rf "$GASCITY_PROC_DIR"/1[0-9][0-9]
     else
-      echo "bead store is locked" >&2
+      [[ -n "${GC_STOP_SILENT:-}" ]] || echo "bead store is locked" >&2
       exit 1
     fi ;;
 esac
@@ -147,7 +147,7 @@ fi
 rm -rf "$tmp/proc/"1*
 
 _process 101 claude "$city/.gc/agents/mayor"
-if out="$(run_stop env GC_STOP_WORKS_ON=2 bash "$STOP_SH")" && [[ "$(_gc_stops)" == 2 ]]; then
+if out="$(run_stop env GC_STOP_WORKS_ON=2 GC_STOP_SILENT=1 bash "$STOP_SH")" && [[ "$(_gc_stops)" == 2 ]]; then
   _pass "asks a second time when gc stop fails"
 else
   _fail "asks a second time when gc stop fails" "$out" "$(cat "$tmp/gc.log")"
@@ -178,6 +178,15 @@ if [[ "$out" != *"sk-made-up"* && "$out" != *"dolt.yaml"* ]]; then
   _pass "shows no argument of a process"
 else
   _fail "shows no argument of a process" "$out"
+fi
+rm -rf "$tmp/proc/"[0-9]*
+
+# The city has stopped, and what is left is the user's own.
+_process 203 vim "$tmp/work/repo"
+if ! out="$(run_stop env bash "$STOP_SH")" && [[ "$(_gc_stops)" == 1 && "$out" == *"203 vim"* ]]; then
+  _pass "does not ask a second time for a process that gc stop leaves as it was"
+else
+  _fail "does not ask a second time for a process that gc stop leaves as it was" "$out" "$(cat "$tmp/gc.log")"
 fi
 rm -rf "$tmp/proc/"[0-9]*
 
