@@ -1858,7 +1858,7 @@ state = json.loads((pathlib.Path(sys.argv[1]) / 'tests/fixtures/claude-onboardin
 assert state.get('hasCompletedOnboarding') is True
 assert set(state) <= {'hasCompletedOnboarding', 'lastOnboardingVersion'}
 _write_claude_onboarding(sys.argv[2], state)
-		`, repo, strings.TrimPrefix(labNameFromID(id), "e2e-"+os.Getenv("TAXIWAY_CONTEXT_ID")+"-"))
+		`, repo, labNameFromID(id))
 		output, err := cmd.CombinedOutput()
 		require.NoError(t, err, "completed onboarding fixture: %s", redactE2EDiagnosticSecrets(string(output)))
 	}

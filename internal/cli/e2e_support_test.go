@@ -18,6 +18,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
+
+	"github.com/taxiway-sh/taxiway/internal/config"
 )
 
 var (
@@ -300,7 +302,7 @@ func resetFlagSet(flags *pflag.FlagSet) {
 }
 
 func labNameFromID(id string) string {
-	return strings.TrimPrefix(id, "taxiway-")
+	return config.LabDirOf(id)
 }
 
 func findRepoRoot(t *testing.T) string {
