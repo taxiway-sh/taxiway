@@ -259,11 +259,20 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 	})
 
 	runE2EStep(t, "taxiway:rm[--yes]", func(t *testing.T) {
+		values, err := readLabGatewayEnv(config.StateDir(state.Flags.StateDir, state.RepoDir), config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()})
+		require.NoError(t, err)
+		projectID := values[labLangfuseProjectIDEnv]
+		require.NotEmpty(t, projectID)
+		assertE2ELangfuseProjects(t, state, projectID, "1")
+
 		runE2ECommand(t, root, tb, "rm", "--yes", lab)
 		runE2EAssert(t, "assert:lab-removed", func(t *testing.T) {
 			exists, err := state.Driver.Exists(context.Background(), id)
 			require.NoError(t, err)
 			require.False(t, exists)
+		})
+		runE2EAssert(t, "assert:langfuse-project-removed", func(t *testing.T) {
+			assertE2ELangfuseProjects(t, state, projectID, "0")
 		})
 	})
 
@@ -4076,6 +4085,13 @@ func indentE2EDiagnostic(text string) string {
 func redactE2EDiagnosticSecrets(text string) string {
 	re := regexp.MustCompile(`sk-[A-Za-z0-9._-]+`)
 	return re.ReplaceAllString(text, "sk-[redacted]")
+}
+
+func assertE2ELangfuseProjects(t *testing.T, state *RootState, projectID, count string) {
+	t.Helper()
+	found, err := runLangfuseSQL(state.observabilityRuntime(), "select count(*) from projects where id = "+sqlLiteral(projectID)+";\n")
+	require.NoError(t, err)
+	require.Equal(t, count, found, "Langfuse projects with the lab's ID")
 }
 
 func assertE2EObservabilityTraceIngested(t *testing.T, state *RootState, lab, orch string) {
