@@ -301,7 +301,7 @@ _assert_contains "shows Gas Town's warning" "$out" "failed to list crew workers"
 
 run_again GT_RIG_LIST='[{"name": "gone"}]' TAXIWAY_RIG_NAME=gone
 _assert_rig_kept "does not add a listed rig whose directory is missing" 1
-_assert_contains "says how to forget the missing rig" "$out" "gt rig remove gone"
+_assert_contains "says how to forget the missing rig" "$out" "gt rig remove gone --force"
 _assert_not_contains "does not say that the missing rig is there" "$out" "already registered"
 
 echo ""

@@ -125,7 +125,7 @@ rigs="$(gastown_list_names gt rig list)" || {
 }
 if grep -Fxq "$TAXIWAY_RIG_NAME" <<<"$rigs"; then
     if [[ ! -e "$rig_dir" ]]; then
-        echo "ERROR: Gas Town lists rig '$TAXIWAY_RIG_NAME', but $rig_dir is missing. To add it again, run 'cd $HQ_DIR && gt rig remove $TAXIWAY_RIG_NAME' in the lab, then the workspace phase." >&2
+        echo "ERROR: Gas Town lists rig '$TAXIWAY_RIG_NAME', but $rig_dir is missing. To add it again, run 'cd $HQ_DIR && gt rig remove $TAXIWAY_RIG_NAME --force' in the lab, then the workspace phase." >&2
         exit 1
     fi
     # Collision check: the existing rig must come from the URL it would be added from
@@ -135,7 +135,7 @@ if grep -Fxq "$TAXIWAY_RIG_NAME" <<<"$rigs"; then
     elif [[ "$existing_url" != "$rig_source" ]]; then
         echo "ERROR: the origin of rig '$TAXIWAY_RIG_NAME' is not the repository of lab '${TAXIWAY_LAB:-<lab>}'. The rig was kept." >&2
         echo "To see it, run in the lab: git -C $rig_dir/refinery/rig remote -v" >&2
-        echo "If origin was changed, set it back to the lab's repository, in /lab/git. If the rig was added from another repository, save its work, run 'cd $HQ_DIR && gt rig remove $TAXIWAY_RIG_NAME', and move $rig_dir away. Then run the workspace phase again." >&2
+        echo "If origin was changed, set it back to the lab's repository, in /lab/git. If the rig was added from another repository, save its work, run 'cd $HQ_DIR && gt rig shutdown $TAXIWAY_RIG_NAME && gt rig remove $TAXIWAY_RIG_NAME', and move $rig_dir away. Then run the workspace phase again." >&2
         exit 1
     fi
     echo "Rig '$TAXIWAY_RIG_NAME' already registered — skipping 'gt rig add'"
@@ -184,7 +184,7 @@ if grep -Fxq "$TAXIWAY_CREW_NAME" <<<"$crews"; then
     # Gas Town lists any directory of crew/; gt crew add writes this file last.
     if [[ ! -e "$crew_dir/state.json" ]]; then
         echo "ERROR: The creation of crew '$TAXIWAY_CREW_NAME' may not have finished: $crew_dir/state.json is missing. The directory was kept." >&2
-        echo "If the clone is complete, for example after a git clean -x, run in the lab: echo '{}' > $crew_dir/state.json" >&2
+        echo "If the clone is complete, for example after a git clean, run in the lab: echo '{}' > $crew_dir/state.json" >&2
         echo "Otherwise save its work and move $crew_dir away. Then run the workspace phase again." >&2
         exit 1
     fi
