@@ -62,30 +62,41 @@ def take_own_lock():
 
 def identity(path):
     try:
-        status = os.stat(path, follow_symlinks=False)
+        status = os.stat(path)
     except FileNotFoundError:
         return None
     return status.st_ino, status.st_mtime_ns
 
 
-def remove_if_abandoned():
-    """Removes Claude Code's lock once this script has seen it unchanged for long
-    enough. Its age by date is not used: the clock can jump."""
+def take_claude_lock():
+    """Returns the identity of the lock once it is ours, None while it is not."""
     global watched, watched_since
+    try:
+        os.mkdir(claude_lock)
+        return identity(claude_lock)
+    except FileExistsError:
+        pass
     current = identity(claude_lock)
     if current is None or current != watched:
         watched, watched_since = current, time.monotonic()
-    elif time.monotonic() - watched_since >= ABANDONED_AFTER:
-        # Claude Code may take it over at the same moment: move it, then look.
-        aside = f"{claude_lock}.taxiway.{os.getpid()}"
-        try:
-            os.rename(claude_lock, aside)
-        except FileNotFoundError:
-            return
-        if identity(aside) == watched:
-            os.rmdir(aside)
-        else:
-            os.rename(aside, claude_lock)
+        return None
+    # Its age by date is not used: the clock can jump.
+    if time.monotonic() - watched_since < ABANDONED_AFTER:
+        return None
+    # Renew the abandoned lock instead of removing it: Claude Code may take it over
+    # at the same moment, and its new folder must stay untouched.
+    try:
+        folder = os.open(claude_lock, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    try:
+        if identity(folder) != watched:
+            return None
+        os.utime(folder)
+        renewed = identity(folder)
+    finally:
+        os.close(folder)
+    return renewed if identity(claude_lock) == renewed else None
 
 
 def add_entry():
@@ -94,12 +105,9 @@ def add_entry():
     signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
         taken = time.monotonic()
-        try:
-            os.mkdir(claude_lock)
-        except FileExistsError:
-            remove_if_abandoned()
+        ours = take_claude_lock()
+        if ours is None:
             return False
-        ours = identity(claude_lock)
         try:
             return save_entry(lambda: time.monotonic() - taken < LONGEST_HOLD and identity(claude_lock) == ours)
         finally:

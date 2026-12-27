@@ -218,6 +218,21 @@ def takes_over_an_abandoned_lock():
     assert not [path for path in home.path.iterdir() if path.is_dir()], "left a lock behind"
 
 
+def leaves_a_lock_that_another_takes_over():
+    home = Home("replaced")
+    home.lock.mkdir()
+    process = home.start()
+    time.sleep(10)
+    # As Claude Code does: remove the abandoned folder, make a new one.
+    home.lock.rmdir()
+    home.lock.mkdir()
+    theirs = home.held()
+    message = finish(process)
+    assert process.returncode != 0 and str(home.lock) in message, "did not wait for the new lock"
+    assert home.held() == theirs, "touched the lock of another"
+    assert not home.trusts(), "wrote without the lock"
+
+
 def stops_while_waiting():
     home = Home("stop-waiting")
     home.lock.mkdir()
@@ -260,6 +275,7 @@ cases = {
     "fails and changes nothing when the lock stays in use": gives_up_on_a_live_lock,
     "fails when another run of the script never ends": gives_up_on_another_script,
     "takes over an abandoned lock once": takes_over_an_abandoned_lock,
+    "leaves a lock that another session takes over": leaves_a_lock_that_another_takes_over,
     "leaves the lock of another when stopped": stops_while_waiting,
     "releases its lock when stopped": releases_the_lock_when_stopped,
     "reads the file again after holding the lock too long": starts_again_after_a_long_hold,
