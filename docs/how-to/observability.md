@@ -140,7 +140,22 @@ The lab `gateway` phase is responsible for:
   initialized.
 
 `taxiway observe up` only starts Langfuse. It does not create lab gateway keys
-and does not start LiteLLM sidecars.
+and does not start LiteLLM sidecars. Both `taxiway init` and `taxiway observe up`
+warn for each existing gateway whose rendered configuration lacks Langfuse
+ingestion settings, naming the lab and the `taxiway gateway <lab>` command to
+run. This includes gateways created before observability was started.
+
+Run the suggested command to create the lab's Langfuse project and ingestion
+keys and refresh its sidecar. The lab must be running: start a stopped one with
+`taxiway up <lab>` first. Langfuse must be running too, or the command leaves
+tracing out. Until the command succeeds, the lab's model calls remain untraced;
+earlier calls cannot be recovered as traces. Starting observability leaves
+existing gateways running rather than restarting them automatically.
+
+`taxiway rm` deletes the lab's Langfuse project and its traces only when Taxiway
+created that project for this lab and no other lab sends traces to it. Otherwise,
+it keeps the project and names it in a warning: delete it in Langfuse if you do
+not need it.
 
 Taxiway writes its own lab lifecycle events (`LAB_AGENT_EVENT` records) to the
 lab's local `events.jsonl` file. They are not sent to Langfuse. Langfuse is

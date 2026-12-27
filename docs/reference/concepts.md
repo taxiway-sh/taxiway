@@ -17,6 +17,18 @@ A lab has:
 Lab names are used to derive lab identifiers. The default prefix is
 `taxiway-`, so `mylab` becomes `taxiway-mylab`.
 
+A new lab's name:
+
+- has 48 characters or fewer: letters, numbers, dashes and underscores;
+- starts and ends with a letter or a number, with no two dashes or underscores
+  in a row;
+- does not start with `taxiway-`, and is not `proxy`, `help` or `version`;
+- differs from the names of existing labs by more than case or a dash instead of
+  an underscore: `my-lab` and `My_Lab` would share one gateway.
+
+Labs created before these rules keep their names. When two of them share a
+gateway, `taxiway rm` says so before it removes it.
+
 ## Drivers
 
 Taxiway can create labs with either Lima or Docker.
@@ -89,12 +101,19 @@ Attach a repository when the orchestrator should work on real code:
 taxiway up mylab --type <type> --repo https://github.com/org/repo
 ```
 
-During the workspace phase, Taxiway mirrors the source repository into a
-per-lab bare Git repository under the lab state directory. Orchestrator
-workspace scripts then clone from that isolated local remote. The lab's
-`origin` points at the lab-local remote, not at the source repository, so
-pushes stay inside the lab state unless an orchestrator explicitly reconfigures
-remotes.
+During the workspace phase, the host fetches the source repository into its own
+copy, `<lab-state>/<lab>/source/<repo>.git`, which labs cannot reach. Git in the
+lab then brings its branches and tags into the lab's bare repository,
+`/lab/git/<repo>.git`. Orchestrator workspace scripts clone from that isolated
+local remote. The lab's `origin` points at the lab-local remote, not at the
+source repository, so pushes stay inside the lab state unless an orchestrator
+explicitly reconfigures remotes.
+
+The host's copy uses about as much disk as the source. Each workspace phase
+sends the lab a complete copy, and needs disk space for it while it runs: a
+bundle on the host, then the bundle and a clone in the lab. `taxiway reset` keeps
+the host's copy and the lab's bare repository; `taxiway rm` and `taxiway destroy`
+delete both.
 
 Useful options:
 
@@ -102,6 +121,36 @@ Useful options:
 |---|---|
 | `--repo-ref <branch|tag|sha>` | Checkout a specific ref |
 | `--repo-path <subdir>` | Use a subdirectory as the working root |
+
+### Read what a lab pushed
+
+The lab's bare repository belongs to the lab, its Git settings included, so do
+not run Git, an editor or another tool on `<lab-state>/<lab>/git`. Let Git in the
+lab, which must be running, write a bundle to a file of yours. For a Docker lab:
+
+```bash
+docker exec -u taxiway taxiway-mylab git --git-dir=/lab/git/repo.git bundle create - --all > mylab.bundle
+```
+
+For a Lima lab:
+
+```bash
+limactl shell --workdir=/lab taxiway-mylab git --git-dir=/lab/git/repo.git bundle create - --all > mylab.bundle
+```
+
+Then fetch from that file into a repository of your own:
+
+```bash
+git fetch --no-tags ./mylab.bundle '+refs/heads/*:refs/remotes/mylab/*'
+```
+
+If Git refuses the bundle of a Lima lab, a login profile in the lab may have added
+text to it: silence that profile, then make the bundle again.
+
+Review the result like any other contribution before running it.
+
+Read the lab's work before the workspace phase runs again: that phase gives the
+lab's repository the branches of the source, and drops what the lab pushed.
 
 ## State
 

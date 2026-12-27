@@ -70,6 +70,59 @@ func WriteLabRef(stateDir, id string, ref LabRef) error {
 	return nil
 }
 
+// LabStateDirs returns the directories of the lab id that exist: its own, and
+// "taxiway-<name>" when its ref.json records that name and that directory has no
+// ref.json itself. Nothing else proves that it is not what an earlier lab left.
+func LabStateDirs(stateDir, id string) ([]string, error) {
+	key := LabDirOf(id)
+	if key == "" {
+		return nil, fmt.Errorf("lab id %q has no name: its directory would be the one of all labs", id)
+	}
+	ref, _, err := ReadLabRef(stateDir, id)
+	if err != nil {
+		return nil, err
+	}
+	names := []string{key}
+	if ref.Lab != key && ValidateLabName(ref.Lab) == nil && LabDirOf(ref.Lab) == key {
+		if _, err := os.Lstat(filepath.Join(stateDir, ref.Lab, "ref.json")); os.IsNotExist(err) {
+			names = append(names, ref.Lab)
+		}
+	}
+	var dirs []string
+	for _, name := range names {
+		if _, err := os.Lstat(filepath.Join(stateDir, name)); err == nil {
+			dirs = append(dirs, filepath.Join(stateDir, name))
+		}
+	}
+	return dirs, nil
+}
+
+// RemoveLabDirs deletes the given directories and nothing else; of a symbolic
+// link, only the link. ref.json and created_at go last: they keep a lab listed,
+// and its removal possible again, while anything else could not be deleted.
+func RemoveLabDirs(dirs []string) error {
+	var errs []error
+	for _, dir := range dirs {
+		if info, err := os.Lstat(dir); err != nil || !info.IsDir() {
+			continue
+		}
+		entries, err := os.ReadDir(dir)
+		errs = append(errs, err)
+		for _, entry := range entries {
+			if name := entry.Name(); name != "ref.json" && name != "created_at" {
+				errs = append(errs, os.RemoveAll(filepath.Join(dir, name)))
+			}
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	for _, dir := range dirs {
+		errs = append(errs, os.RemoveAll(dir))
+	}
+	return errors.Join(errs...)
+}
+
 // ReadLabRef reads ref.json for id from stateDir.
 // Returns (ref, true, nil) when found, (LabRef{}, false, nil) when absent,
 // and (LabRef{}, false, err) when the file exists but cannot be parsed.

@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/spf13/cobra"
@@ -94,7 +96,7 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 	if err != nil {
 		return err
 	}
-	if opts.ClearProfile && (phase == phases.PhaseWorkspace || phase == phases.PhaseStart) {
+	if opts.ClearProfile && phase == phases.PhaseStart {
 		(&dryRunPlan{out: stdout}).Step("profile", "Clearing the configured orchestrator profile")
 	}
 
@@ -136,6 +138,9 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 	case phases.PhaseStart:
 		script, err := config.StartScript(state.RepoDir, ref.Orch)
 		if err != nil {
+			return err
+		}
+		if err := prepareOrchestratorProfileRuntime(state, ref, baseEnv, opts.ClearProfile); err != nil {
 			return err
 		}
 		return planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts)
@@ -192,13 +197,25 @@ func planDown(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 	return nil
 }
 
-func planRemove(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
+func planRemove(state *RootState, id string, ref config.LabRef, plan *dryRunPlan) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	dirs, err := config.LabStateDirs(stateDir, id)
+	if err != nil {
+		return err
+	}
 	if labGatewayStateExists(stateDir, ref) {
 		plan.Step("rm", "Removing LiteLLM sidecar")
-		plan.Step("rm", "Removing Langfuse project")
+		plan.Step("rm", "Removing the lab's Langfuse project")
+		plan.Detail("kept when nothing proves that it belongs to this lab alone")
 	}
 	plan.Step("rm", "Deleting lab runtime and storage")
+	plan.Step("rm", "Deleting the lab's directories, with its local repository and recordings")
+	for _, dir := range dirs {
+		plan.Detail(dir)
+	}
+	if !slices.Contains(dirs, filepath.Join(stateDir, config.DefaultPrefix+config.LabDirOf(id))) {
+		warnKeptFullNameDir(plan.out, stateDir, id)
+	}
 	plan.Step("rm", "Clearing lifecycle phase markers")
 	return nil
 }

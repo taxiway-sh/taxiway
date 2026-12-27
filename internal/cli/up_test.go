@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -140,22 +141,32 @@ func (d *namedTestDriver) Start(ctx context.Context, id string) error {
 	return d.MockDriver.Start(ctx, id)
 }
 
+// installFakeWorkspaceGit replaces Git on the host and in the lab.
 func installFakeWorkspaceGit(t *testing.T, commands *[]string) {
 	t.Helper()
-	origRunWorkspaceGit := runWorkspaceGit
-	runWorkspaceGit = func(_ context.Context, dir string, args ...string) error {
+	origHost, origLab := runWorkspaceGit, runInWorkspaceLab
+	t.Cleanup(func() { runWorkspaceGit, runInWorkspaceLab = origHost, origLab })
+	record := func(where string, args []string) {
 		if commands != nil {
-			*commands = append(*commands, strings.TrimSpace(dir+" git "+strings.Join(args, " ")))
+			*commands = append(*commands, where+" "+strings.Join(args, " "))
 		}
-		if len(args) >= 4 && args[0] == "clone" && args[1] == "--mirror" {
-			require.NoError(t, os.MkdirAll(filepath.Join(args[3], "objects"), 0o755))
-		}
-		if len(args) >= 5 && args[0] == "-c" && args[2] == "clone" {
-			require.NoError(t, os.MkdirAll(filepath.Join(args[4], ".git"), 0o755))
-		}
-		return nil
 	}
-	t.Cleanup(func() { runWorkspaceGit = origRunWorkspaceGit })
+	runWorkspaceGit = func(_ context.Context, _, repo string, args ...string) (string, error) {
+		record("host "+repo+" git", args)
+		switch {
+		case args[0] == "clone":
+			return "", os.MkdirAll(args[len(args)-1], 0o755)
+		case args[0] == "for-each-ref":
+			return "ref\n", nil
+		case slices.Contains(args, "bundle"):
+			return "", os.WriteFile(args[len(args)-2], nil, 0o600)
+		}
+		return "", nil
+	}
+	runInWorkspaceLab = func(_ context.Context, _ *RootState, _ config.LabRef, argv ...string) (string, error) {
+		record("lab", argv)
+		return "taxiway-mirror=absent\n", nil
+	}
 }
 
 func installFakeDockerForStoppedLab(t *testing.T) string {
@@ -335,9 +346,6 @@ func TestUp_NoProfileLeavesOrchestratorDefaults(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Nil(t, ref.OrchestratorProfile)
-	for _, cp := range mock.CopyLog {
-		require.NotEqual(t, "/lab/orchestrator-profile", cp.Dst)
-	}
 	for _, env := range mock.ExecEnvLog {
 		require.NotContains(t, env, "TAXIWAY_ORCH_PROFILE_NAME")
 		require.NotContains(t, env, "TAXIWAY_ORCH_PROFILE_DIR")
@@ -365,17 +373,6 @@ func TestUp_ProfilePersistsAndInjectsRuntimeEnv(t *testing.T) {
 	_, err = os.Stat(filepath.Join(state.Flags.StateDir, "gastown", "orchestrator-profile"))
 	require.True(t, os.IsNotExist(err), "profile content must not be snapshotted into .ID-state")
 
-	var profileCopy *driver.MockCopyCall
-	for i := range mock.CopyLog {
-		if mock.CopyLog[i].Dst == "/lab/orchestrator-profile" {
-			profileCopy = &mock.CopyLog[i]
-			break
-		}
-	}
-	require.NotNil(t, profileCopy)
-	require.Equal(t, idName("gastown"), profileCopy.ID)
-	require.Equal(t, filepath.Join(state.RepoDir, "orchestrators", "gastown", "profiles", "budget"), profileCopy.Src)
-
 	var startEnv map[string]string
 	for i, script := range mock.ExecLog {
 		if script == "start.sh" {
@@ -385,7 +382,7 @@ func TestUp_ProfilePersistsAndInjectsRuntimeEnv(t *testing.T) {
 	}
 	require.NotNil(t, startEnv)
 	require.Equal(t, "budget", startEnv["TAXIWAY_ORCH_PROFILE_NAME"])
-	require.Equal(t, "/lab/orchestrator-profile", startEnv["TAXIWAY_ORCH_PROFILE_DIR"])
+	require.Equal(t, "/lab/orchestrators/gastown/profiles/budget", startEnv["TAXIWAY_ORCH_PROFILE_DIR"])
 	require.NotContains(t, startEnv, "TAXIWAY_ORCH_PROFILE_CLEAR")
 }
 
@@ -512,6 +509,34 @@ func TestUp_ProfileMissingErrorsClearly(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "orchestrator profile \"missing\"")
 	require.Contains(t, err.Error(), "orchestrators/gastown/profiles/missing")
+}
+
+// Only start uses the profile.
+func TestUp_ChangedProfileRunsOnlyStartAgain(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	addOrchestratorProfile(t, state, "gastown", "budget", map[string]string{
+		"settings/config.json": `{"type":"town-settings","default_agent":"claude-sonnet"}`,
+	})
+	require.NoError(t, os.WriteFile(filepath.Join(state.RepoDir, "orchestrators", "gastown", "workspace.sh"), []byte("#!/bin/bash\necho workspace\n"), 0o755))
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown", "--repo", "https://github.com/org/repo.git")
+	require.NoError(t, err)
+	require.True(t, containsStr(mock.ExecLog, "workspace.sh"))
+
+	for _, args := range [][]string{{"up", "gastown", "--type", "gastown", "--profile", "budget"}, {"run", "gastown", "--no-profile"}} {
+		mock.ExecLog = nil
+		_, _, err = execUpRoot(t, root, stdout, stderr, args...)
+		require.NoError(t, err)
+		require.True(t, containsStr(mock.ExecLog, "start.sh"))
+		require.False(t, containsStr(mock.ExecLog, "workspace.sh"))
+	}
+
+	mock.ExecLog, mock.ExecEnvLog = nil, nil
+	_, _, err = execUpRoot(t, root, stdout, stderr, "workspace", "gastown")
+	require.NoError(t, err)
+	require.True(t, containsStr(mock.ExecLog, "workspace.sh"))
+	for _, env := range mock.ExecEnvLog {
+		require.NotContains(t, env, "TAXIWAY_ORCH_PROFILE_NAME")
+	}
 }
 
 func TestRunNoProfileClearsPersistedProfile(t *testing.T) {
@@ -1994,8 +2019,8 @@ func TestUp_PreparesLocalWorkspaceRepositoryBeforeWorkspaceScript(t *testing.T) 
 	require.Equal(t, "file:///lab/git/proj.git", wsEnv["TAXIWAY_REPO_FORK_URL"])
 	require.Equal(t, "/lab/work/proj", wsEnv["TAXIWAY_WORKSPACE_DIR"])
 
-	require.True(t, containsSubstring(gitCommands, "clone --mirror https://github.com/acme/proj"), "workspace preparation must mirror the source repo: %v", gitCommands)
-	require.True(t, containsSubstring(gitCommands, "proj.git"), "workspace preparation must use the lab-local bare repo: %v", gitCommands)
+	require.True(t, containsSubstring(gitCommands, "host  git clone --quiet --mirror https://github.com/acme/proj "), "workspace preparation must clone the source repo on the host: %v", gitCommands)
+	require.True(t, containsSubstring(gitCommands, "clone --quiet --mirror /lab/work/taxiway-proj.bundle /lab/git/proj.git.partial"), "workspace preparation must create the lab's bare repo from the lab: %v", gitCommands)
 	require.False(t, containsSubstring(gitCommands, "work/proj"), "workspace preparation must not clone the working tree: %v", gitCommands)
 }
 

@@ -45,7 +45,7 @@ func (dr *dryRunDriver) Stop(_ context.Context, _ string) error {
 	return nil
 }
 
-func (dr *dryRunDriver) Delete(_ context.Context, _ string) error {
+func (dr *dryRunDriver) Delete(_ context.Context, _ string, _ []string) error {
 	return nil
 }
 
@@ -86,4 +86,8 @@ func (dr *dryRunDriver) Exec(ctx context.Context, id string, req ExecRequest) (E
 		return dr.inner.Exec(ctx, id, req)
 	}
 	return ExecResult{}, nil
+}
+
+func (dr *dryRunDriver) RecordingsDir(ctx context.Context, id string) (string, error) {
+	return dr.inner.RecordingsDir(ctx, id)
 }

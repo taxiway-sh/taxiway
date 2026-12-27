@@ -718,6 +718,32 @@ func TestStart_Force(t *testing.T) {
 	require.NotEqual(t, "8080", startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
 }
 
+func TestStart_InstallsTheProfileOfTheLab(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	createAliasLab(t, state, "gastown")
+	addOrchestratorProfile(t, state, "gastown", "budget", map[string]string{
+		"settings/config.json": `{"type":"town-settings","default_agent":"claude-sonnet"}`,
+	})
+	ref, ok, err := state.Driver.ReadLabRef(testCtx(t), idName("gastown"))
+	require.NoError(t, err)
+	require.True(t, ok)
+	ref.OrchestratorProfile = &config.OrchestratorProfile{Name: "budget"}
+	require.NoError(t, state.Driver.WriteLabRef(testCtx(t), idName("gastown"), ref))
+
+	_, _, err = execAlias(t, root, stdout, stderr, "start", "gastown", "--force")
+	require.NoError(t, err)
+
+	var startEnv map[string]string
+	for i, name := range mock.ExecLog {
+		if name == "start.sh" {
+			startEnv = mock.ExecEnvLog[i]
+		}
+	}
+	require.NotNil(t, startEnv)
+	require.Equal(t, "budget", startEnv["TAXIWAY_ORCH_PROFILE_NAME"])
+	require.Equal(t, "/lab/orchestrators/gastown/profiles/budget", startEnv["TAXIWAY_ORCH_PROFILE_DIR"])
+}
+
 func TestStart_MissingScript(t *testing.T) {
 	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 	createAliasLab(t, state, "codex")

@@ -29,13 +29,18 @@ type Driver interface {
 	Create(ctx context.Context, id string, opts CreateOptions) error
 	Start(ctx context.Context, id string) error
 	Stop(ctx context.Context, id string) error
-	Delete(ctx context.Context, id string) error
+	// Delete removes the lab and, of the host's files, only the listed directories.
+	Delete(ctx context.Context, id string, dirs []string) error
 	Status(ctx context.Context, id string) (Status, error)
 	List(ctx context.Context) ([]Status, error)
 
 	// LabRef sidecar — written on Create, read by commands that need lab metadata.
 	WriteLabRef(ctx context.Context, id string, ref config.LabRef) error
 	ReadLabRef(ctx context.Context, id string) (config.LabRef, bool, error)
+
+	// RecordingsDir returns the host directory that the lab mounts at
+	// /lab/recordings, which holds the lab's name at its creation.
+	RecordingsDir(ctx context.Context, id string) (string, error)
 
 	// File transfer
 	// Copy copies a local file into the lab at the given destination path.
