@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,6 +60,22 @@ func TestLabGatewayRejectsUnavailableModelsBeforeCompose(t *testing.T) {
 			require.NoFileExists(t, labLiteLLMRoutePath(stateDir, ref))
 		})
 	}
+}
+
+func TestMissingCodexCredentialsAreNamedOnce(t *testing.T) {
+	const both = "models: [{name: claude, provider: anthropic, upstream: claude}, {name: codex, provider: chatgpt, upstream: codex}]"
+	state, ref, _, _ := gatewaySelectionTestState(t, both, "anthropic, chatgpt", "")
+	ref.Settings = map[string]string{"model": "codex"}
+	_, err := labModelsWithAvailableAuth(state, ref, []string{"codex", "claude"}, false)
+	require.ErrorContains(t, err, `model "codex" cannot be used`)
+	require.ErrorContains(t, err, "run: taxiway credentials codex")
+
+	const two = "models: [{name: one, provider: chatgpt, upstream: one}, {name: two, provider: chatgpt, upstream: two}]"
+	state, ref, _, _ = gatewaySelectionTestState(t, two, "chatgpt", "")
+	_, err = labModelsWithAvailableAuth(state, ref, nil, false)
+	require.ErrorContains(t, err, "run: taxiway credentials codex")
+	require.Equal(t, 1, strings.Count(err.Error(), "taxiway credentials codex"))
+	require.NotContains(t, err.Error(), "--set model=")
 }
 
 func TestLabGatewayExposesOnlyUsableProviderModels(t *testing.T) {

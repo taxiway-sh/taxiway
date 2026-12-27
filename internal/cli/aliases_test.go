@@ -620,6 +620,7 @@ func TestFlatVerbs_ResetStopsAdapterServicesBeforeClearing(t *testing.T) {
 	_, _, err := execAlias(t, root, stdout, stderr, "reset", "--yes", "gastown")
 	require.NoError(t, err)
 	require.Equal(t, []string{"stop.sh", "reset.sh"}, mock.ExecLog)
+	require.Equal(t, "gastown", mock.ExecEnvLog[0]["TAXIWAY_LAB"], "the hook names the lab in its messages")
 }
 
 func TestFlatVerbs_ResetWithoutStopHookOnlyClears(t *testing.T) {
