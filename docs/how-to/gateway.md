@@ -282,7 +282,7 @@ gateway has exported them.
 | Gateway URL unavailable | Run `taxiway status`; verify Docker, the shared proxy, and the lab gateway containers |
 | LiteLLM UI auth fails | Use `admin` and the `Password/API key` printed by `taxiway access` |
 | `taxiway up` stops at the `gateway` phase of a Codex lab with `no usable LiteLLM models` | Run `codex login`, then `taxiway credentials codex`, then `taxiway up <lab>` |
-| Codex route of a started lab fails auth | Run `codex login`, then `taxiway credentials codex`, then `taxiway gateway <lab>` |
+| Codex route of a started lab fails auth | Run `codex login`, then `taxiway credentials codex`, then `docker restart taxiway-<lab>-gateway-litellm-1`, then `taxiway gateway <lab>`. LiteLLM can wait up to 15 minutes for a login of its own without reading the new one: the restart ends that wait, and any model call in progress in this lab |
 | Claude route fails auth | Verify Claude Code is logged in and `forward_client_headers_to_llm_api` is enabled |
 | Langfuse has no traces | Start observability, refresh the gateway, then send model traffic through LiteLLM |
 
