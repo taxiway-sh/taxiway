@@ -79,7 +79,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceAssertion: "assert:workspace-cloned", workspace: e2ePlainFixtureWorkspace,
 			workspaceTrustedBeforeStart: true,
 			assertSessions:              assertE2EClaudeCodeSession,
-			resetStopLabel:              "Stopping the Claude Code session when present",
+			resetStopLabel:              "Stopping the Claude Code session and background sessions when present",
 			assertServicesRunning:       assertE2EProcessInWorkspace,
 			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}

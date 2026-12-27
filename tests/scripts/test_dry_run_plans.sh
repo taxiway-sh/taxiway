@@ -194,7 +194,7 @@ assert_contains "$output" "Stopping Gas Town services when present"
 output="$(run_plan "$ROOT_DIR/orchestrators/gascity/stop.sh")"
 assert_contains "$output" "Stopping the Gas City city, supervisor and nudge pollers when present"
 output="$(run_plan "$ROOT_DIR/orchestrators/claude-code/stop.sh")"
-assert_contains "$output" "Stopping the Claude Code session when present"
+assert_contains "$output" "Stopping the Claude Code session and background sessions when present"
 output="$(run_plan "$ROOT_DIR/orchestrators/codex/stop.sh")"
 assert_contains "$output" "Stopping the Codex session and background server when present"
 
