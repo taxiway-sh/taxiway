@@ -85,7 +85,7 @@ gascity_stop_city() {
 }
 
 # gascity_stop_pollers ends the nudge pollers and waits for them: they use the bead
-# store of the city.
+# store of the city, and outlive `gc stop` on Gas City 1.5.0.
 gascity_stop_pollers() {
     local attempt
     for ((attempt = 0; attempt < 10; attempt++)); do
@@ -147,8 +147,9 @@ gascity_still_running() {
 }
 
 # gascity_wait_until_ended fails when something is still running after the time limit,
-# and leaves its list in GASCITY_LEFT. One empty list is not enough: a bead store can
-# come back a few seconds after the city has stopped.
+# and leaves its list in GASCITY_LEFT. The second empty list is a mitigation: on Gas City
+# 1.5.0, a `bd` proxy and its Dolt server came back within 5 seconds of a `gc stop`. The
+# cause is not known.
 gascity_wait_until_ended() {
     local empty=0 deadline=$((SECONDS + ${TAXIWAY_GASCITY_STOP_TIMEOUT_SECONDS:-15}))
     while true; do
