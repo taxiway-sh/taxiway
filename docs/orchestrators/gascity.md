@@ -123,8 +123,9 @@ Gas City launches `claude --dangerously-skip-permissions --settings
 warning. Taxiway trusts the city root and the rig in `~/.claude.json`, which
 covers every agent directory under `.gc/agents/` and the rig, including
 directories created later. It takes Claude Code's own lock on that file, so that
-sessions saving it at the same time keep the entries. If it cannot have the lock
-within 20 seconds for one of the two, the start fails.
+sessions saving it at the same time keep the entries. On a very busy machine,
+Claude Code can still save without its lock and remove them. If Taxiway cannot
+have the lock within 20 seconds for one of the two, the start fails.
 
 Gas City does not dismiss Claude Code's first-run screens. Complete the native
 onboarding once (or copy an existing login, see
