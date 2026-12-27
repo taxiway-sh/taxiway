@@ -127,7 +127,7 @@ func TestOnlyALabsOwnRefSpeaksForItsDirectories(t *testing.T) {
 		require.FileExists(t, path)
 	}
 	require.NoDirExists(t, filepath.Join(labStateDir, "api"))
-	require.Contains(t, stdout.String(), "Labs to delete: taxiway-api, demo, taxiway-web\n")
+	require.Contains(t, stdout.String(), "Labs to delete: taxiway-api, demo, taxiway-web\n  "+labDeletionScope+"\n  Except for demo: ")
 	require.Contains(t, stdout.String(), `"demo", "demo-old", "taxiway-api", "taxiway-web", "web-old"`)
 }
 
@@ -171,10 +171,12 @@ func TestDestroyNamesTheGatewayOfARenamedLab(t *testing.T) {
 			require.NoDirExists(t, filepath.Join(labStateDir, "demo"))
 			if original {
 				require.NoError(t, err)
+				require.Contains(t, out, labDeletionScope)
 				require.NotContains(t, out, "has another name")
 				return
 			}
-			require.Contains(t, out, "demo: its state directory has another name and is kept. Its container or VM is deleted.\n")
+			require.NotContains(t, out, labDeletionScope)
+			require.Contains(t, out, "Except for demo: its state directory has another name. It is kept, and so is the lab's gateway. Only the container or VM is deleted, with the workspace and its unpushed work.\n")
 			require.ErrorContains(t, err, "gateway-1, database-1")
 			require.ErrorContains(t, err, "docker compose -p "+project+" down -v")
 

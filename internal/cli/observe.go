@@ -1404,11 +1404,11 @@ func (scope destroyScope) print(w io.Writer) {
 		names = append(names, ref.Lab)
 	}
 	fmt.Fprintf(w, "Labs to delete: %s\n", cmp.Or(strings.Join(names, ", "), "none"))
-	for _, ref := range scope.renamed {
-		fmt.Fprintf(w, "  %s: its state directory has another name and is kept. Its container or VM is deleted.\n", ref.Lab)
-	}
-	if len(names) > 0 || len(scope.labDirs) > 0 {
+	if len(scope.labs) > 0 || len(scope.labDirs) > 0 {
 		fmt.Fprintln(w, "  "+labDeletionScope)
+	}
+	for _, ref := range scope.renamed {
+		fmt.Fprintf(w, "  Except for %s: its state directory has another name. It is kept, and so is the lab's gateway. Only the container or VM is deleted, with the workspace and its unpushed work.\n", ref.Lab)
 	}
 	fmt.Fprintln(w, "Directories to delete:")
 	for _, dir := range scope.labDirs {
