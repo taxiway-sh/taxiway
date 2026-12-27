@@ -1146,7 +1146,8 @@ func TestUp_FromStartReusesExistingTypeWhenTypeOmitted(t *testing.T) {
 	_, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "codex", "--from", "start", "--force")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "requested \"codex\"")
-	require.Contains(t, stderr.String(), "   Omit --type to re-use the existing lab, or create another lab: taxiway up <new-lab> --type <type>\n"+
+	require.Contains(t, stderr.String(), "   For another type, create another lab; this one stays as it is: taxiway up <new-lab> --type <type>\n"+
+		"   If its container or VM is still there, omit --type to re-use it.\n"+
 		"   `taxiway rm gastown` would delete this lab, with its work, pushes, tasks, recordings and traces.\n")
 }
 
@@ -1323,23 +1324,50 @@ func TestPrepareKeepsTheTypeOfAnExistingLab(t *testing.T) {
 	}
 }
 
+// removableRuntimeDriver finds a lab by its runtime, as Docker and Lima do. The
+// mock alone also finds one whose saved files are all that is left.
+type removableRuntimeDriver struct{ *driver.MockDriver }
+
+func (d removableRuntimeDriver) Exists(ctx context.Context, id string) (bool, error) {
+	// Running fails when the saved lab has no runtime.
+	_, err := d.Running(ctx, id)
+	return err == nil, nil
+}
+
 func TestPrepareRefusesAnotherTypeAndSavesNothing(t *testing.T) {
-	root, state, mock, stdout, stderr := buildUpTestRoot(t)
-	id := createCLITestLabWithOrch(t, state, "demo", "gastown")
-	markPrepareCompleted(t, state.Flags.StateDir, id)
-	before, ok, err := mock.ReadLabRef(testCtx(t), id)
-	require.NoError(t, err)
-	require.True(t, ok)
+	for _, tc := range []struct {
+		name    string
+		created bool
+	}{
+		{"existing container", true},
+		{"container gone", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			state.Driver = removableRuntimeDriver{mock}
+			id := idName("demo")
+			if tc.created {
+				require.NoError(t, mock.Create(testCtx(t), id, driver.CreateOptions{}))
+			}
+			saved := config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock"}
+			require.NoError(t, mock.WriteLabRef(testCtx(t), id, saved))
+			markPrepareCompleted(t, state.Flags.StateDir, id)
 
-	_, _, err = execUpRoot(t, root, stdout, stderr, "prepare", "demo", "--type", "codex", "--set", "version=1.1.0")
+			_, _, err := execUpRoot(t, root, stdout, stderr, "prepare", "demo", "--type", "codex", "--set", "version=1.1.0")
 
-	require.ErrorContains(t, err, `lab "demo" already exists with orchestrator type "gastown" (requested "codex")`)
-	require.Contains(t, stderr.String(), "   Omit --type to re-use the existing lab, or create another lab: taxiway up <new-lab> --type <type>\n"+
-		"   `taxiway rm demo` would delete this lab, with its work, pushes, tasks, recordings and traces.\n")
-	after, _, err := mock.ReadLabRef(testCtx(t), id)
-	require.NoError(t, err)
-	require.Equal(t, before, after)
-	require.Empty(t, mock.ExecLog)
+			require.ErrorContains(t, err, `lab "demo" already exists with orchestrator type "gastown" (requested "codex")`)
+			require.Contains(t, stderr.String(), "   For another type, create another lab; this one stays as it is: taxiway up <new-lab> --type <type>\n"+
+				"   If its container or VM is still there, omit --type to re-use it.\n"+
+				"   `taxiway rm demo` would delete this lab, with its work, pushes, tasks, recordings and traces.\n")
+			ref, _, err := mock.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.Equal(t, saved, ref)
+			require.Empty(t, mock.ExecLog)
+			exists, err := state.Driver.Exists(testCtx(t), id)
+			require.NoError(t, err)
+			require.Equal(t, tc.created, exists)
+		})
+	}
 }
 
 func TestRunCommandRunsRunSegment(t *testing.T) {
