@@ -640,6 +640,9 @@ func TestTaxiwayHelpProcess(t *testing.T) {
 	if separator == -1 {
 		os.Exit(2)
 	}
+	if os.Getenv("TAXIWAY_TEST_NO_DRIVER") == "1" {
+		require.NoError(t, os.Setenv("PATH", "")) // TestMain added fake drivers
+	}
 	os.Args = append([]string{"taxiway"}, os.Args[separator+1:]...)
 	Execute()
 }

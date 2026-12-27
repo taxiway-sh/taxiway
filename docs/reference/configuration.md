@@ -143,10 +143,84 @@ See [Observability](../how-to/observability.md).
 
 ## Shell Completion
 
-Generate completion for the installed CLI:
+Taxiway completes its commands in Bash, Zsh and Fish. In WSL, follow the steps of
+your Linux shell. `taxiway completion <shell> --help` shows the same steps.
+
+After an installation, check it: open a new shell, type `taxiway ` and press Tab
+(twice in Bash). The commands are listed.
+
+### Bash
+
+Completion needs Bash 4.2 or later and the
+[bash-completion](https://github.com/scop/bash-completion) package, version 2.2 or
+later. macOS ships Bash 3.2, which is too old.
+
+The package must be loaded when the shell starts. Many Linux distributions
+already do it. If yours does not, add this line to `~/.bashrc`, with the path
+that your package manager gives, and open a new shell:
 
 ```bash
+. /usr/share/bash-completion/bash_completion
+```
+
+On macOS, add it also to the file that a new terminal reads: `~/.bash_profile`, or
+`~/.bash_login` if you only have that one. A new `~/.bash_profile` makes Bash
+ignore `~/.profile`, so copy into it the settings you need. Do not add the line to
+`~/.profile`: other shells read it and fail.
+
+Try completion in the current shell:
+
+```bash
+source <(taxiway completion bash)
+```
+
+Install it for every new shell. bash-completion reads this folder by itself. If
+you set `BASH_COMPLETION_USER_DIR`, use the `completions` folder of one of its
+directories instead; otherwise, if you set `XDG_DATA_HOME`, use
+`$XDG_DATA_HOME/bash-completion/completions`.
+
+```bash
+mkdir -p ~/.local/share/bash-completion/completions
+taxiway completion bash > ~/.local/share/bash-completion/completions/taxiway.bash
+```
+
+### Zsh
+
+Try completion in the current shell:
+
+```zsh
+autoload -U compinit && compinit
+source <(taxiway completion zsh)
+```
+
+Install it for every new shell:
+
+```zsh
+mkdir -p ~/.zsh/completions
 taxiway completion zsh > ~/.zsh/completions/_taxiway
-taxiway completion bash > ~/.bash_completion.d/taxiway
+```
+
+Then add these lines to `~/.zshrc`. `fpath` lists the folders where Zsh looks for
+completion scripts, and `compinit` loads what it finds there. If `~/.zshrc`
+already runs `compinit` or loads Oh My Zsh, add only the first line, before that:
+
+```zsh
+fpath=(~/.zsh/completions $fpath)
+autoload -U compinit && compinit
+```
+
+### Fish
+
+Try completion in the current shell:
+
+```fish
+taxiway completion fish | source
+```
+
+Install it for every new shell. Fish reads this folder by itself. If you set
+`XDG_CONFIG_HOME`, use `$XDG_CONFIG_HOME/fish/completions` instead.
+
+```fish
+mkdir -p ~/.config/fish/completions
 taxiway completion fish > ~/.config/fish/completions/taxiway.fish
 ```
