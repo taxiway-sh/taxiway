@@ -152,11 +152,13 @@ func (l *LimaDriver) startInstance(ctx context.Context, id string, args ...strin
 // a VM that it starts, but returns at once for one that is already running, and
 // an interrupted start leaves a VM that is still booting.
 func (l *LimaDriver) waitForGuest(ctx context.Context, id string, timeout time.Duration) error {
-	stage, lastFailure := limaSSHPending, "none"
+	stage, lastFailure := limaSSHPending, "the first try got no answer"
 	reported := map[string]bool{}
 	var refusedSince time.Time
 	lab := config.LabDirOf(id)
 	recovery := fmt.Sprintf("Restart the lab with: taxiway down %s, then taxiway up %s\nOr remove it with: taxiway rm %s --yes", lab, lab, lab)
+	// The first try can take long, without a word, when SSH hangs.
+	fmt.Fprintf(os.Stderr, "Checking that %s has finished booting (timeout %s)\n", id, timeout)
 	for {
 		err := l.prepareInternalDirs(ctx, id)
 		if err == nil {

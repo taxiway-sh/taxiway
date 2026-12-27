@@ -263,18 +263,20 @@ func TestDockerStartFinishesInterruptedSetup(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		probeExit string
+		probeErr  string
 		wantErr   string
 		wantSetup bool
 	}{
 		{name: "complete setup", probeExit: "0"},
 		{name: "interrupted setup", probeExit: "1", wantSetup: true},
 		{name: "failed check", probeExit: "126", wantErr: "check guest setup in taxiway-demo"},
+		{name: "container stopped again", probeExit: "1", probeErr: "container is not running", wantErr: "container is not running"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			logPath := installFakeDocker(t, `#!/bin/sh
 printf '%s\n' "$*" >> "$TAXIWAY_FAKE_DOCKER_LOG"
 case "$*" in
-  *"test -x /usr/local/bin/systemctl") exit `+tc.probeExit+` ;;
+  *"test -x /usr/local/bin/systemctl") printf '%s' '`+tc.probeErr+`' >&2; exit `+tc.probeExit+` ;;
 esac
 exit 0
 `)

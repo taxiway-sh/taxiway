@@ -315,8 +315,9 @@ func (d *DockerDriver) Start(ctx context.Context, id string) error {
 	if err == nil {
 		return nil
 	}
+	// "test" fails without a word; an error message comes from Docker itself.
 	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 || len(exitErr.Stderr) > 0 {
 		return inspectionError("docker: check guest setup in "+id, err)
 	}
 	fmt.Fprintf(os.Stderr, "Finishing the interrupted setup of %s; waiting up to 2 minutes for a package installation that still runs\n", id)

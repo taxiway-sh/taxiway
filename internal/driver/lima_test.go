@@ -409,6 +409,7 @@ esac
 	err := NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
 	require.Len(t, readCommandLog(t, logPath), 2, "start succeeds before guest preparation blocks")
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "the first try got no answer")
 	require.Less(t, time.Since(started), 2*time.Second)
 }
 
