@@ -95,6 +95,35 @@ From this shell:
 
 Without `--repo`, the shell opens in `$HOME`.
 
+## Recreate the HQ
+
+`taxiway start <lab> --force --yes` deletes `/lab/work/gt` and creates a new HQ.
+Every rig is lost with its clones, crews and worktrees, and so are all tasks and
+mail. Without `--yes`, the command lists the Git work it would delete and stops.
+`taxiway up --force` keeps the HQ, but its workspace phase drops
+[work pushed only to the lab's repository](../reference/concepts.md#read-what-a-lab-pushed).
+
+The command stops the services of the HQ first. If something still works in the HQ
+or its database port stays in use, it fails, deletes nothing and prints the commands
+to go on: restart the lab and try again, or start the services of the HQ again. If
+the new HQ cannot be created, run the command again: it removes what the failed
+creation left.
+
+Once confirmed, Ctrl-C may not cancel the deletion: the command may go on in the lab,
+or stop halfway.
+
+The new HQ has no rig. With a repository, add it back and start its crew:
+
+```bash
+taxiway workspace <lab>
+taxiway start <lab>
+```
+
+Before you delete the HQ, push your work to a remote outside the lab. The list does
+not show work that was pushed only to the lab's repository, because Git counts it
+as pushed, and `taxiway workspace` drops it: see
+[Read what a lab pushed](../reference/concepts.md#read-what-a-lab-pushed).
+
 ## Rig And Crew Name Sanitization
 
 Gas Town rejects hyphens, dots, spaces, and path separators in rig and crew
@@ -120,6 +149,20 @@ differs, then fails with an explicit error.
 
 Use distinct lab names or rename one repository upstream to avoid the
 post-sanitization collision.
+
+## Reset
+
+`taxiway reset` stops the services of the HQ, its agents and the lab's tmux
+sessions, then waits for every process that works in the HQ before it clears
+`/lab/work`. An open `taxiway shell` is closed, and a recording ends. If a process
+does not stop, reset names it and deletes nothing, but the other services are
+stopped. To keep the HQ and start them again:
+
+```bash
+taxiway up <lab> --from start --force
+```
+
+If you restarted the lab in between, run `taxiway gateway <lab>` first.
 
 ## Inspect the Adapter
 

@@ -601,7 +601,7 @@ func TestFlatVerbs_CreateDryRunDoesNotCreateOrMark(t *testing.T) {
 }
 
 func TestFlatVerbs_ResetDryRunKeepsMarkersAndShowsPlan(t *testing.T) {
-	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	id := createAliasLab(t, state, "gastown")
 	require.NoError(t, phases.Mark(stateDir, id, phases.PhaseBootstrap))
@@ -611,6 +611,8 @@ func TestFlatVerbs_ResetDryRunKeepsMarkersAndShowsPlan(t *testing.T) {
 	require.True(t, phases.Done(stateDir, id, phases.PhaseBootstrap))
 	require.Less(t, strings.Index(out, "[gastown-stop] Stopping Gas Town services"), strings.Index(out, "[reset] Clearing /lab/work contents"))
 	require.Contains(t, out, "Clearing lifecycle phase markers")
+	require.Equal(t, "stop.sh", mock.ExecLog[0])
+	require.Equal(t, "gastown", mock.ExecEnvLog[0]["TAXIWAY_LAB"])
 }
 
 func TestFlatVerbs_ResetStopsAdapterServicesBeforeClearing(t *testing.T) {
@@ -620,7 +622,7 @@ func TestFlatVerbs_ResetStopsAdapterServicesBeforeClearing(t *testing.T) {
 	_, _, err := execAlias(t, root, stdout, stderr, "reset", "--yes", "gastown")
 	require.NoError(t, err)
 	require.Equal(t, []string{"stop.sh", "reset.sh"}, mock.ExecLog)
-	require.Equal(t, "gastown", mock.ExecEnvLog[0]["TAXIWAY_LAB"], "the hook names the lab in its messages")
+	require.Equal(t, "gastown", mock.ExecEnvLog[0]["TAXIWAY_LAB"], "the hook's messages name the lab")
 }
 
 func TestFlatVerbs_ResetWithoutStopHookOnlyClears(t *testing.T) {
@@ -715,8 +717,43 @@ func TestStart_Force(t *testing.T) {
 	}
 	require.NotNil(t, startEnv, "ExecEnvLog entry for start.sh should not be nil")
 	require.Equal(t, "true", startEnv["TAXIWAY_FORCE"], "expected TAXIWAY_FORCE=true with --force")
+	require.Equal(t, "false", startEnv["TAXIWAY_FORCE_CONFIRMED"], "--force alone does not confirm the deletion")
 	require.NotEmpty(t, startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
 	require.NotEqual(t, "8080", startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
+}
+
+// Only "start --force" asks an adapter to delete its data, and only --yes
+// confirms it. "up" and "run" run the phase again. Every command sends both
+// answers, because a login shell in the lab may bring values of its own.
+func TestStartPhaseDeletionEnvironment(t *testing.T) {
+	for _, tc := range []struct {
+		args             []string
+		force, confirmed string
+	}{
+		{[]string{"start", "gastown"}, "false", "false"},
+		{[]string{"start", "gastown", "--yes"}, "false", "false"},
+		{[]string{"start", "gastown", "--force"}, "true", "false"},
+		{[]string{"start", "gastown", "--force", "--yes"}, "true", "true"},
+		{[]string{"start", "gastown", "--force", "--dry-run"}, "true", "false"},
+		{[]string{"up", "gastown", "--from", "start", "--force"}, "false", "false"},
+		{[]string{"run", "gastown", "--force", "--skip-gateway", "--skip-workspace", "--skip-auth-check"}, "false", "false"},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			markPrepareCompleted(t, state.Flags.StateDir, createAliasLab(t, state, "gastown"))
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, tc.args...)
+			require.NoError(t, err)
+
+			require.Equal(t, 1, countStr(mock.ExecLog, "start.sh"))
+			for i, name := range mock.ExecLog {
+				if name == "start.sh" {
+					require.Equal(t, tc.force, mock.ExecEnvLog[i]["TAXIWAY_FORCE"])
+					require.Equal(t, tc.confirmed, mock.ExecEnvLog[i]["TAXIWAY_FORCE_CONFIRMED"])
+				}
+			}
+		})
+	}
 }
 
 func TestStart_MissingScript(t *testing.T) {
