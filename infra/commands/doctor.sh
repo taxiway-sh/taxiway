@@ -29,7 +29,6 @@ check jq      'jq --version'
 check rg      'rg --version | head -n1'
 
 echo
-echo "For orchestrator and agent validation, run: taxiway doctor <lab>"
 if [ "$fail" -eq 0 ]; then
   echo "Lab toolchain is ready."
 else
