@@ -355,8 +355,8 @@ func applyWorkspaceFlags(ctx context.Context, state *RootState, id string, ref *
 	if ref.Workspace != nil && ref.Workspace.Repo != "" && ref.Workspace.Repo != repo {
 		return fmt.Errorf(
 			"refusing to switch workspace repo for lab %q: existing=%q requested=%q\n"+
-				"  To change repos, run: taxiway rm %s && taxiway workspace %s --repo %s",
-			ref.Lab, ref.Workspace.Repo, repo, ref.Lab, ref.Lab, repo,
+				anotherRepositoryAdvice,
+			ref.Lab, ref.Workspace.Repo, repo, repo, ref.Lab,
 		)
 	}
 	ref.Workspace = &config.Workspace{

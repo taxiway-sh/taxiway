@@ -649,7 +649,9 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		}
 		if existing.Orch != "" && ref.Orch != "" && existing.Orch != ref.Orch {
 			fmt.Fprintf(logW,
-				"⚠  Lab %q already exists with --type=%s\n   Use: taxiway up %s --type=%s to re-use it, or taxiway rm %s first.\n",
+				"⚠  Lab %q already exists with --type=%s\n"+
+					"   Use: taxiway up %s --type=%s to re-use it, or create another lab: taxiway up <new-lab> --type <type>\n"+
+					"   "+labDeletionWarning+"\n",
 				ref.Lab, existing.Orch, ref.Lab, existing.Orch, ref.Lab,
 			)
 			return fmt.Errorf(
