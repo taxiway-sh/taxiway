@@ -197,11 +197,19 @@ func planDown(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 
 func planRemove(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	dirs, err := config.LabStateDirs(stateDir, idName(ref.Lab))
+	if err != nil {
+		return err
+	}
 	if labGatewayStateExists(stateDir, ref) {
 		plan.Step("rm", "Removing LiteLLM sidecar")
 		plan.Step("rm", "Removing Langfuse project")
 	}
 	plan.Step("rm", "Deleting lab runtime and storage")
+	plan.Step("rm", "Deleting the lab's directories, with its local repository and recordings")
+	for _, dir := range dirs {
+		plan.Detail(dir)
+	}
 	plan.Step("rm", "Clearing lifecycle phase markers")
 	return nil
 }

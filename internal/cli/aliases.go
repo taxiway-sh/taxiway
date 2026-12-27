@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -87,12 +89,24 @@ func newListCmd(state *RootState) *cobra.Command {
 	}
 }
 
+// labDeletionScope says what goes with a lab. rm and destroy print it.
+const labDeletionScope = "This deletes the workspace with its unpushed work, the work pushed to the lab's local repository, the host's copy of the source, the recordings, and the lab's Langfuse project."
+
+// warnKeptFullNameDir names the directory "taxiway-<name>" that rm leaves.
+func warnKeptFullNameDir(w io.Writer, stateDir, id string) {
+	dir := filepath.Join(stateDir, config.DefaultPrefix+config.LabDirOf(id))
+	if _, err := os.Lstat(dir); err == nil {
+		fmt.Fprintf(w, "Warning: %s is kept: nothing in it shows that it belongs to this lab. It may hold the recordings and the pushed work of an earlier one.\n", dir)
+	}
+}
+
 // newRmCmd: taxiway rm <lab> — delete lab runtime state + clear phase markers
 func newRmCmd(state *RootState) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:               "rm <lab>",
 		Short:             "Delete a lab",
+		Long:              "Delete a lab.\n\n" + labDeletionScope,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -125,6 +139,15 @@ func newRmCmd(state *RootState) *cobra.Command {
 				plan.Finish()
 				return nil
 			}
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			dirs, err := config.LabStateDirs(stateDir, id)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\nDirectories to delete:\n", labDeletionScope)
+			for _, dir := range dirs {
+				fmt.Fprintf(cmd.OutOrStdout(), "  %s\n", dir)
+			}
 			if !yes && !state.Flags.DryRun {
 				fmt.Fprintf(cmd.OutOrStdout(), "Delete lab %q? [y/N] ", lab)
 				scanner := bufio.NewScanner(os.Stdin)
@@ -139,7 +162,6 @@ func newRmCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 			if !state.Flags.DryRun && labGatewayStateExists(stateDir, ref) {
 				fmt.Fprintf(cmd.ErrOrStderr(), "\nStopping LiteLLM sidecar for lab %q\n", lab)
 				if err := stopLabLiteLLMSidecarForRm(ctx, state, ref); err != nil {
@@ -155,9 +177,10 @@ func newRmCmd(state *RootState) *cobra.Command {
 				}
 				fmt.Fprintln(cmd.ErrOrStderr())
 			}
-			if err := d.Delete(ctx, id); err != nil {
+			if err := d.Delete(ctx, id, dirs); err != nil {
 				return err
 			}
+			warnKeptFullNameDir(cmd.ErrOrStderr(), stateDir, id)
 			remindManualWorkspaceForkCleanup(cmd.ErrOrStderr(), ref)
 			if !state.Flags.DryRun {
 				if err := phases.ClearAll(stateDir, id); err != nil {
@@ -553,12 +576,15 @@ func newDoctorCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
+const resetScope = "delete everything in /lab/work, uncommitted and unpushed work included, except its .gitkeep and .taxiway-* files, and clear phase markers."
+
 // newResetCmd: taxiway reset <lab>
 func newResetCmd(state *RootState) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:               "reset <lab>",
-		Short:             "Reset the lab and clear phase markers",
+		Short:             "Delete the lab's workspace and clear phase markers",
+		Long:              "Reset the lab: " + resetScope + "\n\nThe lab itself, its local repository and its recordings are kept. Run taxiway up to prepare the workspace and start the agent again.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, a []string) error {
@@ -572,7 +598,7 @@ func newResetCmd(state *RootState) *cobra.Command {
 			id := idName(a[0])
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 			if !state.Flags.DryRun && !yes {
-				return fmt.Errorf("reset requires --yes: interactive confirmation is not supported")
+				return fmt.Errorf("reset requires --yes: it will %s Interactive confirmation is not supported", resetScope)
 			}
 			ref, err := loadLabRef(ctx, state, id)
 			if err != nil {

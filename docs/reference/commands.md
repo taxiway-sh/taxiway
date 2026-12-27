@@ -39,8 +39,8 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway shell <lab> --check` | Verify that the lab session target is ready without attaching |
 | `taxiway doctor <lab>` | Diagnose the lab environment |
 | `taxiway down <lab>` | Stop a lab and preserve its state |
-| `taxiway rm <lab>` | Delete a lab |
-| `taxiway reset <lab> --yes` | Reset a lab and clear phase markers after success |
+| `taxiway rm <lab>` | Delete a lab, with its unpushed work, its local repository and the host's copy of the source, its recordings and its Langfuse project |
+| `taxiway reset <lab> --yes` | Delete everything in `/lab/work`, unpushed work included, except its `.gitkeep` and `.taxiway-*` files, and clear phase markers after success |
 
 ## Runtime
 
@@ -50,7 +50,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway status` | Show global Taxiway runtime status: labs, proxy, lab gateways, and optional Langfuse |
 | `taxiway access` | Show service URLs and credentials for Langfuse and lab gateways |
 | `taxiway repair` | Restore generated Taxiway runtime state and restart an initialized proxy if needed |
-| `taxiway destroy` | Destroy labs, gateways, observability, proxy, volumes, and generated runtime state |
+| `taxiway destroy` | Destroy labs, gateways, observability, proxy, volumes, and generated runtime state; other files in the state directory are kept |
 | `taxiway credentials codex` | Prepare host Codex auth for LiteLLM gateways |
 | `taxiway observe up` | Start optional local Langfuse trace storage |
 | `taxiway observe down` | Stop the observability stack and preserve containers, volumes, and runtime state |

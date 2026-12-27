@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -1285,14 +1286,24 @@ func newInitCmd(state *RootState) *cobra.Command {
 func newDestroyCmd(state *RootState) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
-		Use:         "destroy",
-		Short:       "Destroy Taxiway runtime",
+		Use:   "destroy",
+		Short: "Destroy Taxiway runtime",
+		Long: `Destroy the Taxiway runtime: labs, gateways, observability, proxy and volumes.
+
+The labs' workspaces are deleted with their unpushed work, and so are the work
+pushed to their local repositories and their recordings. The command names the
+directories first. In the lab state directory, it deletes only labs.`,
 		Args:        cobra.NoArgs,
 		Annotations: map[string]string{"skipDriver": "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := checkDockerAvailable(); err != nil {
 				return err
 			}
+			scope, err := resolveDestroyScope(state)
+			if err != nil {
+				return err
+			}
+			scope.print(cmd.OutOrStdout())
 			if !yes {
 				fmt.Fprint(cmd.OutOrStdout(), "Destroy Taxiway runtime? This removes labs, gateways, observability, proxy, and volumes. [y/N] ")
 				scanner := bufio.NewScanner(os.Stdin)
@@ -1302,33 +1313,186 @@ func newDestroyCmd(state *RootState) *cobra.Command {
 					return nil
 				}
 			}
-			return destroyTaxiwayRuntime(cmd.OutOrStdout(), state)
+			return destroyTaxiwayRuntime(cmd.OutOrStdout(), state, scope)
 		},
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "skip confirmation prompt")
 	return cmd
 }
 
-func destroyTaxiwayRuntime(w io.Writer, state *RootState) error {
-	runtime, err := state.resolveObservabilityRuntime()
+// destroyScope is what destroy deletes. It is settled before the question, so
+// that nothing goes that was not named.
+type destroyScope struct {
+	labStateDir string
+	labs        []config.LabRef
+	labDirs     []string // directories of labStateDir that belong to labs
+	kept        []string // its other entries: --state-dir can name any directory
+	otherDirs   []string // proxy and observability
+}
+
+func planDestroy(labStateDir string, otherDirs ...string) (destroyScope, error) {
+	if abs, err := filepath.Abs(labStateDir); err == nil {
+		labStateDir = abs
+	}
+	for i, dir := range otherDirs {
+		if abs, err := filepath.Abs(dir); err == nil {
+			otherDirs[i] = abs
+		}
+	}
+	scope := destroyScope{labStateDir: labStateDir, otherDirs: otherDirs}
+	labs, err := collectDestroyLabRefs(labStateDir)
+	if err != nil {
+		return scope, err
+	}
+	scope.labs = labs
+	entries, err := os.ReadDir(labStateDir)
+	if os.IsNotExist(err) {
+		return scope, nil
+	}
+	if err != nil {
+		return scope, err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		switch {
+		case entry.IsDir() && isLabStateDir(labStateDir, name, labs):
+			scope.labDirs = append(scope.labDirs, filepath.Join(labStateDir, name))
+		case !slices.Contains(otherDirs, filepath.Join(labStateDir, name)):
+			scope.kept = append(scope.kept, name)
+		}
+	}
+	return scope, nil
+}
+
+// isLabStateDir reports whether a directory belongs to one of the labs, or to a
+// lab that lost its ref.json: created_at is written after it.
+func isLabStateDir(labStateDir, name string, labs []config.LabRef) bool {
+	short := config.LabDirOf(name)
+	if config.ValidateLabName(name) != nil {
+		return false
+	}
+	for _, ref := range labs {
+		if name == ref.Lab || name == config.LabDirOf(ref.Lab) {
+			return true
+		}
+	}
+	if short != name {
+		// destroy removes everything of Taxiway: also what an earlier lab of that
+		// name left, when there is nothing else in the directory.
+		return isLabStateDir(labStateDir, short, labs) && holdsOnlyLabFiles(filepath.Join(labStateDir, name))
+	}
+	if _, err := os.Lstat(filepath.Join(labStateDir, name, "ref.json")); !os.IsNotExist(err) {
+		return false
+	}
+	_, ok := config.ReadCreatedAt(labStateDir, name)
+	return ok && isRegularFile(config.CreatedAtPath(labStateDir, name))
+}
+
+// holdsOnlyLabFiles reports whether a directory has only what Taxiway keeps under
+// a lab's full name.
+func holdsOnlyLabFiles(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	return err == nil && !slices.ContainsFunc(entries, func(entry os.DirEntry) bool {
+		return !slices.Contains([]string{"git", "recordings", "source", recordPlayerPortFile}, entry.Name())
+	})
+}
+
+func (scope destroyScope) print(w io.Writer) {
+	labs := "none"
+	if len(scope.labs) > 0 {
+		var names []string
+		for _, ref := range scope.labs {
+			// A copied lab directory has the name of the first one.
+			if !slices.Contains(names, ref.Lab) {
+				names = append(names, ref.Lab)
+			}
+		}
+		labs = strings.Join(names, ", ")
+	}
+	fmt.Fprintf(w, "Labs to delete: %s\n", labs)
+	if len(scope.labs) > 0 || len(scope.labDirs) > 0 {
+		fmt.Fprintln(w, "  "+labDeletionScope)
+	}
+	fmt.Fprintln(w, "Directories to delete:")
+	for _, dir := range scope.labDirs {
+		fmt.Fprintf(w, "  %s\n", dir)
+	}
+	for _, dir := range scope.otherDirs {
+		fmt.Fprintf(w, "  %s\n", dir)
+	}
+	// The proxy and Langfuse go after the labs: with one of them inside, it stays.
+	holdsOther := slices.ContainsFunc(scope.otherDirs, func(dir string) bool {
+		return strings.HasPrefix(dir, scope.labStateDir+string(os.PathSeparator))
+	})
+	if _, err := os.Stat(scope.labStateDir); err == nil && len(scope.kept) == 0 && !holdsOther {
+		fmt.Fprintf(w, "  %s, if it is then empty\n", scope.labStateDir)
+	}
+	if len(scope.kept) > 0 {
+		kept := make([]string, len(scope.kept))
+		for i, name := range scope.kept {
+			kept[i] = fmt.Sprintf("%q", name)
+		}
+		fmt.Fprintf(w, "Kept in %s, because Taxiway does not recognize them as a lab's: %s\n", scope.labStateDir, strings.Join(kept, ", "))
+	}
+	fmt.Fprintln(w)
+}
+
+// labDirsOf returns the listed directories of one lab.
+func (scope destroyScope) labDirsOf(lab string) []string {
+	var dirs []string
+	for _, dir := range scope.labDirs {
+		if config.LabDirOf(filepath.Base(dir)) == config.LabDirOf(lab) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// removeLabDirs deletes the listed directories that the drivers left, then the lab
+// state directory if it is empty.
+func (scope destroyScope) removeLabDirs() error {
+	if err := config.RemoveLabDirs(scope.labDirs); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(scope.labStateDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
 		return err
+	}
+	if len(entries) > 0 {
+		return nil
+	}
+	return os.Remove(scope.labStateDir)
+}
+
+func isRegularFile(path string) bool {
+	info, err := os.Lstat(path)
+	return err == nil && info.Mode().IsRegular()
+}
+
+func resolveDestroyScope(state *RootState) (destroyScope, error) {
+	runtime, err := state.resolveObservabilityRuntime()
+	if err != nil {
+		return destroyScope{}, err
 	}
 	proxy, err := state.resolveProxyRuntime()
 	if err != nil {
-		return err
+		return destroyScope{}, err
 	}
 	state.Observability = runtime
 	state.Proxy = proxy
+	return planDestroy(config.StateDir(state.Flags.StateDir, state.RepoDir), proxy.StateDir, runtime.StateDir)
+}
+
+func destroyTaxiwayRuntime(w io.Writer, state *RootState, scope destroyScope) error {
 	labStateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	proxy := state.Proxy
 
 	fmt.Fprintln(w, "Destroying Taxiway runtime")
 
-	labs, err := collectDestroyLabRefs(labStateDir)
-	if err != nil {
-		return err
-	}
-	for _, ref := range labs {
+	for _, ref := range scope.labs {
 		d, err := destroyDriverForRef(state, labStateDir, ref)
 		if err != nil {
 			return err
@@ -1341,12 +1505,12 @@ func destroyTaxiwayRuntime(w io.Writer, state *RootState) error {
 		}
 		state.Driver = previousDriver
 		if ref.Driver != "" {
-			if err := d.Delete(context.Background(), idName(ref.Lab)); err != nil {
+			if err := d.Delete(context.Background(), idName(ref.Lab), scope.labDirsOf(ref.Lab)); err != nil {
 				return err
 			}
 		}
 	}
-	if err := os.RemoveAll(labStateDir); err != nil {
+	if err := scope.removeLabDirs(); err != nil {
 		return fmt.Errorf("remove lab state: %w", err)
 	}
 	fmt.Fprintln(w, "Labs: removed")
@@ -1393,7 +1557,8 @@ func collectDestroyLabRefs(stateDir string) ([]config.LabRef, error) {
 		if err != nil {
 			return nil, err
 		}
-		if ok {
+		// Without a name and a driver, it is not a file of Taxiway.
+		if ok && ref.Driver != "" && config.ValidateLabName(ref.Lab) == nil {
 			refs = append(refs, ref)
 		}
 	}

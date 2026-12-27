@@ -345,7 +345,7 @@ func TestValidateLabName(t *testing.T) {
 	for _, n := range valid {
 		require.NoError(t, ValidateLabName(n), "expected valid: %s", n)
 	}
-	invalid := []string{"", "bad name", "bad!", "a/b", "../../etc", "help", "version"}
+	invalid := []string{"", "bad name", "bad!", "a/b", "../../etc", "help", "version", "taxiway-"}
 	for _, n := range invalid {
 		require.Error(t, ValidateLabName(n), "expected invalid: %s", n)
 	}
@@ -361,7 +361,7 @@ func TestValidateNewLabName(t *testing.T) {
 		"Proxy":        "reserved for the Taxiway proxy",
 		"my--lab":      "single dashes or underscores",
 		"my-_lab":      "single dashes or underscores",
-		"taxiway-":     "single dashes or underscores",
+		"taxiway-":     "a name must follow the prefix",
 		"lab_":         "single dashes or underscores",
 		"_lab":         "single dashes or underscores",
 		"help":         "reserved word",

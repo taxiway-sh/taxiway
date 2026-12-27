@@ -159,7 +159,7 @@ func (m *MockDriver) Stop(ctx context.Context, id string) error {
 	return os.WriteFile(m.stateFile(id), []byte("stopped"), 0644)
 }
 
-func (m *MockDriver) Delete(ctx context.Context, id string) error {
+func (m *MockDriver) Delete(ctx context.Context, id string, dirs []string) error {
 	exists, err := m.Exists(ctx, id)
 	if err != nil {
 		return err
@@ -167,7 +167,7 @@ func (m *MockDriver) Delete(ctx context.Context, id string) error {
 	if !exists {
 		return fmt.Errorf("lab %q does not exist", id)
 	}
-	return os.RemoveAll(m.idDir(id))
+	return config.RemoveLabDirs(dirs)
 }
 
 func (m *MockDriver) Status(ctx context.Context, id string) (Status, error) {

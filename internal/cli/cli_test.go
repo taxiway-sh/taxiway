@@ -591,7 +591,7 @@ func TestDriverForRefPreservesDryRunForExistingLab(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, state.Driver, resolved)
 
-	require.NoError(t, resolved.Delete(ctx, id))
+	require.NoError(t, resolved.Delete(ctx, id, nil))
 	exists, err := inner.Exists(ctx, id)
 	require.NoError(t, err)
 	require.True(t, exists, "resolved dry-run driver must not delete the existing lab")

@@ -185,15 +185,14 @@ func (l *LimaDriver) Stop(ctx context.Context, id string) error {
 
 // Delete stops, deletes the lima lab, and removes all on-disk state for the lab
 // (rendered YAML, work dirs, phase markers, events.jsonl).
-func (l *LimaDriver) Delete(ctx context.Context, id string) error {
+func (l *LimaDriver) Delete(ctx context.Context, id string, dirs []string) error {
 	if err := limaOperation(ctx, "delete", "--force", id); err != nil {
 		return err
 	}
 	// Remove the entire lab state directory so work/, phases/, agent-lab.yaml, etc.
 	// do not linger.
-	idDir := filepath.Join(l.stateDir, config.LabDirOf(id))
-	if err := os.RemoveAll(idDir); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("lima: remove id state dir %s: %w", idDir, err)
+	if err := config.RemoveLabDirs(dirs); err != nil {
+		return fmt.Errorf("lima: remove the state of %s: %w", id, err)
 	}
 	return nil
 }
