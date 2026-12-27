@@ -82,8 +82,9 @@ Phases are idempotent. If a phase already completed, Taxiway records that state
 and can resume from later phases.
 
 The bootstrap phase installs Node.js 24, with npm and Corepack. A lab created
-with another major version keeps it until `taxiway bootstrap <lab>` runs again;
-globally installed npm packages stay in place.
+with another major version keeps it until the bootstrap phase runs again: with
+`taxiway bootstrap <lab>`, or when `taxiway up` or `taxiway prepare` gets `--set`,
+`--clear-set` or `--force`.
 
 ## Workspace Repositories
 

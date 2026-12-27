@@ -52,7 +52,8 @@ elif name == 'curl':
 elif name == 'apt-cache':
     assert args == ['madison', 'nodejs']
     print('nodejs | ' + state.get('candidate', '24.24.0-1nodesource1') +
-          ' | https://deb.nodesource.com/node_24.x nodistro/main amd64 Packages')
+          ' | ' + state.get('candidate_url', 'https://deb.nodesource.com/node_24.x') +
+          ' nodistro/main amd64 Packages')
 elif name == 'node':
     print(state['node'])
 elif name == 'npm':
@@ -72,6 +73,8 @@ cases = [
     ('newer-major', {'node': 'v26.15.1', 'npm': True}, True, True),
     ('missing-key', {'key': False}, False, False),
     ('missing-repository', {'repo': False}, False, False),
+    ('candidate-with-epoch', {'candidate': '1:24.24.0-1nodesource1'}, True, True),
+    ('other-repository-candidate', {'candidate_url': 'https://packages.example.test/node_24.x'}, False, False),
     ('distribution-candidate', {'candidate': '18.19.1+dfsg-6ubuntu5'}, False, False),
     ('setup-download-fails', {'setup_download_failure': True}, False, False),
     ('wrong-installed-version', {'installed_node': 'v18.19.1'}, False, True),
