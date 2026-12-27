@@ -41,7 +41,7 @@ find_bin() {
   if [ -z "$bin" ] && [ -x "$fallback" ]; then
     bin="$fallback"
   fi
-  [ -n "$bin" ] || fail "$name not found - run: make gastown-install"
+  [ -n "$bin" ] || fail "$name not found - run: taxiway install ${TAXIWAY_LAB:-<lab>}"
   printf '%s\n' "$bin"
 }
 
