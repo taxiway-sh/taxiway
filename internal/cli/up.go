@@ -695,8 +695,9 @@ func preflightResumePrerequisites(ctx context.Context, state *RootState, id, sta
 }
 
 // resumeStoppedLab starts a stopped lab, or finishes an interrupted creation,
-// before phases that skip creation. It brings back the gateway that `taxiway
-// down` stopped with the lab when the gateway phase is skipped too. It reports
+// before phases that skip creation. When the gateway phase is skipped too, it
+// reconciles a gateway that is already set up: `taxiway down` stops it with the
+// lab, and an earlier resume may have failed before bringing it back. It reports
 // whether the lab was stopped.
 func resumeStoppedLab(ctx context.Context, state *RootState, ref config.LabRef, id, stateDir string, opts runUpOpts, startIdx int, plan *dryRunPlan) (bool, error) {
 	d, err := driverForRef(state, ref)
@@ -707,38 +708,38 @@ func resumeStoppedLab(ctx context.Context, state *RootState, ref config.LabRef, 
 	if err != nil {
 		return false, fmt.Errorf("check lab state: %w", err)
 	}
-	created := phases.Done(stateDir, id, phases.PhaseCreate)
-	if running && created {
-		return false, nil
-	}
-	restartGateway := !running && opts.from != phases.PhaseGateway && isRunPhase(phases.Order[startIdx]) &&
+	ready := running && phases.Done(stateDir, id, phases.PhaseCreate)
+	reconcileSkippedGateway := opts.from != phases.PhaseGateway && isRunPhase(phases.Order[startIdx]) &&
 		!opts.prepareOnly && !opts.skipGateway && phases.Done(stateDir, id, phases.PhaseGateway)
 	if opts.dryRun {
-		plan.Step("create", fmt.Sprintf("Starting existing %s lab runtime", driverDisplayName(d.Name())))
-		if restartGateway {
+		if !ready {
+			plan.Step("create", fmt.Sprintf("Starting existing %s lab runtime", driverDisplayName(d.Name())))
+		}
+		if reconcileSkippedGateway {
 			plan.Step("gateway", "Reconciling LiteLLM sidecar")
+			plan.Step("gateway", "Reloading shared gateway proxy")
 		}
 		return !running, nil
 	}
-	if running {
-		fmt.Fprintf(opts.out, "Lab %q was not completely created — finishing its setup\n", ref.Lab)
-	} else {
-		fmt.Fprintf(opts.out, "Lab %q is stopped — starting it\n", ref.Lab)
-		if err := clearStoppedLabStart(state, stateDir, id); err != nil {
+	if !ready {
+		if running {
+			fmt.Fprintf(opts.out, "Lab %q was not completely created — finishing its setup\n", ref.Lab)
+		} else {
+			fmt.Fprintf(opts.out, "Lab %q is stopped — starting it\n", ref.Lab)
+			if err := clearStoppedLabMarkers(state, stateDir, id); err != nil {
+				return false, err
+			}
+		}
+		if err := d.Start(ctx, id); err != nil {
 			return false, err
 		}
-	}
-	if err := d.Start(ctx, id); err != nil {
-		return false, err
-	}
-	if !created {
 		if err := phases.Mark(stateDir, id, phases.PhaseCreate); err != nil {
 			return false, fmt.Errorf("phase %s: failed to write marker: %w", phases.PhaseCreate, err)
 		}
 	}
-	if restartGateway {
+	if reconcileSkippedGateway {
 		if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref); err != nil {
-			return false, fmt.Errorf("restart lab gateway: %w", err)
+			return false, fmt.Errorf("reconcile lab gateway: %w", err)
 		}
 	}
 	return !running, nil

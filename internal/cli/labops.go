@@ -534,7 +534,7 @@ func execScriptToWithRefMode(ctx context.Context, state *RootState, ref config.L
 	}
 	if err != nil {
 		if running, runErr := d.Running(ctx, id); runErr == nil && !running {
-			return fmt.Errorf("lab %q is not running; start it with: taxiway up %s: %w", ref.Lab, ref.Lab, err)
+			return fmt.Errorf("%w; lab %q is not running; start it with: taxiway up %s", err, ref.Lab, ref.Lab)
 		}
 		return err
 	}
@@ -544,15 +544,18 @@ func execScriptToWithRefMode(ctx context.Context, state *RootState, ref config.L
 	return nil
 }
 
-// clearStoppedLabStart removes the start marker of a stopped lab: its agent
-// sessions ended with it, so a resume that fails must run the start phase again
-// on the next try.
-func clearStoppedLabStart(state *RootState, stateDir, id string) error {
+// clearStoppedLabMarkers removes the create and start markers of a lab that is
+// about to be started or created. Its agent sessions ended with it, and an
+// interruption can leave it running without its setup: the next try must finish
+// both phases.
+func clearStoppedLabMarkers(state *RootState, stateDir, id string) error {
 	if state.Flags.DryRun {
 		return nil
 	}
-	if err := phases.Clear(stateDir, id, phases.PhaseStart); err != nil {
-		return fmt.Errorf("clear start marker of stopped lab: %w", err)
+	for _, phase := range []phases.Phase{phases.PhaseCreate, phases.PhaseStart} {
+		if err := phases.Clear(stateDir, id, phase); err != nil {
+			return fmt.Errorf("clear %s marker of stopped lab: %w", phase, err)
+		}
 	}
 	return nil
 }
@@ -630,7 +633,7 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 			fmt.Fprintf(logW, "Lab %q is already running — checking its setup\n", ref.Lab)
 		} else {
 			fmt.Fprintf(logW, "Lab %q exists — starting\n", ref.Lab)
-			if err := clearStoppedLabStart(state, stateDir, id); err != nil {
+			if err := clearStoppedLabMarkers(state, stateDir, id); err != nil {
 				return err
 			}
 		}
@@ -638,6 +641,10 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 	}
 
 	fmt.Fprintf(logW, "Creating lab %q\n", ref.Lab)
+	// The markers may belong to a container or VM removed outside Taxiway.
+	if err := clearStoppedLabMarkers(state, stateDir, id); err != nil {
+		return err
+	}
 
 	if !state.Flags.DryRun {
 		ref.Driver = d.Name()

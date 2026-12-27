@@ -860,12 +860,13 @@ func TestResumeRetryStartsAgentsAfterGatewayFailure(t *testing.T) {
 	for _, command := range [][]string{{"up", "gastown"}, {"up", "gastown", "--from", "start"}, {"run", "gastown"}} {
 		t.Run(strings.Join(command, " "), func(t *testing.T) {
 			root, _, mock, stdout, stderr := buildUpTestRoot(t)
-			fail := false
+			fail, gatewayStarts := false, 0
 			orig := ensureLabLiteLLMSidecarForUp
 			ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef) error {
 				if fail {
 					return errors.New("gateway refused")
 				}
+				gatewayStarts++
 				return nil
 			}
 			t.Cleanup(func() { ensureLabLiteLLMSidecarForUp = orig })
@@ -878,29 +879,105 @@ func TestResumeRetryStartsAgentsAfterGatewayFailure(t *testing.T) {
 			fail = true
 			_, _, err = execUpRoot(t, root, stdout, stderr, command...)
 			require.ErrorContains(t, err, "gateway refused")
-			fail = false
+			require.Equal(t, starts, countStr(mock.ExecLog, "start.sh"))
+			fail, gatewayStarts = false, 0
 			_, _, err = execUpRoot(t, root, stdout, stderr, command...)
 			require.NoError(t, err)
 
+			require.Equal(t, 1, gatewayStarts, "the lab already runs, but its gateway does not")
 			require.Equal(t, starts+1, countStr(mock.ExecLog, "start.sh"))
 		})
 	}
 }
 
-// startCountingDriver counts the calls that finish an interrupted creation.
-type startCountingDriver struct {
+// interruptedSetupDriver counts the calls that finish an interrupted creation.
+// It can lose its container or VM, and can stop Create and Start before the end
+// of their setup, which leaves the lab running.
+type interruptedSetupDriver struct {
 	*driver.MockDriver
-	starts int
+	starts    int
+	removed   bool
+	interrupt bool
 }
 
-func (d *startCountingDriver) Start(ctx context.Context, id string) error {
+func (d *interruptedSetupDriver) setupError() error {
+	if d.interrupt {
+		return errors.New("setup interrupted")
+	}
+	return nil
+}
+
+func (d *interruptedSetupDriver) Exists(ctx context.Context, id string) (bool, error) {
+	if d.removed {
+		return false, nil
+	}
+	return d.MockDriver.Exists(ctx, id)
+}
+
+func (d *interruptedSetupDriver) Running(ctx context.Context, id string) (bool, error) {
+	if d.removed {
+		return false, nil
+	}
+	return d.MockDriver.Running(ctx, id)
+}
+
+func (d *interruptedSetupDriver) Create(ctx context.Context, id string, opts driver.CreateOptions) error {
+	d.removed = false
+	if err := d.MockDriver.Create(ctx, id, opts); err != nil {
+		return err
+	}
+	return d.setupError()
+}
+
+func (d *interruptedSetupDriver) Start(ctx context.Context, id string) error {
 	d.starts++
-	return d.MockDriver.Start(ctx, id)
+	if err := d.MockDriver.Start(ctx, id); err != nil {
+		return err
+	}
+	return d.setupError()
+}
+
+// The create marker of an earlier success must not hide an interrupted setup.
+func TestUpFinishesInterruptedSetupOfLabCreatedBefore(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		removed bool
+		command []string
+	}{
+		{"removed outside Taxiway", true, []string{"up", "gastown"}},
+		{"stopped", false, []string{"up", "gastown"}},
+		{"stopped, --from start", false, []string{"up", "gastown", "--from", "start"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			lab := &interruptedSetupDriver{MockDriver: mock}
+			state.Driver = lab
+			_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+			require.NoError(t, err)
+			if tc.removed {
+				lab.removed = true
+			} else {
+				_, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+				require.NoError(t, err)
+			}
+
+			lab.interrupt = true
+			_, _, err = execUpRoot(t, root, stdout, stderr, tc.command...)
+			require.ErrorContains(t, err, "setup interrupted")
+			require.False(t, phases.Done(state.Flags.StateDir, idName("gastown"), phases.PhaseCreate))
+
+			lab.interrupt, lab.starts = false, 0
+			_, _, err = execUpRoot(t, root, stdout, stderr, tc.command...)
+			require.NoError(t, err)
+			require.Equal(t, 1, lab.starts)
+			require.True(t, phases.Done(state.Flags.StateDir, idName("gastown"), phases.PhaseCreate))
+		})
+	}
 }
 
 func TestUpFromFinishesInterruptedCreationOfRunningLab(t *testing.T) {
 	root, state, mock, stdout, stderr := buildUpTestRoot(t)
-	lab := &startCountingDriver{MockDriver: mock}
+	lab := &interruptedSetupDriver{MockDriver: mock}
 	state.Driver = lab
 	_, _, err := execUpRoot(t, root, stdout, stderr, "create", "gastown", "--type", "gastown")
 	require.NoError(t, err)
@@ -925,9 +1002,16 @@ func TestResumeDryRunShowsStoppedLabRestart(t *testing.T) {
 	out, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "start", "--dry-run")
 	require.NoError(t, err)
 	require.Contains(t, out, "Starting existing Mock lab runtime")
+	require.Contains(t, out, "Reconciling LiteLLM sidecar")
+	require.Contains(t, out, "Reloading shared gateway proxy")
 	running, err := state.Driver.Running(testCtx(t), idName("gastown"))
 	require.NoError(t, err)
 	require.False(t, running)
+
+	out, _, err = execUpRoot(t, root, stdout, stderr, "create", "gastown", "--type", "gastown", "--dry-run")
+	require.NoError(t, err)
+	require.Contains(t, out, "Reconciling LiteLLM sidecar")
+	require.Contains(t, out, "Reloading shared gateway proxy")
 }
 
 func TestPhaseCommandOnStoppedLabSaysHowToStartIt(t *testing.T) {

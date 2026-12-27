@@ -197,8 +197,8 @@ func setupDockerGuest(id string) error {
 	// here to keep all code paths identical between Docker and Lima.
 	// On failure we do NOT clean up the container or volume: created_at was
 	// written before docker run, so the lab is intentionally visible in
-	// `taxiway list` as stopped/created. The user can run `taxiway rm` to clean up —
-	// exactly as for any other partial-create failure.
+	// `taxiway list`. The user can run `taxiway up` again to finish the setup, or
+	// `taxiway rm` to clean up.
 	if out, err := exec.Command("docker", "exec", id, //nolint:gosec
 		"apt-get", "update", "-qq").CombinedOutput(); err != nil {
 		return fmt.Errorf("docker: apt-get update in %s: %w\n%s", id, err, out)
@@ -303,7 +303,7 @@ func dockerRunArgs(id, volName string, opts CreateOptions, image string) []strin
 // dockerResumePackagesCmd lets the package installation of an interrupted Create
 // end, since it goes on in the container without its docker client, then
 // finishes one that was cut short with the container.
-const dockerResumePackagesCmd = `i=0; while grep -qsxE 'apt-get|dpkg' /proc/[0-9]*/comm; do i=$((i+1)); if [ "$i" -gt 120 ]; then echo 'a package installation is still running' >&2; exit 1; fi; sleep 1; done; dpkg --configure -a`
+const dockerResumePackagesCmd = `i=0; while grep -qsxE 'apt-get|dpkg' /proc/[0-9]*/comm; do i=$((i+1)); if [ "$i" -gt 120 ]; then echo 'a package installation is still running in the container; run the same command again in a few minutes' >&2; exit 1; fi; sleep 1; done; dpkg --configure -a`
 
 // Start starts an existing container, which may already be running, and
 // finishes a guest setup that an interrupted Create left incomplete.

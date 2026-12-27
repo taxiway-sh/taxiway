@@ -14,7 +14,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 
 | Command | Description |
 |---|---|
-| `taxiway create <lab> [--type <orch>]` | Create the lab |
+| `taxiway create <lab> [--type <orch>]` | Create the lab, or start an existing one with its gateway |
 | `taxiway bootstrap <lab>` | Install system dependencies |
 | `taxiway install <lab>` | Install the orchestrator and agents |
 | `taxiway verify <lab>` | Verify the orchestrator and agents |

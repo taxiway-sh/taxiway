@@ -702,35 +702,38 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 
 	runE2ERecordScenario(t, root, tb, state, lab, orch)
 
-	runE2EStep(t, "taxiway:down,create,start", func(t *testing.T) {
-		sidecar := e2eLabLiteLLMContainer(state, config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()})
+	restartSidecar := e2eLabLiteLLMContainer(state, config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()})
+	downLabAndGateway := func(t *testing.T) {
 		runE2ECommand(t, root, tb, "down", lab)
-		require.NotEqual(t, "running", e2eDockerContainerState(t, sidecar))
+		runE2EAssert(t, "assert:gateway-stopped-with-lab", func(t *testing.T) {
+			require.NotEqual(t, "running", e2eDockerContainerState(t, restartSidecar))
+		})
+	}
+	assertGatewayRestarted := func(t *testing.T) {
+		require.Equal(t, "running", e2eDockerContainerState(t, restartSidecar))
+	}
+	assertLabRestarted := func(t *testing.T) {
+		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
+			assertE2EList(t, root, tb, lab, orch, "running", "started")
+		})
+		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) {
+			assertE2EShellCheck(t, root, tb, lab, orch)
+		})
+	}
+	runE2EStep(t, "taxiway:down@before-create", downLabAndGateway)
+	runE2EStep(t, "taxiway:create[stopped-lab]", func(t *testing.T) {
 		runE2ECommand(t, root, tb, "create", lab, "--type", orch)
-		runE2EAssert(t, "assert:gateway-restarted-with-lab", func(t *testing.T) {
-			require.Equal(t, "running", e2eDockerContainerState(t, sidecar))
-		})
-		runE2ECommand(t, root, tb, "start", lab)
-		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
-			assertE2EList(t, root, tb, lab, orch, "running", "started")
-		})
-		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) {
-			assertE2EShellCheck(t, root, tb, lab, orch)
-		})
+		runE2EAssert(t, "assert:gateway-restarted-with-lab", assertGatewayRestarted)
 	})
-	runE2EStep(t, "taxiway:down,up[--from=start]", func(t *testing.T) {
-		sidecar := e2eLabLiteLLMContainer(state, config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()})
-		runE2ECommand(t, root, tb, "down", lab)
+	runE2EStep(t, "taxiway:start@after-create", func(t *testing.T) {
+		runE2ECommand(t, root, tb, "start", lab)
+		assertLabRestarted(t)
+	})
+	runE2EStep(t, "taxiway:down@before-up-from-start", downLabAndGateway)
+	runE2EStep(t, "taxiway:up[--from=start,stopped-lab]", func(t *testing.T) {
 		runE2ECommand(t, root, tb, "up", lab, "--from", "start")
-		runE2EAssert(t, "assert:gateway-restarted-with-lab", func(t *testing.T) {
-			require.Equal(t, "running", e2eDockerContainerState(t, sidecar))
-		})
-		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
-			assertE2EList(t, root, tb, lab, orch, "running", "started")
-		})
-		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) {
-			assertE2EShellCheck(t, root, tb, lab, orch)
-		})
+		runE2EAssert(t, "assert:gateway-restarted-with-lab", assertGatewayRestarted)
+		assertLabRestarted(t)
 	})
 
 	runE2EStep(t, "taxiway:reset[confirmation-required]", func(t *testing.T) {
