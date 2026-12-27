@@ -198,4 +198,48 @@ assert_contains "$output" "Stopping the Claude Code session and background sessi
 output="$(run_plan "$ROOT_DIR/orchestrators/codex/stop.sh")"
 assert_contains "$output" "Stopping the Codex session and background server when present"
 
+# A line left in the lab's env file must not turn a dry run into a real run, a
+# dry run of `start --force --yes` included. The rest of the file still counts. The
+# URL is a `declare -x` line because loading the file in a function would lose it.
+LAB_HOME="$TEST_ROOT/lab-home"
+LAB_WORK="$TEST_ROOT/lab-work"
+mkdir -p "$LAB_HOME/.config/taxiway" "$LAB_WORK/gt" "$LAB_WORK/gc"
+printf '%s\n' \
+  'TAXIWAY_EXECUTION_MODE=apply' \
+  'TAXIWAY_PLAN_INSPECTION=available' \
+  'declare -x TAXIWAY_LITELLM_BASE_URL=http://from-lab-file.test:4000' \
+  'TAXIWAY_LITELLM_API_KEY=test' >"$LAB_HOME/.config/taxiway/env"
+echo work >"$LAB_WORK/gt/unsaved.txt"
+echo work >"$LAB_WORK/gc/unsaved.txt"
+touch "$LAB_WORK/gt/.taxiway-hq-initialized"
+lab_files() { find "$LAB_HOME" "$LAB_WORK" -type f -exec cksum {} + | sort; }
+
+run_plan_against_lab_file() { # run_plan_against_lab_file <script> <expected label>
+  local script="$1" expected="$2" before output
+  before="$(lab_files)"
+  : > "$FORBIDDEN_LOG"
+  if ! output="$(env -u TAXIWAY_REPO_URL \
+    TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=unavailable \
+    TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=true \
+    TAXIWAY_HQ_DIR="$LAB_WORK/gt" TAXIWAY_CITY_DIR="$LAB_WORK/gc" \
+    TAXIWAY_WORKSPACE_DIR="$LAB_WORK" TAXIWAY_LAB=demo TAXIWAY_SET_MODEL=test-model \
+    HOME="$LAB_HOME" PATH="$SAFE_BIN:$PATH" bash "$script" 2>&1)"; then
+    printf 'dry-run with a lab env file failed in %s:\n%s\n' "$script" "$output" >&2
+    return 1
+  fi
+  if [[ -s "$FORBIDDEN_LOG" || "$(lab_files)" != "$before" ]]; then
+    printf 'the lab env file made the dry-run real in %s:\n%s\n' "$script" "$output" >&2
+    cat "$FORBIDDEN_LOG" >&2
+    return 1
+  fi
+  assert_contains "$output" "$expected"
+}
+
+run_plan_against_lab_file "$ROOT_DIR/orchestrators/claude-code/start.sh" "base URL: http://from-lab-file.test:4000"
+run_plan_against_lab_file "$ROOT_DIR/orchestrators/codex/start.sh" "base URL: http://from-lab-file.test:4000/v1"
+run_plan_against_lab_file "$ROOT_DIR/orchestrators/gastown/start.sh" "Removing the Gas Town HQ at $LAB_WORK/gt when there is one"
+run_plan_against_lab_file "$ROOT_DIR/orchestrators/gascity/start.sh" "Removing the Gas City city at $LAB_WORK/gc when there is one"
+run_plan_against_lab_file "$ROOT_DIR/agents/claude-code/auth.sh" "Checking Claude Code authentication"
+run_plan_against_lab_file "$ROOT_DIR/agents/codex/auth.sh" "LiteLLM gateway key is available"
+
 printf 'dry-run plan scripts: OK\n'
