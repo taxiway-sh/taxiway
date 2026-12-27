@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"strings"
@@ -55,9 +56,7 @@ func newDescribeCmd(state *RootState) *cobra.Command {
 					if setting.Description != "" {
 						fmt.Fprintf(out, "    %s\n", setting.Description)
 					}
-					if setting.Default != "" {
-						fmt.Fprintf(out, "    Default: %s\n", setting.Default)
-					}
+					fmt.Fprintf(out, "    Default: %s\n", cmp.Or(setting.Default, setting.DefaultNote, "not documented"))
 					if len(setting.Phases) > 0 {
 						fmt.Fprintf(out, "    Phases: %s\n", strings.Join(setting.Phases, ", "))
 					}
