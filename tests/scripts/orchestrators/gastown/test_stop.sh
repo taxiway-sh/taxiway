@@ -52,7 +52,7 @@ run_stop() {
 }
 
 echo "=== gastown stop hook ==="
-if out="$(run_stop env)" && [[ "$(cat "$tmp/gt.log")" == *"cwd=$hq gt down --all"* ]]; then
+if out="$(run_stop env)" && [[ "$(cat "$tmp/gt.log")" == *"cwd=$hq gt down --all --polecats"* ]]; then
   _pass "stops the HQ services"
 else
   _fail "stops the HQ services" "$out" "$(cat "$tmp/gt.log")"
@@ -75,10 +75,10 @@ else
   _fail "plan mode changes nothing" "$out" "$(cat "$tmp/gt.log")"
 fi
 
-if out="$(run_stop env)" && [[ "$(cat "$tmp/gt.log")" == *"tmux kill-session -t =gastown"* ]]; then
-  _pass "closes the shell session"
+if out="$(run_stop env)" && [[ "$(cat "$tmp/gt.log")" == *"tmux kill-session -t =gastown"*"tmux kill-session -t =feed"*"tmux kill-session -t =dashboard"* ]]; then
+  _pass "closes the sessions that Taxiway opens"
 else
-  _fail "closes the shell session" "$out" "$(cat "$tmp/gt.log")"
+  _fail "closes the sessions that Taxiway opens" "$out" "$(cat "$tmp/gt.log")"
 fi
 
 _process 7 dolt "$hq/.dolt-data"
@@ -103,6 +103,22 @@ else
   _fail "fails and names what still works in the HQ" "$out"
 fi
 rm -rf "$tmp/proc/7"
+
+_process 9 gt "$hq (deleted)"
+if ! out="$(run_stop env STUCK=1 TAXIWAY_GASTOWN_STOP_TIMEOUT_SECONDS=0 TAXIWAY_LAB=demo)" && [[ "$out" == *"9 gt ($hq (deleted))"* && "$out" == *"taxiway down demo"* ]]; then
+  _pass "sees a process of an HQ that was deleted and created again"
+else
+  _fail "sees a process of an HQ that was deleted and created again" "$out"
+fi
+rm -rf "$tmp/proc/9"
+
+rmdir "$hq/mayor"
+if out="$(run_stop env)" && [[ "$(cat "$tmp/gt.log")" != *"gt down"* ]]; then
+  _pass "an HQ that was never completed can be reset"
+else
+  _fail "an HQ that was never completed can be reset" "$out" "$(cat "$tmp/gt.log")"
+fi
+mkdir "$hq/mayor"
 
 if out="$(run_stop env GT_DOWN_STATUS=1)" && [[ "$out" == *"WARN: gt down reported a failure"* ]]; then
   _pass "a broken HQ can still be reset when nothing runs"

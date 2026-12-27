@@ -91,7 +91,8 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			// Gastown approves each working directory when its agent launches.
 			workspaceTrustedBeforeStart: false, assertSessions: assertE2EGastownSessions,
 			checkHandoff: runE2EGastownHandoff, readinessActions: runE2EGastownReadinessActions,
-			resetStopLabel: "Stopping Gas Town services when present",
+			resetStopLabel:        "Stopping Gas Town services when present",
+			assertServicesStopped: assertE2EGastownStopped,
 		}
 	case "gascity":
 		return e2eOrchestratorExpectations{
@@ -2406,6 +2407,33 @@ while True:
 
 // After reset, the stop hook left no Gas City supervisor or deferred-nudge
 // poller running in the guest.
+// assertE2EGastownStopped requires Taxiway's sessions to be closed and no process to
+// work in the HQ, deleted or not. gt down keeps the town's tmux server on purpose.
+func assertE2EGastownStopped(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c", `
+left=0
+for session in feed dashboard gastown; do
+  if tmux has-session -t "=$session" 2>/dev/null; then echo "session $session"; left=1; fi
+done
+for proc in /proc/[0-9]*; do
+  cwd="$(readlink "$proc/cwd" 2>/dev/null)" || continue
+  case "$cwd" in
+    /lab/work/gt|"/lab/work/gt (deleted)"|/lab/work/gt/*) ;;
+    *) continue ;;
+  esac
+  name="$(cat "$proc/comm" 2>/dev/null)" || continue
+  case "$name" in tmux*) continue ;; esac
+  echo "process ${proc##*/} $name ($cwd)"; left=1
+done
+exit "$left"`}, Stdout: &stdout, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "Gas Town still runs:\n%s%s", stdout.String(), stderr.String())
+}
+
 func assertE2EGascityStopped(t *testing.T, state *RootState, id string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

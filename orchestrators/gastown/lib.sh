@@ -15,7 +15,8 @@ gastown_stop_hq() {
     (cd "$hq" && timeout 180 gt down --all --polecats)
 }
 
-# gastown_hq_processes <hq> prints the processes that work in the HQ. tmux servers
+# gastown_hq_processes <hq> prints the processes that work in the HQ, or in
+# a deleted one of the same name. tmux servers
 # are left out: gt down keeps the town's server alive on purpose, it stays in the
 # directory where it was started, and it writes nothing there. What runs in its
 # panes is listed.
@@ -24,7 +25,9 @@ gastown_hq_processes() {
     for proc in "${GASTOWN_PROC_DIR:-/proc}"/[0-9]*; do
         cwd="$(readlink "$proc/cwd" 2>/dev/null)" || continue
         case "$cwd" in
-          "$hq"|"$hq"/*) ;;
+          # Linux adds " (deleted)" once the directory is gone, for example after an
+          # earlier start --force; an HQ created since does not hide the process.
+          "$hq"|"$hq (deleted)"|"$hq"/*) ;;
           *) continue ;;
         esac
         name="$(cat "$proc/comm" 2>/dev/null)" || continue

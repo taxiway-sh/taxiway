@@ -121,6 +121,13 @@ differs, then fails with an explicit error.
 Use distinct lab names or rename one repository upstream to avoid the
 post-sanitization collision.
 
+## Reset
+
+`taxiway reset` stops the services of the HQ, its agents and the lab's tmux
+sessions, then waits for every process that works in the HQ before it clears
+`/lab/work`. An open `taxiway shell` is closed, and a recording ends. If a process
+does not stop, reset names it and deletes nothing.
+
 ## Inspect the Adapter
 
 ```bash

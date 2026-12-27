@@ -25,7 +25,7 @@ tmux kill-session -t "=gastown" 2>/dev/null || true
 # A broken HQ must stay possible to reset: what decides is what still runs.
 gastown_stop_hq "$HQ_DIR" || echo "WARN: gt down reported a failure; checking what still runs" >&2
 if ! gastown_wait_for_hq_processes "$HQ_DIR"; then
-    (cd "$HQ_DIR" && gt daemon status) >&2 || true
-    echo "       Stop them, or restart the lab with taxiway down, then taxiway up <lab> --prepare-only, and reset again." >&2
+    (cd "$HQ_DIR" && timeout 20 gt daemon status) >&2 || true
+    printf '       Stop them, or restart the lab, then reset again:\n         taxiway down %s\n         taxiway up %s --prepare-only\n' "${TAXIWAY_LAB:-<lab>}" "${TAXIWAY_LAB:-<lab>}" >&2
     exit 1
 fi
