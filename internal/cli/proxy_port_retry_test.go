@@ -13,7 +13,8 @@ import (
 // fakeProxyStart fakes the Docker commands of a proxy start. The first
 // collisions runs fail with failure, where PORT stands for the requested port.
 // Like Docker, it keeps the container of a failed run, whose name then stays
-// taken; FAKE_PROXY_STATE changes the state it reports. It returns a function that lists the ports requested so far.
+// taken; FAKE_PROXY_STATE changes the state it reports. It returns a function
+// that lists the ports requested so far.
 func fakeProxyStart(t *testing.T, collisions int, failure string) func() []string {
 	t.Helper()
 	tmp := t.TempDir()
@@ -124,7 +125,7 @@ func TestProxyStartRetriesOnlyAPortItChose(t *testing.T) {
 		"gives up after three ports":      {"dev", 0, stolen, 3},
 		"another failure":                 {"dev", 0, "no such image", 1},
 		"another port in use":             {"dev", 0, "listen tcp 0.0.0.0:1: bind: address already in use", 1},
-		"another address in use":          {"dev", 0, "failed to set up container networking: Address already in use", 1},
+		"another address in use":          {"dev", 0, "failed to set up container networking: address already in use", 1},
 		"a port that labs already use":    {"dev", 55124, stolen, 1},
 		"the port of the installed proxy": {"host", 0, stolen, 1},
 	} {

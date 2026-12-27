@@ -795,7 +795,7 @@ func startProxyOnFreePort(state *RootState, stateDir string) (bool, error) {
 		}
 		if chosen = recorded.Port == 0; chosen {
 			if existed, err = dockerContainerExists(runtime.Container); err != nil {
-				return false, err
+				return false, fmt.Errorf("checking container %s: %w", runtime.Container, err)
 			}
 		}
 	}
