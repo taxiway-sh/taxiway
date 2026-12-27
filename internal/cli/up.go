@@ -302,7 +302,8 @@ func keepSavedType(ref *config.LabRef, saved string, typeExplicit bool, errOut i
 	}
 	fmt.Fprintf(errOut,
 		"⚠  Lab %q already exists with --type=%s\n"+
-			"   Omit --type to re-use the existing lab, or create another lab: taxiway up <new-lab> --type <type>\n"+
+			"   For another type, create another lab; this one stays as it is: taxiway up <new-lab> --type <type>\n"+
+			"   If its container or VM is still there, omit --type to re-use it.\n"+
 			"   "+labDeletionWarning+"\n",
 		ref.Lab, saved, ref.Lab,
 	)
