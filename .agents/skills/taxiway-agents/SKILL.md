@@ -389,9 +389,11 @@ model change replace both:
    needs the maintainer, beyond the limit of `waiting` too, in its report, and
    pushes a heartbeat with its `waiting` items. That heartbeat's `result` is
    `partial` and its summary says that it closes the session without doing the
-   job, so that no agent takes it for a finished run. When the old session
-   cannot do this, because it failed, stays busy or refuses, tell the maintainer what may be lost, the answers given
-   there and the items not in `waiting`, and go on only with their OK;
+   job, so that no agent takes it for a finished run. Show the maintainer the
+   listed items that are not in `waiting`. When the old session cannot do this,
+   because it failed, stays busy or refuses, tell the maintainer what may be
+   lost, the answers given there and the items not in `waiting`, and go on only
+   with their OK. Without it, enable the old scheduled task again and stop;
 4. record `takeover` in the agent's `deployed.json` entry: the SHA of the last
    commit of `status/<id>.json` in the `agents` repository. An agent that never
    wrote a heartbeat has none. Only then create a new scheduled task bound to
@@ -425,14 +427,16 @@ The new session does not know what the old one proposed. While the agent's
 that SHA, every run takes over the `waiting` items of `status/<id>.json` at that
 SHA, read in the git history of the `agents` clone. The current file is no
 source for them: a failed run may have overwritten it. The run checks each item
-on GitHub:
+on GitHub, or with its job's own checks:
 
 - an item that still needs the maintainer is proposed again in the report, with
   its content written again, since `waiting` holds only a link and an action,
   even when the agent's prompt says that a waiting item is not drafted again.
-  It gets a new id, which later runs keep; an answer to the old id no longer
-  counts. An item that the job also finds is proposed once, and an item whose
-  new id already has an answer is not proposed again;
+  It gets a new id, which later runs keep, and its `action` names the id that it
+  replaces; an answer to the old id no longer counts. An item of another agent,
+  which the watchdog collects, keeps its id. An item that the job also finds is
+  proposed once, and an item whose new id already has an answer is not proposed
+  again;
 - a settled item is left out, and the report says so in one line;
 - an item that the run could not check stays in `waiting` unchanged, and the
   run's `result` is `partial`, so that the next run checks it.
