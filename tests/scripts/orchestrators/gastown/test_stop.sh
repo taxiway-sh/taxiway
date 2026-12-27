@@ -126,6 +126,16 @@ else
   _fail "a broken HQ can still be reset when nothing runs" "$out"
 fi
 
+mkdir "$tmp/no-gt"
+for tool in timeout tmux sleep; do ln -s "$fake_bin/$tool" "$tmp/no-gt/$tool"; done
+_process 10 claude "$hq"
+if ! out="$(run_stop env PATH="$tmp/no-gt:/usr/bin:/bin" STUCK=1 TAXIWAY_GASTOWN_STOP_TIMEOUT_SECONDS=0)" && [[ "$out" == *"10 claude ($hq)"* ]]; then
+  _pass "looks at what still runs even without gt"
+else
+  _fail "looks at what still runs even without gt" "$out"
+fi
+rm -rf "$tmp/proc/10"
+
 echo ""
 echo "Results: $pass passed, $fail failed"
 [[ "$fail" -eq 0 ]]
