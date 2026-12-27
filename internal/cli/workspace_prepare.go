@@ -397,6 +397,9 @@ func followRequestedWorkspaceRef(git workspaceLabGit, staged string, sourceRefs 
 		tracked := strings.TrimPrefix(candidate, "refs/")
 		// Clones cannot check out pull/1/head itself: it needs a branch, below.
 		if sourceRefs[candidate] != "" && (short != name || isWorkspaceBranchOrTag(tracked)) {
+			if refs[candidate] != "" {
+				return nil // Already followed with the other refs.
+			}
 			if err := restoreWorkspaceRef(git, refs, candidate, workspaceSourceRefs+tracked, workspaceAppliedRefs+tracked); err != nil {
 				return fmt.Errorf("update workspace ref: %w", err)
 			}
@@ -695,12 +698,13 @@ func setWorkspaceRef(ref, value, old string) string {
 
 func deleteWorkspaceRef(ref, old string) string { return "delete " + ref + " " + old + "\n" }
 
-// updateWorkspaceRefs applies all updates or none.
+// updateWorkspaceRefs applies all updates or none. If the lab made a ref an alias
+// of another one, only the alias changes.
 func updateWorkspaceRefs(git workspaceLabGit, updates string) error {
 	if updates == "" {
 		return nil
 	}
-	_, err := git(updates, "update-ref", "--stdin")
+	_, err := git(updates, "update-ref", "--no-deref", "--stdin")
 	return err
 }
 

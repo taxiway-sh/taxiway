@@ -580,6 +580,48 @@ func TestSourceVersionHintQuotesTheRef(t *testing.T) {
 	}
 }
 
+func TestWorkspaceRefreshChangesOnlyTheAliasTheLabMade(t *testing.T) {
+	t.Run("deleted by the source", func(t *testing.T) {
+		r := newPushedWorkspaceRemotes(t, "")
+		first := gitOutput(t, r.source, "rev-parse", "HEAD")
+		gitOutput(t, r.source, "branch", "old")
+		r.prepare(t)
+		gitOutput(t, r.agent, "push", "-q", "origin", "HEAD:refs/heads/lab-only")
+		gitOutput(t, r.source, "--git-dir="+r.mirror, "symbolic-ref", "refs/heads/old", "refs/heads/lab-only")
+		gitOutput(t, r.source, "branch", "-D", "old")
+
+		r.prepare(t)
+
+		require.Empty(t, r.mirrorRef(t, "refs/heads/old"))
+		require.Equal(t, first, r.mirrorRef(t, "refs/heads/lab-only"))
+	})
+	t.Run("moved by the source with its target", func(t *testing.T) {
+		r := newPushedWorkspaceRemotes(t, "")
+		gitOutput(t, r.source, "branch", "same")
+		r.prepare(t)
+		gitOutput(t, r.source, "--git-dir="+r.mirror, "symbolic-ref", "refs/heads/same", "refs/heads/main")
+		updated := commitFile(t, r.source, "source-work")
+		gitOutput(t, r.source, "branch", "-f", "same")
+
+		r.prepare(t)
+
+		require.Equal(t, updated, r.mirrorRef(t, "refs/heads/main"))
+		require.Equal(t, updated, r.mirrorRef(t, "refs/heads/same"))
+	})
+}
+
+func TestWorkspaceRefreshWarnsOnceAboutTheRequestedRef(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "main")
+	pushed := commitFile(t, r.agent, "lab-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "HEAD:refs/heads/main")
+	commitFile(t, r.source, "source-work")
+
+	warnings := captureProxyNetworkWarnings(t, func() { r.prepare(t) })
+
+	require.Equal(t, 1, strings.Count(warnings, "WARN: did not update the lab's"), warnings)
+	require.Equal(t, pushed, r.mirrorRef(t, "refs/heads/main"))
+}
+
 func TestWorkspaceRefreshListsManyRefs(t *testing.T) {
 	r := newPushedWorkspaceRemotes(t, "")
 	for i := range 20 {
