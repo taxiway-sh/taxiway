@@ -79,7 +79,7 @@ func ValidateNewLabName(name string) error {
 	if err := ValidateLabName(name); err != nil {
 		return err
 	}
-	if short := LabDirOf(name); short != name && short != "" {
+	if short := LabDirOf(name); short != name {
 		return fmt.Errorf("invalid lab name %q: Taxiway adds the prefix %q itself; use %q", name, strings.TrimSuffix(name, short), short)
 	}
 	if !newLabNameRe.MatchString(name) {

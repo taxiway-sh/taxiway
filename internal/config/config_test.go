@@ -361,7 +361,7 @@ func TestValidateNewLabName(t *testing.T) {
 		"Proxy":        "reserved for the Taxiway proxy",
 		"my--lab":      "single dashes or underscores",
 		"my-_lab":      "single dashes or underscores",
-		"taxiway-":     "single dashes or underscores",
+		"taxiway-":     "a name must follow the prefix",
 		"lab_":         "single dashes or underscores",
 		"_lab":         "single dashes or underscores",
 		"help":         "reserved word",
