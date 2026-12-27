@@ -114,6 +114,7 @@ func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.L
 	if _, err := ensureProxyConfigForState(state, stateDir, proxyDir); err != nil {
 		return err
 	}
+	warnLowDockerMemory(ctx, state, os.Stderr)
 	if _, _, err := ensureProxyRunning(state, proxyDir); err != nil {
 		return err
 	}

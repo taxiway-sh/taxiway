@@ -7,6 +7,8 @@ Linux development, CI, and fast end-to-end coverage without requiring Lima.
 
 - `docker` on `PATH`.
 - Docker daemon reachable through `docker info`.
+- At least 4 GiB of memory for Docker; see
+  [Memory for Docker](../reference/installation.md#memory-for-docker).
 - Bind mounts visible in detached containers.
 - The `ubuntu:24.04` image available locally, or network access for the first
   pull.
