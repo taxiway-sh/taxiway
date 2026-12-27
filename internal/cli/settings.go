@@ -143,7 +143,7 @@ func applySettingsSelection(ctx context.Context, state *RootState, id string, re
 	if err := d.WriteLabRef(ctx, id, *ref); err != nil {
 		return true, fmt.Errorf("persisting orchestrator settings: %w", err)
 	}
-	if versionChanged {
+	if versionChanged && !state.Flags.DryRun {
 		stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 		for _, phase := range []phases.Phase{phases.PhaseInstall, phases.PhaseVerify, phases.PhaseStart} {
 			if err := phases.Clear(stateDir, id, phase); err != nil {

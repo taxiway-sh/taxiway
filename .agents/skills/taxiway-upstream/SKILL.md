@@ -27,7 +27,7 @@ or Taxiway's repository by mistake.
 | Dependency | Pin or default |
 |---|---|
 | Gas City, Beads, Dolt (Gas City) | `version`, `beads-version`, `dolt-version` in `orchestrators/gascity/manifest.yaml` and its install script |
-| Gas Town, Beads (Gas Town) | `version`, `beads-version` in `orchestrators/gastown/manifest.yaml` and its install script (Beads compatibility mapping); local patches in `orchestrators/gastown/patches/` |
+| Gas Town, Beads (Gas Town) | `version`, `beads-version` in `orchestrators/gastown/manifest.yaml` and its install script; the Beads table (`beads_ref_for_gastown`) and `GASTOWN_NEWEST_KNOWN_REF` in `orchestrators/gastown/install.sh` are updated together; local patches in `orchestrators/gastown/patches/` |
 | Dolt (Gas Town) | unpinned: `orchestrators/gastown/install.sh` installs the latest release |
 | Claude Code | `claude-code-version` in each orchestrator manifest that installs it |
 | Codex | `codex-version` in `orchestrators/codex/manifest.yaml` |
@@ -36,9 +36,10 @@ or Taxiway's repository by mistake.
 | Model catalog | `infra/gateway/litellm/models.yaml` ([review](references/model-catalog.md)) |
 
 With a `latest` default, a fresh install gets the latest release and existing
-labs keep the one they have; an exact default changes only through a reviewed
-PR. User-facing version settings are
-documented in [`docs/orchestrators/`](../../../docs/orchestrators/).
+labs keep the one they have. Gas Town is the exception: it installs the newest
+release of its Beads table, and says so when upstream is ahead, unless
+`beads-version` is set. An exact default changes only through a reviewed PR.
+User-facing version settings are documented in [`docs/orchestrators/`](../../../docs/orchestrators/).
 
 ## Reading upstream from a cloud session
 

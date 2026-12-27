@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -140,22 +141,32 @@ func (d *namedTestDriver) Start(ctx context.Context, id string) error {
 	return d.MockDriver.Start(ctx, id)
 }
 
+// installFakeWorkspaceGit replaces Git on the host and in the lab.
 func installFakeWorkspaceGit(t *testing.T, commands *[]string) {
 	t.Helper()
-	origRunWorkspaceGit := runWorkspaceGit
-	runWorkspaceGit = func(_ context.Context, dir string, args ...string) error {
+	origHost, origLab := runWorkspaceGit, runInWorkspaceLab
+	t.Cleanup(func() { runWorkspaceGit, runInWorkspaceLab = origHost, origLab })
+	record := func(where string, args []string) {
 		if commands != nil {
-			*commands = append(*commands, strings.TrimSpace(dir+" git "+strings.Join(args, " ")))
+			*commands = append(*commands, where+" "+strings.Join(args, " "))
 		}
-		if len(args) >= 4 && args[0] == "clone" && args[1] == "--mirror" {
-			require.NoError(t, os.MkdirAll(filepath.Join(args[3], "objects"), 0o755))
-		}
-		if len(args) >= 5 && args[0] == "-c" && args[2] == "clone" {
-			require.NoError(t, os.MkdirAll(filepath.Join(args[4], ".git"), 0o755))
-		}
-		return nil
 	}
-	t.Cleanup(func() { runWorkspaceGit = origRunWorkspaceGit })
+	runWorkspaceGit = func(_ context.Context, _, repo string, args ...string) (string, error) {
+		record("host "+repo+" git", args)
+		switch {
+		case args[0] == "clone":
+			return "", os.MkdirAll(args[len(args)-1], 0o755)
+		case args[0] == "for-each-ref":
+			return "ref\n", nil
+		case slices.Contains(args, "bundle"):
+			return "", os.WriteFile(args[len(args)-2], nil, 0o600)
+		}
+		return "", nil
+	}
+	runInWorkspaceLab = func(_ context.Context, _ *RootState, _ config.LabRef, argv ...string) (string, error) {
+		record("lab", argv)
+		return "taxiway-mirror=absent\n", nil
+	}
 }
 
 func installFakeDockerForStoppedLab(t *testing.T) string {
@@ -924,6 +935,21 @@ func TestResumePreflightUsesRecordedDriver(t *testing.T) {
 
 	err := preflightResumePrerequisites(testCtx(t), state, id, stateDir, ref, runUpOpts{from: phases.PhaseGateway}, 4)
 	require.NoError(t, err)
+}
+
+func TestUp_BootstrapFailureDoesNotMarkCompletion(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	id := idName("gastown")
+	mock.FailExec["bootstrap.sh"] = errors.New("Node.js 22 and a working npm are required")
+
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+	require.ErrorContains(t, err, "Node.js 22 and a working npm are required")
+	require.True(t, phases.Done(stateDir, id, phases.PhaseCreate))
+	for _, phase := range []phases.Phase{phases.PhaseBootstrap, phases.PhaseInstall, phases.PhaseVerify} {
+		require.False(t, phases.Done(stateDir, id, phase), "failed bootstrap must not complete %s", phase)
+	}
+	require.False(t, containsStr(mock.ExecLog, "install.sh"), "agent installation must not follow a failed bootstrap")
 }
 
 // TestUp_FailureMidway: if install fails, its marker is absent; bootstrap marker is present.
@@ -1979,8 +2005,8 @@ func TestUp_PreparesLocalWorkspaceRepositoryBeforeWorkspaceScript(t *testing.T) 
 	require.Equal(t, "file:///lab/git/proj.git", wsEnv["TAXIWAY_REPO_FORK_URL"])
 	require.Equal(t, "/lab/work/proj", wsEnv["TAXIWAY_WORKSPACE_DIR"])
 
-	require.True(t, containsSubstring(gitCommands, "clone --mirror https://github.com/acme/proj"), "workspace preparation must mirror the source repo: %v", gitCommands)
-	require.True(t, containsSubstring(gitCommands, "proj.git"), "workspace preparation must use the lab-local bare repo: %v", gitCommands)
+	require.True(t, containsSubstring(gitCommands, "host  git clone --quiet --mirror https://github.com/acme/proj "), "workspace preparation must clone the source repo on the host: %v", gitCommands)
+	require.True(t, containsSubstring(gitCommands, "clone --quiet --mirror /lab/work/taxiway-proj.bundle /lab/git/proj.git.partial"), "workspace preparation must create the lab's bare repo from the lab: %v", gitCommands)
 	require.False(t, containsSubstring(gitCommands, "work/proj"), "workspace preparation must not clone the working tree: %v", gitCommands)
 }
 
@@ -2301,6 +2327,30 @@ func TestVersionChangeFailureInvalidatesCachedInstallForResume(t *testing.T) {
 	_, _, err = execUpRoot(t, root, out, errOut, "up", ref.Lab, "--prepare-only")
 	require.NoError(t, err)
 	require.Contains(t, mock.ExecLog, "install.sh")
+}
+
+func TestDryRunOfAVersionChangeKeepsPhaseMarkers(t *testing.T) {
+	_, state, mock, _, _ := buildUpTestRoot(t)
+	ref := config.LabRef{Lab: "pinned", Orch: "codex", Driver: "mock", Settings: map[string]string{"codex-version": "0.159.0"}}
+	id := idName(ref.Lab)
+	require.NoError(t, mock.Create(context.Background(), id, driver.CreateOptions{}))
+	require.NoError(t, mock.WriteLabRef(context.Background(), id, ref))
+	for _, phase := range phases.Order {
+		require.NoError(t, phases.Mark(state.Flags.StateDir, id, phase))
+	}
+	state.Flags.DryRun = true
+	state.Driver = driver.NewDryRun(mock)
+
+	changed, err := applySettingsFromFlags(context.Background(), state, id, &ref, []string{"codex-version=0.160.0"}, nil)
+
+	require.NoError(t, err)
+	require.True(t, changed, "the plan must still show the change")
+	for _, phase := range phases.Order {
+		require.True(t, phases.Done(state.Flags.StateDir, id, phase), "phase %s", phase)
+	}
+	saved, _, err := mock.ReadLabRef(context.Background(), id)
+	require.NoError(t, err)
+	require.Equal(t, "0.159.0", saved.Settings["codex-version"])
 }
 
 func TestVersionChangeUsesPersistedLabDriver(t *testing.T) {

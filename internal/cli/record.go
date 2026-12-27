@@ -277,7 +277,7 @@ Supported runners:
 			return runRecordAnalyze(cmd, state, args[0], recordName, promptOnly, runnerName, detailLevel, !noProgress, pretty, interactive, language)
 		},
 	}
-	cmd.Flags().StringVar(&recordName, "record", "", "recording name to analyze")
+	cmd.Flags().StringVar(&recordName, "record", "", "name or ID of the recording to analyze")
 	cmd.Flags().BoolVar(&promptOnly, "prompt-only", false, "print the generated prompt without launching an agent runner")
 	cmd.Flags().BoolVar(&interactive, "interactive", false, "launch the selected runner in its native interactive UI")
 	cmd.Flags().StringVar(&runnerName, "runner", "", "agent runner for this invocation (codex or claude-code; overrides TAXIWAY_ANALYZE_RUNNER)")
@@ -319,6 +319,9 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 		return err
 	}
 	if active, ok := idx.LatestActive(); ok {
+		if recordingStateNow(ctx, state, active) == recordingEnded {
+			return fmt.Errorf("recording %q of lab %q ended without record stop; run `taxiway record stop %s` before starting a new one", active.Name, lab, lab)
+		}
 		return fmt.Errorf("recording %q is already active for lab %q; stop it before starting a new one", active.Name, lab)
 	}
 
@@ -394,6 +397,8 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 	if err != nil {
 		return err
 	}
+	// Without its recorder, what followed is missing from the cast: say it.
+	ended := recordingStateNow(ctx, state, session) == recordingEnded
 	if err := stopRecordingProcess(ctx, d, id, session.RecorderSession); err != nil {
 		return err
 	}
@@ -405,8 +410,46 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 	if err := store.Save(idx); err != nil {
 		return err
 	}
+	if ended {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recording %q had already ended, with the session it recorded or with the lab; its cast stops there.\n", session.Name)
+	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Recording stopped: %s\nCast: %s\n", session.Name, session.CastPathHost)
 	return nil
+}
+
+// recordingEnded is shown for a recording that is active in the index but whose
+// recorder is gone. It is never saved: record stop closes the entry.
+const recordingEnded = "ended"
+
+// recordingStateNow returns the saved state of a recording, or recordingEnded. When
+// the lab cannot be inspected, the saved state stands.
+func recordingStateNow(ctx context.Context, state *RootState, session recording.Session) string {
+	saved := string(session.State)
+	if session.State != recording.StateRecording {
+		return saved
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	id := idName(session.Lab)
+	ref, err := loadLabRef(ctx, state, id)
+	if err != nil {
+		return saved
+	}
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return saved
+	}
+	running, err := d.Running(ctx, id)
+	if err != nil {
+		return saved
+	}
+	if !running {
+		return recordingEnded
+	}
+	if present, err := recorderSessionPresent(ctx, d, id, session.RecorderSession); err != nil || present {
+		return saved
+	}
+	return recordingEnded
 }
 
 func runRecordList(cmd *cobra.Command, state *RootState, lab string) error {
@@ -422,7 +465,7 @@ func runRecordList(cmd *cobra.Command, state *RootState, lab string) error {
 	}
 	rows := make([]recordListRow, 0, len(idx.Sessions))
 	for _, session := range idx.Sessions {
-		rows = append(rows, recordListRowFromSession(session))
+		rows = append(rows, recordListRowFromSession(session, recordingStateNow(cmd.Context(), state, session)))
 	}
 	printRecordListRows(cmd.OutOrStdout(), false, rows)
 	return nil
@@ -459,7 +502,7 @@ func runRecordListAll(cmd *cobra.Command, state *RootState) error {
 
 	rows := make([]recordListRow, 0, len(sessions))
 	for _, session := range sessions {
-		rows = append(rows, recordListRowFromSession(session))
+		rows = append(rows, recordListRowFromSession(session, recordingStateNow(cmd.Context(), state, session)))
 	}
 	printRecordListRows(cmd.OutOrStdout(), true, rows)
 	return nil
@@ -475,7 +518,7 @@ type recordListRow struct {
 	cast    string
 }
 
-func recordListRowFromSession(session recording.Session) recordListRow {
+func recordListRowFromSession(session recording.Session, stateNow string) recordListRow {
 	stopped := "-"
 	if session.StoppedAt != nil {
 		stopped = session.StoppedAt.UTC().Format("2006-01-02T15:04:05Z")
@@ -484,7 +527,7 @@ func recordListRowFromSession(session recording.Session) recordListRow {
 		id:      session.ID,
 		lab:     session.Lab,
 		name:    session.Name,
-		state:   string(session.State),
+		state:   stateNow,
 		started: session.StartedAt.UTC().Format("2006-01-02T15:04:05Z"),
 		stopped: stopped,
 		cast:    recordingCastDisplay(session),
@@ -701,16 +744,21 @@ func runRecordAnalyze(cmd *cobra.Command, state *RootState, lab, recordName stri
 
 func selectAnalysisRecordings(lab string, idx recording.Index, recordName string) ([]recording.Session, error) {
 	if recordName != "" {
+		var named []recording.Session
 		for _, session := range idx.Sessions {
-			if session.Name != recordName {
-				continue
+			if session.Name == recordName || session.ID == recordName {
+				named = append(named, session)
 			}
-			if session.State != recording.StateStopped {
-				return nil, fmt.Errorf("recording %q for lab %q is not stopped; stop it before analysis", recordName, lab)
-			}
-			return []recording.Session{session}, nil
 		}
-		return nil, fmt.Errorf("recording %q not found for lab %q", recordName, lab)
+		switch {
+		case len(named) == 0:
+			return nil, fmt.Errorf("recording %q not found for lab %q", recordName, lab)
+		case len(named) > 1:
+			return nil, fmt.Errorf("recording name %q is ambiguous for lab %q; pass its ID from record list to --record", recordName, lab)
+		case named[0].State != recording.StateStopped:
+			return nil, fmt.Errorf("recording %q for lab %q is not stopped; stop it before analysis", recordName, lab)
+		}
+		return named, nil
 	}
 
 	var selected []recording.Session
