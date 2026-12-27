@@ -118,6 +118,10 @@ assert_contains "$output" "Initializing Gas Town HQ"
 assert_contains "$output" "Adding rig 'project'"
 assert_contains "$output" "Checking out rig ref main"
 assert_contains "$output" "Adding crew workspace 'developer'"
+if [[ "$output" == *"profile settings"* ]]; then
+  echo "the workspace plan announces the profile, which start installs" >&2
+  exit 1
+fi
 
 output="$(run_plan "$ROOT_DIR/orchestrators/gascity/workspace.sh" env \
   TAXIWAY_REPO_URL=https://github.com/acme/project.git \
@@ -153,6 +157,16 @@ assert_contains "$output" "Checking Gas Town runtime health"
 assert_contains "$output" "Starting Gas Town daemon if required"
 assert_contains "$output" "Starting crew workspace"
 assert_contains "$output" "Starting tmux session 'gastown'"
+if [[ "$output" == *"profile settings"* ]]; then
+  echo "the start plan announces a profile that is not selected" >&2
+  exit 1
+fi
+
+output="$(run_plan "$ROOT_DIR/orchestrators/gastown/start.sh" env \
+  TAXIWAY_LITELLM_API_KEY=test TAXIWAY_SET_MODEL=test-model \
+  TAXIWAY_ORCH_PROFILE_NAME=budget)"
+assert_contains "$output" "Applying Gas Town profile settings"
+assert_contains "$output" "profile: budget"
 
 for kind in container vm; do
   output="$(run_plan "$ROOT_DIR/orchestrators/gascity/start.sh" env \

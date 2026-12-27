@@ -94,7 +94,7 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 	if err != nil {
 		return err
 	}
-	if opts.ClearProfile && (phase == phases.PhaseWorkspace || phase == phases.PhaseStart) {
+	if opts.ClearProfile && phase == phases.PhaseStart {
 		(&dryRunPlan{out: stdout}).Step("profile", "Clearing the configured orchestrator profile")
 	}
 
@@ -136,6 +136,9 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 	case phases.PhaseStart:
 		script, err := config.StartScript(state.RepoDir, ref.Orch)
 		if err != nil {
+			return err
+		}
+		if err := prepareOrchestratorProfileRuntime(state, ref, baseEnv, opts.ClearProfile); err != nil {
 			return err
 		}
 		return planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts)

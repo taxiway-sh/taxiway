@@ -165,9 +165,18 @@ out="$(
   TAXIWAY_REPO_PATH=ignored/subdir \
   TAXIWAY_RIG_NAME=demo_rig \
   TAXIWAY_CREW_NAME=demo_crew \
+  TAXIWAY_ORCH_PROFILE_NAME=budget \
+  TAXIWAY_ORCH_PROFILE_DIR="$SCRIPT_DIR/../../../../orchestrators/gastown/profiles/budget" \
   TAXIWAY_HQ_DIR="$hq" \
   bash "$WORKSPACE_SH" 2>&1
 )"
+# Until start routes them through the gateway, the settings of a profile name
+# agents that a running Gas Town would start with its own Claude command.
+if [[ ! -e "$hq/settings/config.json" && ! -e "$hq/settings/agents.json" ]]; then
+  _pass "only start installs the settings of a profile"
+else
+  _fail "only start installs the settings of a profile" "$out"
+fi
 
 _assert_contains "warns that repo path is ignored" "$out" "--repo-path is ignored for gastown"
 _assert_contains "exports crew workspace dir" "$out" "TAXIWAY_WORKSPACE_DIR=$hq/demo_rig/crew/demo_crew"
