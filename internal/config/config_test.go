@@ -351,6 +351,33 @@ func TestValidateLabName(t *testing.T) {
 	}
 }
 
+func TestValidateNewLabName(t *testing.T) {
+	for _, n := range []string{"mon-lab", "lab1", "my_lab", "Lab123", "a", "proxy-2", "taxiway"} {
+		require.NoError(t, ValidateNewLabName(n), "expected valid: %s", n)
+	}
+	for n, message := range map[string]string{
+		"taxiway-demo": `use "demo"`,
+		"proxy":        "reserved for the Taxiway proxy",
+		"Proxy":        "reserved for the Taxiway proxy",
+		"my--lab":      "single dashes or underscores",
+		"my-_lab":      "single dashes or underscores",
+		"taxiway-":     "single dashes or underscores",
+		"lab_":         "single dashes or underscores",
+		"_lab":         "single dashes or underscores",
+		"help":         "reserved word",
+	} {
+		require.ErrorContains(t, ValidateNewLabName(n), message, "name: %s", n)
+	}
+}
+
+func TestValidateNewLabName_RefusesTheContextPrefix(t *testing.T) {
+	t.Setenv("TAXIWAY_CONTEXT", "dev")
+	t.Setenv("TAXIWAY_CONTEXT_ID", "59eb6a64")
+
+	require.ErrorContains(t, ValidateNewLabName("dev-59eb6a64-demo"), `use "demo"`)
+	require.NoError(t, ValidateNewLabName("demo"))
+}
+
 func TestValidateLabName_MaxLength(t *testing.T) {
 	require.NoError(t, ValidateLabName(strings.Repeat("a", 48)))
 	require.EqualError(t, ValidateLabName(strings.Repeat("a", 49)), "invalid lab name: must be 48 characters or fewer")

@@ -468,3 +468,22 @@ func TestDockerRunningPropagatesInspectionFailure(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, running)
 }
+
+func TestDockerRecordingsDirReadsTheMount(t *testing.T) {
+	logPath := installFakeDocker(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_DOCKER_LOG"
+[ "$3" = taxiway-demo ] && echo /state/demo/recordings
+[ "$3" != taxiway-gone ] || { echo "Error: No such object: taxiway-gone" >&2; exit 1; }
+`)
+	d := NewDockerDriver(t.TempDir())
+
+	dir, err := d.RecordingsDir(context.Background(), "taxiway-demo")
+	require.NoError(t, err)
+	require.Equal(t, "/state/demo/recordings", dir)
+	require.Contains(t, readCommandLog(t, logPath)[0], `.Destination "/lab/recordings"`)
+
+	_, err = d.RecordingsDir(context.Background(), "taxiway-nomount")
+	require.ErrorContains(t, err, "does not mount /lab/recordings")
+	_, err = d.RecordingsDir(context.Background(), "taxiway-gone")
+	require.Error(t, err)
+}
