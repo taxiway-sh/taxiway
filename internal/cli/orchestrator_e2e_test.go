@@ -336,6 +336,21 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	configureE2ELiteLLMModelCatalog(t, state, fakeUpstream.baseURL)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	runE2EInvalidModelSelections(t, root, tb, state, id, lab, orch)
+	if orch == "codex" {
+		runE2EStep(t, "taxiway:up[--type=codex,missing-login,rejected]", func(t *testing.T) {
+			t.Setenv("TAXIWAY_AUTH_DIR", t.TempDir())
+			_, _, err := execDockerRoot(t, root, tb, "up", lab, "--type", orch, "--set", "model="+expectations.model)
+			runE2EAssert(t, "assert:missing-login-rejected", func(t *testing.T) {
+				require.ErrorContains(t, err, "Codex credentials are not configured")
+			})
+			runE2EAssert(t, "assert:lab-and-state-absent", func(t *testing.T) {
+				exists, err := state.Driver.Exists(context.Background(), id)
+				require.NoError(t, err)
+				require.False(t, exists, "a missing login must not create a lab")
+				require.NoDirExists(t, filepath.Join(stateDir, lab), "a missing login must not write lab state")
+			})
+		})
+	}
 	dryRunLabels := e2eSemanticDryRunLabels(orch)
 
 	runE2EStep(t, fmt.Sprintf("taxiway:create[--type=%s,--dry-run]", orch), func(t *testing.T) {
