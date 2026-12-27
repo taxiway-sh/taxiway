@@ -34,3 +34,41 @@ func TestFailedDeleteKeepsTheLabDirectory(t *testing.T) {
 		})
 	}
 }
+
+// A lab created by its full name has files under both of its names. ref.json goes
+// last, so that a removal that failed can be run again.
+func TestLimaDeleteRemovesBothLabDirectories(t *testing.T) {
+	for name, locked := range map[string]bool{"everything can be deleted": false, "a file cannot be deleted": true} {
+		t.Run(name, func(t *testing.T) {
+			installFakeLimactl(t, "#!/bin/sh\nexit 0\n")
+			stateDir := t.TempDir()
+			short := filepath.Join(stateDir, "demo")
+			full := filepath.Join(stateDir, "taxiway-demo")
+			work := filepath.Join(short, "work")
+			for path, content := range map[string]string{
+				filepath.Join(short, "ref.json"):              `{"version": 1, "lab": "taxiway-demo", "orch": "codex", "driver": "lima"}`,
+				filepath.Join(work, "notes.txt"):              "lab work\n",
+				filepath.Join(full, "git", "HEAD"):            "pushed work\n",
+				filepath.Join(full, "recordings", "one.cast"): "recording\n",
+			} {
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+			}
+			if locked {
+				require.NoError(t, os.Chmod(work, 0o500))
+				t.Cleanup(func() { _ = os.Chmod(work, 0o755) })
+			}
+
+			err := NewLimaDriver(stateDir).Delete(context.Background(), "taxiway-demo")
+
+			require.NoDirExists(t, full)
+			if locked {
+				require.ErrorContains(t, err, "remove the state of taxiway-demo")
+				require.FileExists(t, filepath.Join(short, "ref.json"))
+				return
+			}
+			require.NoError(t, err)
+			require.NoDirExists(t, short)
+		})
+	}
+}
