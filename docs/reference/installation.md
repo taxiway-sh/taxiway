@@ -6,6 +6,7 @@ VM-backed labs.
 ## Prerequisites
 
 - **Docker**, running on your machine, with Docker Compose, for either driver.
+- **Git** 2.29 or later, for labs with a repository (`--repo`).
 - **Lima**, when using the Lima driver; Docker-only labs do not require it.
 
 Already have the prerequisites for your driver? Go straight to

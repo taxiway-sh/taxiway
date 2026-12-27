@@ -57,13 +57,13 @@ func TestWorkingDirectoryProcess(t *testing.T) {
 			out, err := exec.Command("git", "init", "--bare", source).CombinedOutput()
 			require.NoError(t, err, string(out))
 			ref.Workspace.Repo = source
-			mirror := hostWorkspaceBareRepoPath(state.Flags.StateDir, ref)
-			require.NoError(t, os.MkdirAll(filepath.Dir(mirror), 0700))
-			out, err = exec.Command("git", "clone", "--mirror", source, mirror).CombinedOutput()
+			hostCopy := hostWorkspaceSourcePath(state.Flags.StateDir, ref)
+			require.NoError(t, os.MkdirAll(filepath.Dir(hostCopy), 0700))
+			out, err = exec.Command("git", "clone", "--mirror", source, hostCopy).CombinedOutput()
 			require.NoError(t, err, string(out))
-			runWorkspaceGit = func(ctx context.Context, dir string, args ...string) error {
-				gitCommands = append(gitCommands, dir+" git "+strings.Join(args, " "))
-				return runWorkspaceGitCommand(ctx, dir, args...)
+			runWorkspaceGit = func(ctx context.Context, dir, repo string, args ...string) (string, error) {
+				gitCommands = append(gitCommands, "host "+repo+" git "+strings.Join(args, " "))
+				return runWorkspaceGitCommand(ctx, dir, repo, args...)
 			}
 		}
 		require.NoError(t, state.Driver.WriteLabRef(testCtx(t), idName("demo"), ref))
@@ -150,13 +150,15 @@ func TestWorkingDirectoryProcess(t *testing.T) {
 		}
 		if name == "relative-state" {
 			require.NotEmpty(t, gitCommands)
-			require.Contains(t, gitCommands[0], "git clone --mirror")
+			require.Contains(t, gitCommands[0], "git clone --quiet --mirror")
 		} else if name != "mirror-workspace" {
 			require.Empty(t, gitCommands)
 		} else {
-			require.Len(t, gitCommands, 1)
-			require.Contains(t, gitCommands[0], "git remote update --prune")
-			require.NotContains(t, gitCommands[0], "clone")
+			require.NotEmpty(t, gitCommands)
+			require.Contains(t, gitCommands[0], "git ls-remote")
+			for _, command := range gitCommands {
+				require.NotContains(t, command, "clone")
+			}
 		}
 		return
 	}

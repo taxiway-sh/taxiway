@@ -324,6 +324,64 @@ exit 0
 	}, readCommandLog(t, logPath))
 }
 
+// On native Linux, the lab's user owns what the lab wrote in the shared
+// directories, and the host user may not delete it.
+func TestDockerDeleteRemovesSharedFilesOfTheLabUser(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may delete anything")
+	}
+	stateDir := t.TempDir()
+	labDir := filepath.Join(stateDir, "demo")
+	t.Setenv("TAXIWAY_FAKE_LAB_DIR", labDir)
+	logPath := installFakeDocker(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_DOCKER_LOG"
+[ "$1" = run ] || exit 0
+for shared in git recordings; do
+  /bin/chmod -R u+rwx "$TAXIWAY_FAKE_LAB_DIR/$shared"
+  /bin/rm -rf "$TAXIWAY_FAKE_LAB_DIR/$shared"/*
+done
+`)
+	for _, shared := range []string{"git", "recordings"} {
+		locked := filepath.Join(labDir, shared, "locked")
+		require.NoError(t, os.MkdirAll(locked, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(locked, "file"), nil, 0o644))
+		require.NoError(t, os.Chmod(locked, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	}
+
+	// --state-dir may be relative; the mounts may not.
+	t.Chdir(filepath.Dir(stateDir))
+	require.NoError(t, NewDockerDriver(filepath.Base(stateDir)).Delete(context.Background(), "taxiway-demo"))
+
+	require.NoDirExists(t, labDir)
+	require.Equal(t, []string{
+		"rm -f taxiway-demo",
+		"volume rm taxiway-taxiway-demo-lab",
+		"run --rm --network none -v " + labDir + "/git:/shared/git -v " + labDir + "/recordings:/shared/recordings " +
+			DefaultDockerImage + " find /shared/git /shared/recordings -mindepth 1 -delete",
+	}, readCommandLog(t, logPath))
+}
+
+// A failed deletion keeps the lab listed, so that rm can be run again.
+func TestDockerDeleteKeepsTheLabListedAfterAFailure(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may delete anything")
+	}
+	installFakeDocker(t, "#!/bin/sh\n[ \"$1\" != run ] || { echo 'no image' >&2; exit 1; }\n")
+	stateDir := t.TempDir()
+	locked := filepath.Join(stateDir, "demo", "git", "locked")
+	require.NoError(t, os.MkdirAll(locked, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(locked, "file"), nil, 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(stateDir, "demo", "created_at"), nil, 0o644))
+	require.NoError(t, os.Chmod(locked, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+
+	err := NewDockerDriver(stateDir).Delete(context.Background(), "taxiway-demo")
+
+	require.ErrorContains(t, err, "no image")
+	require.FileExists(t, filepath.Join(stateDir, "demo", "created_at"))
+}
+
 func TestDockerInspectBasedState(t *testing.T) {
 	installFakeDocker(t, `#!/bin/sh
 case "$*" in

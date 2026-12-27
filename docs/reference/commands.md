@@ -40,7 +40,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway doctor <lab>` | Diagnose the lab environment |
 | `taxiway down <lab>` | Stop a lab and its gateway, and preserve their state; `taxiway up <lab>` starts them again |
 | `taxiway rm <lab>` | Delete a lab |
-| `taxiway reset <lab> --yes` | Reset a lab and clear phase markers after success |
+| `taxiway reset <lab> --yes` | Stop the agent or orchestrator, reset a lab and clear phase markers after success; `taxiway up` starts it again |
 
 ## Runtime
 

@@ -437,9 +437,11 @@ func newRunCmd(state *RootState) *cobra.Command {
 			if err := preflightWorkspaceWorkingDirectory(state, ref, id, stateDir, opts); err != nil {
 				return err
 			}
+			settingsBefore := ref.Settings
 			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
 				return err
 			}
+			opts.agentVersionChanged = agentVersionChanged(settingsBefore, ref.Settings)
 			if opts.profileChanged, err = applyProfileSelection(ctx, state, id, &ref, profileSel); err != nil {
 				return err
 			}
@@ -463,6 +465,7 @@ type runUpOpts struct {
 	force                   bool
 	from                    phases.Phase
 	requirePrepareCompleted bool
+	agentVersionChanged     bool
 	prepareOnly             bool
 	skipGateway             bool
 	skipWorkspace           bool
@@ -523,6 +526,15 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		inspectionAvailable, err = d.Exists(ctx, id)
 		if err != nil {
 			return err
+		}
+		if opts.requirePrepareCompleted && !inspectionAvailable {
+			// The markers may be left: prepare would then install nothing in a new lab.
+			plan.Step(opts.planName, "The lab does not exist: without --dry-run, this command saves nothing and stops")
+			plan.Detail("to create it from the beginning: " + resumeFromBeginningCommand(ref))
+		} else if opts.requirePrepareCompleted && (opts.agentVersionChanged || !phases.Done(stateDir, id, phases.PhaseVerify)) {
+			// A new version clears the marker of verify, which a dry run keeps.
+			plan.Step(opts.planName, "The lab must be prepared first: without --dry-run, this command saves its new settings, if any, and stops")
+			plan.Detail("then run: " + prepareCommand(ref) + ", and this command again")
 		}
 	}
 
