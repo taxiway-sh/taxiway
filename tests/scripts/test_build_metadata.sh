@@ -55,6 +55,8 @@ GO
 echo "=== flags ==="
 expect_flags "outside Git" dev
 git init -q
+# A user's setting that hides new files must not hide them from the version.
+git config status.showUntrackedFiles no
 git add .
 git commit -qm one
 expect_flags "no release tag" dev
@@ -78,6 +80,18 @@ git checkout -q file
 
 git tag unrelated
 expect_flags "a tag that is not a release does not count" 0.2.0+3
+
+mkdir archive
+flags="$(cd archive && bash ../scripts/build-ldflags.sh)"
+[[ " $flags " == *".Version=dev "* && " $flags " == *".Commit=unknown "* ]] || fail "a source archive inside another repository" "flags: $flags"
+echo "  PASS: a source archive inside another repository"
+
+echo "=== variables ==="
+# The linker ignores a flag that names no variable.
+for name in Version Commit BuildDate; do
+  grep -Eq "^[[:space:]]+$name[[:space:]]+= \"" "$ROOT/internal/cli/root.go" || fail "root.go declares $name"
+done
+echo "  PASS: root.go declares the variables that the flags name"
 
 echo "=== make build ==="
 make build >/dev/null

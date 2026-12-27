@@ -60,7 +60,8 @@ differ only by their date. The suffix does not order versions either, and two
 branches can have the same one: compare `commit`.
 
 Without a release tag, as in a shallow clone, `version` is `dev`, or `dev+dirty`
-with uncommitted changes. A plain `go build` embeds nothing: `version` is `dev`,
+with uncommitted changes. Outside a Git checkout, as in a source archive,
+`version` is `dev` and `commit` is `unknown`. A plain `go build` embeds nothing: `version` is `dev`,
 `commit` and `build_date` are `unknown`.
 
 ## Test
