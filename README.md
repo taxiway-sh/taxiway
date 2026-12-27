@@ -19,6 +19,7 @@ Use Taxiway when you want to answer practical questions about agent systems:
 |---|---|
 | `docker` on `PATH`, a reachable Docker daemon, and `docker compose` | Taxiway host services with either driver, and Docker-backed labs |
 | `limactl` on `PATH` | Lima-backed labs |
+| Git 2.29 or later on `PATH` | Labs with a repository (`--repo`) |
 
 Use macOS, Linux, or Windows with WSL2. Start with the prerequisite
 instructions for [macOS](docs/reference/installation.md#macos),

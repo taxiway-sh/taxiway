@@ -106,18 +106,25 @@ delete both.
 When the workspace phase runs again, Taxiway brings source updates into that
 local remote without discarding what the lab pushed: branches, tags, pull
 request refs and notes. One that the lab changed is kept, even if the source
-deletes it, with a warning when the source moves it differently. One that the lab
-deleted stays deleted, unless `--repo-ref` selects it. The source version stays
-available in the lab under `refs/taxiway/source/`, for example
-`git fetch origin refs/taxiway/source/heads/main`. A ref selected with
-`--repo-ref`, such as `pull/1/head`, follows the source in the same way. On a
-filesystem that ignores case, as on most Macs, refs whose names or folders
-differ only by case are not updated, and Taxiway names them in a warning.
+deletes it, with a warning when the source moves it differently. If the source
+already contains the lab's commits, a branch that the lab then moves back can
+follow the source again. One that the lab deleted stays deleted, unless
+`--repo-ref` selects it. The source version stays available in the lab under
+`refs/taxiway/source/`, for example
+`git fetch origin refs/taxiway/source/heads/main`.
+
+`refs/taxiway/` is reserved for Taxiway: refs of the source under that name are
+not brought in. A ref selected with `--repo-ref`, such as `pull/1/head`, follows
+the source in the same way, but its branch in the lab stays if the source deletes
+the pull request. On a filesystem that ignores case, as on most Macs, refs whose
+names or folders differ only by case are not updated, and Taxiway names them in a
+warning.
 
 In a lab created with v0.4.0 or earlier, Taxiway cannot tell which branches the
 lab changed. It then only adds newer source commits to existing branches, and
-deletes none. To follow the source fully, save the lab's work elsewhere, then
-delete the lab with `taxiway rm` and create it again.
+deletes none; a branch that the lab had deleted comes back once. To follow
+the source fully, save the lab's work elsewhere, then delete the lab with
+`taxiway rm` and create it again.
 
 Useful options:
 

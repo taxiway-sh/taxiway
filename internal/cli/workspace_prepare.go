@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
 	"github.com/taxiway-sh/taxiway/internal/driver"
@@ -261,7 +263,10 @@ if [ -d "$2/objects" ]; then echo taxiway-mirror=present; else echo taxiway-mirr
 	if anyRef == "" {
 		// Git makes no bundle of an empty repository. An existing mirror stays as it is.
 		if hasMirror {
-			return nil
+			return followRequestedWorkspaceRef(labGit(mirror), "", nil, ref.Workspace.Ref, requestedErr)
+		}
+		if requestedErr != nil {
+			return missingWorkspaceRef(requestedErr)
 		}
 		if err := git(mirror, "init", "--quiet", "--bare"); err != nil {
 			return err
@@ -407,7 +412,7 @@ func followRequestedWorkspaceRef(git workspaceLabGit, staged string, sourceRefs 
 				return nil
 			}
 		}
-		return fmt.Errorf("fetch the requested ref from the source: %w", requestedErr)
+		return missingWorkspaceRef(requestedErr)
 	}
 	requestedSourceRef := workspaceRequestedSourceRefs + strings.TrimPrefix(target, "refs/")
 	requestedAppliedRef := workspaceRequestedAppliedRefs + strings.TrimPrefix(target, "refs/")
@@ -418,6 +423,10 @@ func followRequestedWorkspaceRef(git workspaceLabGit, staged string, sourceRefs 
 		return err
 	}
 	return restoreWorkspaceRef(git, refs, target, requestedSourceRef, requestedAppliedRef)
+}
+
+func missingWorkspaceRef(err error) error {
+	return fmt.Errorf("fetch the requested ref from the source: %w", err)
 }
 
 // recordClonedWorkspaceRefs notes the refs that Taxiway gives a new mirror.
@@ -454,20 +463,20 @@ func syncWorkspaceMirror(git workspaceLabGit, staged string, sourceRefs map[stri
 	if err != nil {
 		return nil, err
 	}
-	fetch := []string{"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--prune", staged,
-		"+refs/*:" + workspaceSourceRefs + "*", "^" + workspaceOwnRefs + "*"}
+	// On the command's input: skipped names have no limit in number.
+	refspecs := []string{"+refs/*:" + workspaceSourceRefs + "*", "^" + workspaceOwnRefs + "*"}
 	var skipped []string
 	for name := range ambiguous {
 		if sourceRefs["refs/"+name] != "" {
 			skipped = append(skipped, strconv.Quote("refs/"+name))
-			fetch = append(fetch, "^refs/"+name)
+			refspecs = append(refspecs, "^refs/"+name)
 		}
 	}
 	if len(skipped) > 0 {
 		sort.Strings(skipped)
 		fmt.Fprintf(os.Stderr, "WARN: not updated from the source, because this filesystem confuses names that differ only by case: %s\n", strings.Join(skipped, ", "))
 	}
-	if _, err := git("", fetch...); err != nil {
+	if _, err := git(strings.Join(refspecs, "\n")+"\n", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--prune", "--stdin", staged); err != nil {
 		return nil, err
 	}
 	if refs, err = workspaceRefs(git); err != nil {
@@ -576,23 +585,39 @@ func followWorkspaceSource(git workspaceLabGit, refs map[string]string, blocked 
 	if lab == "" || source == applied {
 		return "", nil
 	}
-	contained := false
+	follow := false
 	if strings.HasPrefix(ref, "refs/heads/") || strings.HasPrefix(ref, "refs/pull/") || strings.HasPrefix(ref, "refs/notes/") {
 		ahead, err := workspaceIsAncestor(git, source, lab)
 		if err != nil || ahead {
 			return "", err
 		}
-		if contained, err = workspaceIsAncestor(git, lab, source); err != nil {
+		if follow, err = workspaceIsAncestor(git, lab, source); err != nil {
 			return "", err
 		}
+		// The lab moved the ref back: following would return what it dropped.
+		if follow && applied != "" {
+			rewound, err := workspaceIsAncestor(git, lab, applied)
+			if err != nil {
+				return "", err
+			}
+			follow = !rewound
+		}
 	}
-	if !contained {
-		fmt.Fprintf(os.Stderr, "WARN: did not update the lab's %q, because it differs from the source; to get the source version in the lab: git fetch origin %q\n", ref, sourceRef)
+	if !follow {
+		fmt.Fprintf(os.Stderr, "WARN: did not update the lab's %q, because it differs from the source; %s\n", ref, sourceVersionHint(sourceRef))
 		return "", nil
 	}
 	// The applied value stays behind, so the ref still counts as the lab's.
 	refs[ref] = source
 	return setWorkspaceRef(ref, source, lab), nil
+}
+
+// sourceVersionHint gives a command only if the terminal can show the ref as it is.
+func sourceVersionHint(sourceRef string) string {
+	if strings.ContainsFunc(sourceRef, func(r rune) bool { return r == utf8.RuneError || !unicode.IsPrint(r) }) {
+		return fmt.Sprintf("the source version is %q", sourceRef)
+	}
+	return "to get the source version in the lab: git fetch origin " + shellQuote(sourceRef)
 }
 
 // isWorkspaceSharedRef reports whether the lab and the source share this ref:
@@ -754,12 +779,21 @@ func runWorkspaceGitCommand(ctx context.Context, dir, repo string, args ...strin
 }
 
 // labOutput keeps what a lab prints, which the lab chooses, up to a limit.
-type labOutput struct{ strings.Builder }
+type labOutput struct {
+	strings.Builder
+	limit int
+}
+
+var (
+	labOutputLimit = 16 << 20
+	// A mirror lists each source ref three times, about 220 bytes in all, and
+	// large projects have hundreds of thousands of pull requests.
+	labRefsOutputLimit = 128 << 20
+)
 
 func (o *labOutput) Write(p []byte) (int, error) {
-	const limit = 16 << 20
-	if o.Len()+len(p) > limit {
-		return 0, fmt.Errorf("the lab printed more than %d bytes", limit)
+	if o.Len()+len(p) > o.limit {
+		return 0, fmt.Errorf("the lab printed more than %d bytes", o.limit)
 	}
 	return o.Builder.Write(p)
 }
@@ -773,7 +807,10 @@ func runInWorkspaceLabCommand(ctx context.Context, state *RootState, ref config.
 	if argv[0] == "sh" { // Leave out the text of a script: the reason comes after it.
 		command = append([]string{"script"}, argv[4:]...)
 	}
-	var stdout, stderr labOutput
+	stdout, stderr := labOutput{limit: labOutputLimit}, labOutput{limit: labOutputLimit}
+	if slices.Contains(argv, "for-each-ref") {
+		stdout.limit = labRefsOutputLimit
+	}
 	req := driver.ExecRequest{Workdir: "/lab", Argv: argv, Stdout: &stdout, Stderr: &stderr}
 	if stdin != "" {
 		req.Stdin = strings.NewReader(stdin)

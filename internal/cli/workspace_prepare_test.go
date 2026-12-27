@@ -239,7 +239,7 @@ func TestWorkspaceMirrorFollowsTheSource(t *testing.T) {
 	}
 	require.Equal(t, "refs/heads/main", gitOutput(t, r.source, "--git-dir="+r.mirror, "symbolic-ref", "HEAD"))
 	require.NotContains(t, gitOutput(t, r.source, "--git-dir="+r.mirror, "config", "--list", "--local"), r.source,
-		"the source address stays on the host")
+		"the mirror does not record the source address")
 	info, err := os.Stat(filepath.Dir(r.host))
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o700), info.Mode().Perm())
@@ -544,6 +544,49 @@ func TestWorkspaceRefreshFastForwardsALabBranchMergedInTheSource(t *testing.T) {
 	r.prepare(t)
 
 	require.Equal(t, merged, r.mirrorRef(t, "refs/heads/main"))
+}
+
+func TestWorkspaceRefreshKeepsABranchTheLabMovedBack(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	kept := gitOutput(t, r.source, "rev-parse", "HEAD")
+	dropped := commitFile(t, r.source, "to-drop")
+	r.prepare(t)
+	require.Equal(t, dropped, r.mirrorRef(t, "refs/heads/main"))
+	gitOutput(t, r.agent, "push", "-q", "--force", "origin", kept+":refs/heads/main")
+	updated := commitFile(t, r.source, "source-work")
+
+	warnings := captureProxyNetworkWarnings(t, func() { r.prepare(t) })
+
+	require.Equal(t, kept, r.mirrorRef(t, "refs/heads/main"))
+	require.Equal(t, updated, r.mirrorRef(t, "refs/taxiway/source/heads/main"))
+	require.Contains(t, warnings, "git fetch origin 'refs/taxiway/source/heads/main'")
+}
+
+func TestSourceVersionHintIsSafeToPrintAndRun(t *testing.T) {
+	require.Equal(t, `to get the source version in the lab: git fetch origin 'refs/heads/$(é)'`, sourceVersionHint("refs/heads/$(é)"))
+	require.Equal(t, `to get the source version in the lab: git fetch origin 'refs/heads/it'\''s'`, sourceVersionHint("refs/heads/it's"))
+	for ref, want := range map[string]string{
+		"refs/heads/a\u009bb": `the source version is "refs/heads/a\u009bb"`,
+		"refs/heads/a\x9bb":   `the source version is "refs/heads/a\x9bb"`,
+	} {
+		require.Equal(t, want, sourceVersionHint(ref))
+	}
+}
+
+func TestWorkspaceRefreshListsManyRefs(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	for i := range 20 {
+		gitOutput(t, r.source, "branch", fmt.Sprintf("branch-%02d", i))
+	}
+	output, refs := labOutputLimit, labRefsOutputLimit
+	t.Cleanup(func() { labOutputLimit, labRefsOutputLimit = output, refs })
+	labOutputLimit = 1024
+	r.prepare(t)
+	require.NotEmpty(t, r.mirrorRef(t, "refs/heads/branch-19"))
+	r.prepare(t)
+
+	labRefsOutputLimit = 1024
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "printed more than 1024 bytes")
 }
 
 func TestWorkspaceRefreshBringsSourceUpdates(t *testing.T) {
@@ -1015,6 +1058,16 @@ func TestWorkspaceRefThatTheSourceDoesNotHave(t *testing.T) {
 	require.NoError(t, os.RemoveAll(r.mirror))
 	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "fetch the requested ref")
 	require.NoDirExists(t, r.mirror)
+}
+
+func TestWorkspaceRefOfAnEmptySource(t *testing.T) {
+	r := newWorkspaceRemotes(t, "nowhere")
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "fetch the requested ref")
+	require.NoDirExists(t, r.mirror)
+	r.ref.Workspace.Ref = ""
+	r.prepare(t)
+	r.ref.Workspace.Ref = "nowhere"
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "fetch the requested ref")
 }
 
 func TestWorkspaceHostCopyKeepsNamesTheFilesystemConfuses(t *testing.T) {

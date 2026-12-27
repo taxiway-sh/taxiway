@@ -1609,10 +1609,14 @@ func refreshE2EMirrorWithHook(t *testing.T, state *RootState, id string) (hostMa
 	const marker = "/tmp/taxiway-e2e-mirror-hook"
 	hostDir := t.TempDir() // Does not exist in the lab.
 	t.Cleanup(func() {
-		runE2EMirrorScript(t, state, id, `rm -f "$1/hooks/reference-transaction" "$2"; git --git-dir="$1" update-ref -d refs/heads/taxiway-e2e-gone`, marker)
+		runE2EMirrorScript(t, state, id, `rm -f "$1/hooks/reference-transaction" "$2"; git --git-dir="$1" update-ref -d refs/heads/taxiway-e2e-kept`, marker)
 	})
-	// The refresh deletes this branch, so it changes at least one ref.
-	runE2EMirrorScript(t, state, id, `git --git-dir="$1" update-ref refs/heads/taxiway-e2e-gone HEAD
+	// The refresh brings back the source's version of a ref, so it changes at least
+	// one, and keeps the lab's own branch.
+	kept := runE2EMirrorScript(t, state, id, `git --git-dir="$1" update-ref refs/heads/taxiway-e2e-kept HEAD
+git --git-dir="$1" rev-parse refs/heads/taxiway-e2e-kept
+source="$(git --git-dir="$1" for-each-ref --count=1 --format='%(refname)' refs/taxiway/source/)"
+git --git-dir="$1" update-ref -d "$source"
 mkdir -p "$1/hooks"
 printf '#!/bin/sh\ntouch %s\n[ ! -d "%s" ] || touch "%s/marker"\n' "$2" "$3" "$3" > "$1/hooks/reference-transaction"
 chmod +x "$1/hooks/reference-transaction"`, marker, hostDir)
@@ -1620,6 +1624,7 @@ chmod +x "$1/hooks/reference-transaction"`, marker, hostDir)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	require.NoError(t, prepareWorkspaceRepository(ctx, state, &ref))
+	require.Equal(t, kept, runE2EMirrorScript(t, state, id, `git --git-dir="$1" rev-parse --verify refs/heads/taxiway-e2e-kept`))
 	seen := runE2EMirrorScript(t, state, id, `if [ -e "$2" ]; then echo yes; else echo no; fi`, marker)
 	return filepath.Join(hostDir, "marker"), seen == "yes"
 }
