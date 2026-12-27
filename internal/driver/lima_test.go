@@ -493,14 +493,14 @@ exit 7
 	require.Less(t, len(err.Error()), 17*1024)
 }
 
-// The lines are those of Lima 2.2.0 and 2.3.2 when its output is not a terminal.
+// The lines are those of Lima 2.1.1 and 2.3.2 when its output is not a terminal.
 func TestLimaStartFailureNamesThePendingStage(t *testing.T) {
 	for name, tc := range map[string]struct{ output, stage string }{
 		"before 2.3": {
-			`time="2026-12-27T02:00:00+01:00" level=info msg="Waiting for the essential requirement 1 of 3: \"ssh\""
-time="2026-12-27T02:00:05+01:00" level=info msg="The essential requirement 1 of 3 is satisfied"
-time="2026-12-27T02:00:05+01:00" level=info msg="Waiting for the essential requirement 2 of 3: \"user session is ready for ssh\""
-`, `msg="Waiting for the essential requirement 2 of 3: \"user session is ready for ssh\""): `},
+			`time="2026-12-27T02:00:00+01:00" level=info msg="[hostagent] Waiting for the essential requirement 1 of 3: \"ssh\""
+time="2026-12-27T02:00:05+01:00" level=info msg="[hostagent] The essential requirement 1 of 3 is satisfied"
+time="2026-12-27T02:00:05+01:00" level=info msg="[hostagent] Waiting for the essential requirement 2 of 3: \"user session is ready for ssh\""
+`, `msg="[hostagent] Waiting for the essential requirement 2 of 3: \"user session is ready for ssh\""): `},
 		"since 2.3": {
 			`time="2026-12-27T02:00:00+01:00" level=info msg="( 1/7) 🕐 SSH connection (essential)"
 time="2026-12-27T02:00:05+01:00" level=info msg="( 1/7) ✅ SSH connection"

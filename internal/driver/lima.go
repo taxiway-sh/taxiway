@@ -168,7 +168,7 @@ func (o *limaStartupOutput) Write(p []byte) (int, error) {
 		if b == '\n' {
 			// Lima announces a pending stage as "Waiting for ..." before 2.3, then as
 			// "( 2/7) 🕐 ...". The marks of a stage that ended or failed are ignored:
-			// the stage then keeps its pending line.
+			// its pending line stays until the next stage starts.
 			if line := string(o.line); strings.Contains(line, "Waiting for") || strings.Contains(line, "🕐") {
 				o.stage = line
 			}
