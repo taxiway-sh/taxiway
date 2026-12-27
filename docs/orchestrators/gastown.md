@@ -106,19 +106,10 @@ mail. Without `--yes`, the command lists the Git work it would delete and stops.
 > they run, creating the new HQ may fail, and the old one is then already gone.
 > The new HQ also has no rig, so the command can fail when it starts the crew.
 
-To get a working lab again, restart it, which stops the old services, then run
-its run phases again:
-
-```bash
-taxiway down <lab>
-taxiway up <lab> --prepare-only
-taxiway up <lab> --from gateway --force
-```
-
-The last command creates the HQ if it is missing, adds the repository again and
-starts its crew. It replaces work that was pushed only to the lab's repository:
-fetch it before you delete the HQ. The list does not show this work, because Git
-counts it as pushed.
+Until this is fixed, prefer a new lab, and use one if the command failed. Before
+you delete the HQ or remove the lab, push your work to a remote outside the lab,
+or fetch it. That includes work pushed only to the lab's repository: the list does
+not show it, because Git counts it as pushed.
 
 ## Rig And Crew Name Sanitization
 

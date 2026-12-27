@@ -228,11 +228,60 @@ taxiway up <lab> --from start --force
 
 ## Recreate the City
 
-`taxiway start <lab> --force --yes` deletes `/lab/work/gc` and creates a new
-city: agent worktrees, sessions, tasks and city configuration are lost. The
-repository clone is outside the city and is kept. Without `--yes`, the command
-lists the work it would delete and stops. `taxiway up --force` keeps the city;
-`taxiway reset` deletes it along with the repository clone.
+In a lab made without `--repo`, `taxiway start <lab> --force --yes` deletes
+`/lab/work/gc` and creates a new city: agent worktrees, sessions, tasks and city
+configuration are lost. Tasks of repositories that you added by hand may be in
+the city too, and a repository with a task store may have to be added again by
+hand. Without `--yes`, the command lists the work it would delete and stops.
+
+In a lab made with `--repo`, `taxiway start --force` refuses to delete the city,
+even with `--yes`: depending on the Gas City release, the tasks of the repository
+are in the city, or a new city does not take them back. A plain
+`taxiway start <lab>` deletes no working city. Try it first when the first
+`taxiway up` stopped before it added the repository.
+
+`taxiway up --force` keeps the city; `taxiway reset` deletes it along with the
+repository clone.
+
+### Start Again with a Repository
+
+Save the tasks and your work, then create a new lab.
+
+> `taxiway rm` and `taxiway reset` delete the tasks, the repository clone and the
+> agent worktrees. Do not run them before you have saved what you need.
+
+1. Push the work of the repository and of the agent worktrees to a remote outside
+   the lab, or fetch it from the lab.
+2. Open a shell in the lab with its driver (see [Pause the City](#pause-the-city))
+   and export the tasks to a readable file:
+
+   ```bash
+   export PATH="$HOME/.local/bin:$PATH"
+   ```
+
+   ```bash
+   cd /lab/work/<repository> && bd export -o ~/repository-tasks.jsonl
+   ```
+
+   With Gas City 1.5.0, the tasks are in the `.beads` directory of the
+   repository, and this also works when the city is gone, for example after an
+   earlier `taxiway start --force` that failed. In a city made by Gas City 1.4.2,
+   the tasks are in the city: while it runs, export them with this command
+   instead:
+
+   ```bash
+   cd /lab/work/gc && gc bd --rig <repository> export -o ~/repository-tasks.jsonl
+   ```
+
+3. Copy the file out of the lab, from the host. On Docker:
+
+   ```bash
+   docker cp taxiway-<lab>:/home/taxiway/repository-tasks.jsonl .
+   ```
+
+   On Lima, use `limactl copy`.
+4. Check that the file holds your tasks, then create a new lab. It starts without
+   them: Taxiway does not put them back.
 
 ## Reset
 

@@ -28,13 +28,17 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | Command | Effect of `--force` |
 |---|---|
 | `up`, `prepare`, `run` | Run phases again even if they are done. The Gas Town HQ or Gas City city is kept |
-| `start` | Delete the Gas Town HQ or Gas City city and create it again. Claude Code and Codex labs ignore it |
+| `start` | Delete the Gas Town HQ or Gas City city and create it again. Refused for the city of a lab made with `--repo`. Claude Code and Codex labs ignore it |
 
 When there is an HQ or a city, `taxiway start --force` lists what it would
 delete, with the Git repositories that hold uncommitted or unpushed work, and
 stops. Files that Git ignores are not listed, and the list says when
 Taxiway cannot tell what is pushed. Add `--yes` to delete it. While the
 lab is running, `--dry-run` shows the same list.
+
+In a Gas City lab made with `--repo`, the command refuses even with `--yes`,
+because the tasks of the repository could be lost: see
+[Recreate the City](../orchestrators/gascity.md#recreate-the-city).
 
 ## Labs
 

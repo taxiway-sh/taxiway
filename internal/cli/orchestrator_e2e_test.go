@@ -60,14 +60,12 @@ type e2eOrchestratorExpectations struct {
 	resetStopLabel string
 	// assertServicesStopped observes that reset stopped the adapter's services.
 	assertServicesStopped func(*testing.T, *RootState, string)
-	// reinitializeDir is the directory start --force deletes and creates again;
-	// empty when the orchestrator ignores --force.
+	// reinitializeDir is the directory start --force asks to delete; empty when
+	// the orchestrator ignores --force.
 	reinitializeDir string
-	// reinitializeMarker is a file of that directory once it is initialized.
-	reinitializeMarker string
-	// confirmedForceFails means that a confirmed start --force may not create the
-	// directory again, because the services of the former one still run.
-	confirmedForceFails bool
+	// refusesForce means that start --force never deletes that directory in a lab
+	// with a repository, even with --yes.
+	refusesForce bool
 }
 
 type e2eFixtureWorkspace struct {
@@ -100,8 +98,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceTrustedBeforeStart: false, assertSessions: assertE2EGastownSessions,
 			checkHandoff: runE2EGastownHandoff, readinessActions: runE2EGastownReadinessActions,
 			resetStopLabel:  "Stopping Gas Town services when present",
-			reinitializeDir: "/lab/work/gt", reinitializeMarker: ".taxiway-hq-initialized",
-			confirmedForceFails: true,
+			reinitializeDir: "/lab/work/gt",
 		}
 	case "gascity":
 		return e2eOrchestratorExpectations{
@@ -114,7 +111,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			resetStopLabel:        "Stopping the Gas City city, supervisor and nudge pollers when present",
 			assertServicesStopped: assertE2EGascityStopped,
 			reinitializeDir:       e2eGascityCityDir,
-			reinitializeMarker:    "city.toml",
+			refusesForce:          true,
 		}
 	default:
 		t.Fatalf("unsupported E2E orchestrator %q", orch)
@@ -288,8 +285,9 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 	})
 }
 
-// runE2EStartForceActions checks that start --force deletes the HQ or city only
-// when it is confirmed, and that a Gas City lab works again afterwards.
+// runE2EStartForceActions checks that start --force keeps the HQ or city without
+// --yes, and the Gas City city with it too. No step confirms the deletion of the
+// Gas Town HQ: it can fail, because the services of the former HQ still run.
 func runE2EStartForceActions(t *testing.T, root *cobra.Command, tb *dockerTestBuf, state *RootState, id, lab, orch string) {
 	t.Helper()
 	expectations := e2eExpectations(t, orch)
@@ -315,6 +313,10 @@ func runE2EStartForceActions(t *testing.T, root *cobra.Command, tb *dockerTestBu
 	runE2EStep(t, "taxiway:start[--force,--dry-run]", func(t *testing.T) {
 		output := runE2EDryRunCommand(t, root, tb, state, false, "start", lab, "--force")
 		runE2EAssert(t, "assert:loss-listed", func(t *testing.T) {
+			if expectations.refusesForce {
+				require.Contains(t, output, "--force is refused here, even with --yes")
+				return
+			}
 			require.Contains(t, output, "--force deletes the ")
 			require.Contains(t, output, " at "+expectations.reinitializeDir+": ")
 			require.Contains(t, output, unpushed+": uncommitted files: 1, commits not pushed: 1, stashes: 0")
@@ -322,27 +324,18 @@ func runE2EStartForceActions(t *testing.T, root *cobra.Command, tb *dockerTestBu
 		})
 	})
 
-	runE2EStep(t, "taxiway:start[--force][confirmation-required]", func(t *testing.T) {
-		_, _, err := execDockerRoot(t, root, tb, "start", lab, "--force")
+	assertRefused := func(t *testing.T, args ...string) {
+		t.Helper()
+		_, _, err := execDockerRoot(t, root, tb, append([]string{"start", lab}, args...)...)
 		require.ErrorContains(t, err, "script exited with code 1")
 		runE2EAssert(t, "assert:workspace-preserved", func(t *testing.T) { assertKept(t) })
 		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) { assertE2EShellCheck(t, root, tb, lab, orch) })
 		assertE2EStartedAgents(t, state, id, orch)
-	})
-
-	if expectations.confirmedForceFails {
-		return
 	}
-	runE2EStep(t, "taxiway:start[--force,--yes]", func(t *testing.T) {
-		runE2ECommand(t, root, tb, "start", lab, "--force", "--yes")
-		runE2EAssert(t, "assert:directory-created-again", func(t *testing.T) {
-			dir := expectations.reinitializeDir
-			runScript(t, "test -f '"+dir+"/"+expectations.reinitializeMarker+"' && test ! -e '"+unpushed+"'")
-		})
-		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) { assertE2EShellCheck(t, root, tb, lab, orch) })
-		runE2EAssert(t, expectations.workspaceAssertion, func(t *testing.T) { assertE2EFixtureWorkspace(t, state, id, orch) })
-		assertE2EStartedAgents(t, state, id, orch)
-	})
+	runE2EStep(t, "taxiway:start[--force][refused]", func(t *testing.T) { assertRefused(t, "--force") })
+	if expectations.refusesForce {
+		runE2EStep(t, "taxiway:start[--force,--yes][refused]", func(t *testing.T) { assertRefused(t, "--force", "--yes") })
+	}
 }
 
 type e2eDryRunLabels struct {
