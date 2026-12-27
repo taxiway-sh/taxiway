@@ -110,6 +110,16 @@ refresh that observation in the lab's `agent-versions.json` state; the requested
 version remains in its saved settings. Verification fails if the executable on
 the launch PATH differs from an exact pin.
 
+## Reset
+
+`taxiway reset` closes the Claude Code session, and `taxiway up` starts it again. It also
+ends the sessions that you sent to the background with `←`, `/bg` or `claude --bg`, and
+what they were running. If something cannot be stopped, the reset fails before it clears
+the workspace.
+
+A command that the agent was running in its own session, such as a development server,
+may go on after `reset`; `taxiway down` then `taxiway up` ends it.
+
 ## Autonomous permissions
 
 Claude Code runs with `--dangerously-skip-permissions` inside the guest.
