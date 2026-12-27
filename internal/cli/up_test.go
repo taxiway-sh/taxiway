@@ -713,7 +713,7 @@ func TestUp_HelpDescribesAuthAndAvoidsDuplicateTypeDefault(t *testing.T) {
 	require.Contains(t, out, "--skip-gateway")
 	require.Contains(t, out, "By default, taxiway up runs prepare then run.")
 	require.Contains(t, out, "--type <orch>   required when creating a new lab (defaults to claude-code)")
-	require.Contains(t, out, "ignored when resuming — type is read from ref.json instead")
+	require.Contains(t, out, "an existing lab keeps its driver and type; another one is refused")
 	require.Contains(t, out, "--prepare-only")
 	require.Contains(t, out, "--skip-auth-check")
 	require.Contains(t, out, "skip declared agent authentication checks before start")
@@ -1653,21 +1653,27 @@ func TestCreate_KeepsWhatIsSavedForARemovedLab(t *testing.T) {
 // that it exists.
 func TestChoicesAreSavedForALabOnAnotherDriver(t *testing.T) {
 	const repo = "https://github.com/org/proj"
-	budget := &config.OrchestratorProfile{Name: "budget"}
+	// The test orchestrator codex has no start.sh, so that run needs no exec.
+	saved := config.LabRef{Lab: "gastown", Orch: "codex", Driver: "docker"}
+	withRepo, withProfile := saved, saved
+	withRepo.Workspace = &config.Workspace{Repo: repo}
+	withProfile.OrchestratorProfile = &config.OrchestratorProfile{Name: "budget"}
 	for _, tc := range []struct {
-		args    []string
-		repo    string
-		profile *config.OrchestratorProfile
+		args []string
+		want config.LabRef
 	}{
-		{[]string{"up", "gastown", "--prepare-only", "--repo", repo}, repo, nil},
-		{[]string{"up", "gastown", "--prepare-only", "--profile", "budget"}, "", budget},
-		{[]string{"prepare", "gastown", "--profile", "budget"}, "", budget},
+		{[]string{"up", "gastown", "--prepare-only", "--repo", repo}, withRepo},
+		{[]string{"up", "gastown", "--prepare-only", "--profile", "budget"}, withProfile},
+		{[]string{"prepare", "gastown", "--profile", "budget"}, withProfile},
+		{[]string{"run", "gastown", "--profile", "budget", "--skip-gateway", "--skip-auth-check"}, withProfile},
+		{[]string{"up", "gastown", "--prepare-only", "--repo", repo, "--dry-run"}, saved},
+		{[]string{"prepare", "gastown", "--profile", "budget", "--dry-run"}, saved},
 	} {
 		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
 			root, state, mock, stdout, stderr := buildUpTestRoot(t)
-			addOrchestratorProfile(t, state, "gastown", "budget", map[string]string{"settings/config.json": "{}"})
+			addOrchestratorProfile(t, state, "codex", "budget", map[string]string{"settings/config.json": "{}"})
 			id := idName("gastown")
-			require.NoError(t, mock.WriteLabRef(testCtx(t), id, config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "docker"}))
+			require.NoError(t, mock.WriteLabRef(testCtx(t), id, saved))
 			markPrepareCompleted(t, state.Flags.StateDir, id)
 			installFakeDockerForStoppedLab(t)
 			absent := false
@@ -1678,14 +1684,7 @@ func TestChoicesAreSavedForALabOnAnotherDriver(t *testing.T) {
 			require.NoError(t, err)
 			got, _, err := mock.ReadLabRef(testCtx(t), id)
 			require.NoError(t, err)
-			require.Equal(t, "docker", got.Driver)
-			require.Equal(t, tc.profile, got.OrchestratorProfile)
-			if tc.repo == "" {
-				require.Nil(t, got.Workspace)
-			} else {
-				require.NotNil(t, got.Workspace)
-				require.Equal(t, tc.repo, got.Workspace.Repo)
-			}
+			require.Equal(t, tc.want, got)
 		})
 	}
 }
@@ -1694,10 +1693,15 @@ func TestPrepare_KeepsTheTypeOfAnExistingLab(t *testing.T) {
 	root, _, mock, stdout, stderr := buildUpTestRoot(t)
 	_, _, err := execUpRoot(t, root, stdout, stderr, "create", "mylab", "--type", "gastown")
 	require.NoError(t, err)
+	mock.ExecEnvLog = nil
 
 	_, _, err = execUpRoot(t, root, stdout, stderr, "prepare", "mylab")
 
 	require.NoError(t, err)
+	require.NotEmpty(t, mock.ExecEnvLog)
+	for _, env := range mock.ExecEnvLog {
+		require.Equal(t, "gastown", env["TAXIWAY_ORCH"])
+	}
 	got, _, err := mock.ReadLabRef(testCtx(t), idName("mylab"))
 	require.NoError(t, err)
 	require.Equal(t, "gastown", got.Orch)
