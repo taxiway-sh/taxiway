@@ -45,3 +45,17 @@ gastown_wait_for_hq_processes() {
         sleep 1
     done
 }
+
+# gastown_wait_for_free_port waits for the Dolt server of a stopped HQ to leave
+# its port: gt install refuses to run otherwise.
+gastown_wait_for_free_port() {
+    local port="${GT_DOLT_PORT:-3307}"
+    local deadline=$((SECONDS + ${TAXIWAY_GASTOWN_PORT_TIMEOUT_SECONDS:-15}))
+    while (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; do
+        if (( SECONDS >= deadline )); then
+            echo "ERROR: port $port is still in use" >&2
+            return 1
+        fi
+        sleep 1
+    done
+}

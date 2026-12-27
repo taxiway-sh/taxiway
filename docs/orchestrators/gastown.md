@@ -102,13 +102,20 @@ Every rig is lost with its clones, crews and worktrees, and so are all tasks and
 mail. Without `--yes`, the command lists the Git work it would delete and stops.
 `taxiway up --force` keeps the HQ.
 
-> **Known defect:** the command does not stop the services of the HQ first. While
-> they run, creating the new HQ may fail, and the old one is then already gone.
+The command stops the services of the HQ first. If something still works in the HQ
+or its database port stays in use, it fails and deletes nothing; `taxiway up <lab>
+--from start --force` then starts the services again.
 
-The new HQ has no rig, so the command can also fail on a lab with a repository.
-`taxiway workspace <lab>` adds the repository again, and replaces work that was
-pushed only to the lab's repository: fetch it before you delete the HQ. The list
-does not show this work, because Git counts it as pushed.
+The new HQ has no rig. With a repository, add it back and start its crew:
+
+```bash
+taxiway workspace <lab>
+taxiway start <lab>
+```
+
+This replaces work that was pushed only to the lab's repository: fetch it before
+you delete the HQ. The list does not show this work, because Git counts it as
+pushed.
 
 ## Rig And Crew Name Sanitization
 

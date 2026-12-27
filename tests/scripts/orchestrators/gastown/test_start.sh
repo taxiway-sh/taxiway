@@ -119,6 +119,9 @@ case "${1:-}" in
   doctor)
     exit 0
     ;;
+  down)
+    exit "${GT_DOWN_STATUS:-0}"
+    ;;
   install)
     mkdir -p "$2/mayor"
     exit 0
@@ -126,6 +129,9 @@ case "${1:-}" in
 esac
 EOF
   chmod +x "$fake_bin/gt"
+
+  printf '#!/usr/bin/env bash\nshift\nexec "$@"\n' > "$fake_bin/timeout"
+  chmod +x "$fake_bin/timeout"
 
   cat > "$fake_bin/tmux" <<'EOF'
 #!/usr/bin/env bash
@@ -244,6 +250,9 @@ echo "=== gastown start --force deletes the HQ only when confirmed ==="
 force_hq="$tmp/force-hq"
 mkdir -p "$force_hq/demo_rig/crew/demo_crew" "$force_hq/mayor"
 touch "$force_hq/.taxiway-hq-initialized"
+# A port of this test: the host may run its own server on the default one.
+force_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+mkdir -p "$tmp/force-proc"
 git init -q "$force_hq/demo_rig/crew/demo_crew"
 # Lines left in the lab's env file must not ask for the deletion or confirm it.
 force_home="$tmp/force-home"
@@ -259,8 +268,8 @@ run_force() {
   GT_DAEMON_LOGS_OUTPUT="Heartbeat complete (#1)" \
   TAXIWAY_HQ_DIR="$force_hq" TAXIWAY_LAB=demo TAXIWAY_LITELLM_API_KEY="test-key" \
   TAXIWAY_SET_MODEL="test-selected-claude-model" TAXIWAY_FORCE=true \
-  TAXIWAY_RIG_NAME=demo_rig TAXIWAY_CREW_NAME=demo_crew \
-  "$@" bash "$START_SH" 2>&1
+  TAXIWAY_RIG_NAME=demo_rig TAXIWAY_CREW_NAME=demo_crew GT_DOLT_PORT="$force_port" \
+  GASTOWN_PROC_DIR="$tmp/force-proc" "$@" bash "$START_SH" 2>&1
 }
 
 force_output="$(run_force env TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false)"
@@ -296,13 +305,57 @@ _assert_contains "the plan of a confirmed command announces the new HQ" "$force_
 force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_RIG_NAME=)"
 _assert_not_contains "a lab without a repository has no such work" "$force_output" "pushed only to the lab's repository"
 
+# _expect_kept <name> <message> <env...>: the confirmed command fails and the HQ
+# is where it was, with its content.
+_expect_kept() {
+  local name="$1" message="$2" status
+  shift 2
+  : > "$tmp/force-gt.log"
+  set +e
+  force_output="$(run_force env TAXIWAY_FORCE_CONFIRMED=true "$@")"
+  status=$?
+  set -e
+  if [[ "$status" != 0 && -f "$force_hq/demo_rig/crew/demo_crew/unsaved.txt" && -f "$force_hq/.taxiway-hq-initialized" ]]; then
+    _pass "$name"
+  else
+    _fail "$name" "status $status" "$force_output"
+  fi
+  _assert_contains "$name: says why" "$force_output" "$message"
+  _assert_contains "$name: says how to start the HQ again" "$force_output" "taxiway up demo --from start --force"
+  _assert_not_contains "$name: installs nothing" "$(cat "$tmp/force-gt.log")" "gt install"
+}
+
+_expect_kept "keeps the HQ when its services do not stop" "could not stop the Gas Town services" GT_DOWN_STATUS=1
+
+mkdir -p "$tmp/force-proc/7"
+echo claude > "$tmp/force-proc/7/comm"
+ln -s "$force_hq/demo_rig" "$tmp/force-proc/7/cwd"
+_expect_kept "keeps the HQ while a process works in it" "7 claude ($force_hq/demo_rig)" TAXIWAY_GASTOWN_STOP_TIMEOUT_SECONDS=0
+rm -rf "$tmp/force-proc/7"
+
+python3 -c 'import socket, sys, time
+s = socket.socket()
+s.bind(("127.0.0.1", int(sys.argv[1])))
+s.listen()
+open(sys.argv[2], "w").close()
+time.sleep(60)' "$force_port" "$tmp/listening" &
+listener=$!
+while [[ ! -e "$tmp/listening" ]] && kill -0 "$listener" 2>/dev/null; do sleep 0.1; done
+_expect_kept "keeps the HQ when its database port is still in use" "port $force_port is still in use" TAXIWAY_GASTOWN_PORT_TIMEOUT_SECONDS=0
+kill "$listener"
+wait "$listener" 2>/dev/null || true
+
+: > "$tmp/force-gt.log"
 force_output="$(run_force env TAXIWAY_FORCE_CONFIRMED=true)"
+_assert_order "stops the services before creating the new HQ" "$(cat "$tmp/force-gt.log")" "gt down --all --polecats" "gt install"
 if [[ ! -e "$force_hq/demo_rig" ]]; then
   _pass "deletes the HQ with --yes"
 else
   _fail "deletes the HQ with --yes" "$force_output"
 fi
 _assert_contains "creates the HQ again" "$(cat "$tmp/force-gt.log")" "gt install $force_hq --git"
+_assert_not_contains "does not start a crew on the missing rig" "$(cat "$tmp/force-gt.log")" "gt crew start"
+_assert_contains "says how to add the repository back" "$force_output" "taxiway workspace demo"
 
 echo "=== gastown start logs daemon output when gt up fails ==="
 

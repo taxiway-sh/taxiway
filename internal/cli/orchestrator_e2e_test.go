@@ -65,9 +65,9 @@ type e2eOrchestratorExpectations struct {
 	reinitializeDir string
 	// reinitializeMarker is a file of that directory once it is initialized.
 	reinitializeMarker string
-	// confirmedForceFails means that a confirmed start --force may not create the
-	// directory again, because the services of the former one still run.
-	confirmedForceFails bool
+	// reinitializeDropsRepository means that the workspace phase must add the
+	// repository again after start --force.
+	reinitializeDropsRepository bool
 }
 
 type e2eFixtureWorkspace struct {
@@ -101,7 +101,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			checkHandoff: runE2EGastownHandoff, readinessActions: runE2EGastownReadinessActions,
 			resetStopLabel:  "Stopping Gas Town services when present",
 			reinitializeDir: "/lab/work/gt", reinitializeMarker: ".taxiway-hq-initialized",
-			confirmedForceFails: true,
+			reinitializeDropsRepository: true,
 		}
 	case "gascity":
 		return e2eOrchestratorExpectations{
@@ -289,7 +289,7 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 }
 
 // runE2EStartForceActions checks that start --force deletes the HQ or city only
-// when it is confirmed, and that a Gas City lab works again afterwards.
+// when it is confirmed, and that the lab works again afterwards.
 func runE2EStartForceActions(t *testing.T, root *cobra.Command, tb *dockerTestBuf, state *RootState, id, lab, orch string) {
 	t.Helper()
 	expectations := e2eExpectations(t, orch)
@@ -330,9 +330,6 @@ func runE2EStartForceActions(t *testing.T, root *cobra.Command, tb *dockerTestBu
 		assertE2EStartedAgents(t, state, id, orch)
 	})
 
-	if expectations.confirmedForceFails {
-		return
-	}
 	runE2EStep(t, "taxiway:start[--force,--yes]", func(t *testing.T) {
 		runE2ECommand(t, root, tb, "start", lab, "--force", "--yes")
 		runE2EAssert(t, "assert:directory-created-again", func(t *testing.T) {
@@ -340,9 +337,23 @@ func runE2EStartForceActions(t *testing.T, root *cobra.Command, tb *dockerTestBu
 			runScript(t, "test -f '"+dir+"/"+expectations.reinitializeMarker+"' && test ! -e '"+unpushed+"'")
 		})
 		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) { assertE2EShellCheck(t, root, tb, lab, orch) })
-		runE2EAssert(t, expectations.workspaceAssertion, func(t *testing.T) { assertE2EFixtureWorkspace(t, state, id, orch) })
-		assertE2EStartedAgents(t, state, id, orch)
+		if !expectations.reinitializeDropsRepository {
+			runE2EAssert(t, expectations.workspaceAssertion, func(t *testing.T) { assertE2EFixtureWorkspace(t, state, id, orch) })
+			assertE2EStartedAgents(t, state, id, orch)
+		}
 	})
+
+	if expectations.reinitializeDropsRepository {
+		runE2EStep(t, e2eCommandStepAt("after-start-force", "workspace"), func(t *testing.T) {
+			runE2ECommand(t, root, tb, "workspace", lab)
+			runE2EAssert(t, expectations.workspaceAssertion, func(t *testing.T) { assertE2EFixtureWorkspace(t, state, id, orch) })
+		})
+		runE2EStep(t, e2eCommandStepAt("after-start-force", "start"), func(t *testing.T) {
+			runE2ECommand(t, root, tb, "start", lab)
+			runE2EAssert(t, expectations.workspaceAssertion, func(t *testing.T) { assertE2EFixtureWorkspace(t, state, id, orch) })
+			assertE2EStartedAgents(t, state, id, orch)
+		})
+	}
 }
 
 type e2eDryRunLabels struct {

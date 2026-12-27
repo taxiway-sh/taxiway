@@ -7,6 +7,8 @@ export PATH="$HOME/.local/bin:$PATH"
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 # shellcheck source=../../infra/workspace/reinitialize.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/workspace/reinitialize.sh"
+# shellcheck source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 log() { printf '\n\033[1;34m[gastown-start]\033[0m %s\n' "$*"; }
 
@@ -327,6 +329,21 @@ wait_for_gastown_daemon_heartbeat() {
     return 1
 }
 
+# stop_hq_before_deletion fails while something of the HQ still runs: it would
+# keep working in a deleted directory, and gt install refuses a port in use.
+stop_hq_before_deletion() {
+    echo "Stopping the services of the existing HQ at $HQ_DIR"
+    tmux kill-session -t "=gastown" 2>/dev/null || true
+    if ! gastown_stop_hq "$HQ_DIR"; then
+        echo "ERROR: could not stop the Gas Town services" >&2
+    elif gastown_wait_for_hq_processes "$HQ_DIR" && gastown_wait_for_free_port; then
+        return 0
+    fi
+    printf '       The HQ at %s was not deleted, but some of its services may be stopped.\n' "$HQ_DIR" >&2
+    printf '       To start them again: taxiway up %s --from start --force\n' "${TAXIWAY_LAB:-<lab>}" >&2
+    return 1
+}
+
 if [[ "$FORCE" == "true" ]]; then
     confirm_reinitialize
 fi
@@ -342,6 +359,7 @@ if [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
 else
     # Force: remove existing HQ
     if [[ "$FORCE" == "true" ]] && [[ -d "$HQ_DIR" ]]; then
+        stop_hq_before_deletion
         echo "Removing existing HQ at $HQ_DIR"
         rm -rf "$HQ_DIR"
     fi
@@ -363,7 +381,13 @@ cd "$HQ_DIR"
 rm -f "$HQ_DIR/.claude/settings.json"
 start_gastown
 if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
-    gt crew start --rig "$TAXIWAY_RIG_NAME"
+    if [[ -d "$HQ_DIR/$TAXIWAY_RIG_NAME" ]]; then
+        gt crew start --rig "$TAXIWAY_RIG_NAME"
+    else
+        # The HQ was recreated with --force, which does not add the rig back.
+        echo "The repository is not a rig of this HQ. $PUSHED_WORK_NOTICE"
+        printf 'To add it and start its crew:\n  taxiway workspace %s\n  taxiway start %s\n' "${TAXIWAY_LAB:-<lab>}" "${TAXIWAY_LAB:-<lab>}"
+    fi
 fi
 gt enable
 gt shell install
