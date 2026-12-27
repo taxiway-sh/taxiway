@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -44,6 +45,51 @@ func makeLabRef(lab, orchType string) (config.LabRef, error) {
 		return config.LabRef{}, fmt.Errorf("invalid --type value: %w", err)
 	}
 	return config.LabRef{Lab: lab, Orch: orchType}, nil
+}
+
+// keepSavedLab replaces ref with what is saved for its lab, if anything, and
+// refuses another explicit driver or type. LAB_DRIVER is only a default for new
+// labs.
+func keepSavedLab(ctx context.Context, state *RootState, ref *config.LabRef, typeExplicit bool, errOut io.Writer) error {
+	saved, ok, err := state.Driver.ReadLabRef(ctx, idName(ref.Lab))
+	if err != nil {
+		return fmt.Errorf("read lab ref for %s: %w", ref.Lab, err)
+	}
+	if !ok {
+		return nil
+	}
+	if saved.Driver == "" {
+		return fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
+	}
+	if requested := state.Flags.DriverName; requested != "" && requested != saved.Driver {
+		fmt.Fprintf(errOut,
+			"⚠  Lab %q already exists with --driver=%s\n"+
+				"   Omit --driver to re-use it, or create another lab: taxiway up <new-lab> --driver %s\n"+
+				"   "+labDeletionWarning+"\n",
+			ref.Lab, saved.Driver, requested, ref.Lab,
+		)
+		return fmt.Errorf("lab %q already exists with driver %q (requested %q)", ref.Lab, saved.Driver, requested)
+	}
+	if saved.Orch == "" {
+		saved.Orch = ref.Orch
+	} else if typeExplicit && saved.Orch != ref.Orch {
+		return refuseOtherType(errOut, ref.Lab, saved.Orch, ref.Orch)
+	}
+	saved.Lab = ref.Lab
+	*ref = saved
+	return nil
+}
+
+// refuseOtherType says how to go on when a lab was made with another type.
+func refuseOtherType(errOut io.Writer, lab, saved, requested string) error {
+	fmt.Fprintf(errOut,
+		"⚠  Lab %q already exists with --type=%s\n"+
+			"   For another type, create another lab; this one stays as it is: taxiway up <new-lab> --type <type>\n"+
+			"   If its container or VM is still there, omit --type to re-use it.\n"+
+			"   "+labDeletionWarning+"\n",
+		lab, saved, lab,
+	)
+	return fmt.Errorf("lab %q already exists with orchestrator type %q (requested %q)", lab, saved, requested)
 }
 
 // loadLabRef reads the required LabRef sidecar for id.
