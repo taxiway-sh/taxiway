@@ -29,7 +29,8 @@ type Driver interface {
 	Create(ctx context.Context, id string, opts CreateOptions) error
 	Start(ctx context.Context, id string) error
 	Stop(ctx context.Context, id string) error
-	Delete(ctx context.Context, id string) error
+	// Delete removes the lab and, of the host's files, only the listed directories.
+	Delete(ctx context.Context, id string, dirs []config.LabDir) error
 	Status(ctx context.Context, id string) (Status, error)
 	List(ctx context.Context) ([]Status, error)
 

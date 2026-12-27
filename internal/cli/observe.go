@@ -1325,9 +1325,9 @@ directories first. In the lab state directory, it deletes only labs.`,
 type destroyScope struct {
 	labStateDir string
 	labs        []config.LabRef
-	labDirs     []string // directories of labStateDir that belong to labs
-	kept        []string // its other entries: --state-dir can name any directory
-	otherDirs   []string // proxy and observability
+	labDirs     []config.LabDir // directories of labStateDir that belong to labs
+	kept        []string        // its other entries: --state-dir can name any directory
+	otherDirs   []string        // proxy and observability
 }
 
 func planDestroy(labStateDir string, otherDirs ...string) (destroyScope, error) {
@@ -1356,7 +1356,11 @@ func planDestroy(labStateDir string, otherDirs ...string) (destroyScope, error) 
 		name := entry.Name()
 		switch {
 		case entry.IsDir() && isLabStateDir(labStateDir, name, labs):
-			scope.labDirs = append(scope.labDirs, name)
+			dir, err := config.ListLabDir(labStateDir, name, true)
+			if err != nil {
+				return scope, err
+			}
+			scope.labDirs = append(scope.labDirs, dir)
 		case !slices.Contains(otherDirs, filepath.Join(labStateDir, name)):
 			scope.kept = append(scope.kept, name)
 		}
@@ -1404,8 +1408,8 @@ func (scope destroyScope) print(w io.Writer) {
 		fmt.Fprintln(w, "  "+labDeletionScope)
 	}
 	fmt.Fprintln(w, "Directories to delete:")
-	for _, name := range scope.labDirs {
-		fmt.Fprintf(w, "  %s\n", filepath.Join(scope.labStateDir, name))
+	for _, dir := range scope.labDirs {
+		fmt.Fprintf(w, "  %s\n", dir.Path)
 	}
 	for _, dir := range scope.otherDirs {
 		fmt.Fprintf(w, "  %s\n", dir)
@@ -1427,19 +1431,22 @@ func (scope destroyScope) print(w io.Writer) {
 	fmt.Fprintln(w)
 }
 
-// removeLabDirs deletes the directories of the labs, then the lab state directory
-// if it is empty.
-func (scope destroyScope) removeLabDirs() error {
-	for _, name := range scope.labDirs {
-		var err error
-		if config.LabDirOf(name) == name {
-			err = config.RemoveLabState(scope.labStateDir, name)
-		} else {
-			err = os.RemoveAll(filepath.Join(scope.labStateDir, name))
+// labDirsOf returns the listed directories of one lab.
+func (scope destroyScope) labDirsOf(lab string) []config.LabDir {
+	var dirs []config.LabDir
+	for _, dir := range scope.labDirs {
+		if config.LabDirOf(filepath.Base(dir.Path)) == config.LabDirOf(lab) {
+			dirs = append(dirs, dir)
 		}
-		if err != nil {
-			return err
-		}
+	}
+	return dirs
+}
+
+// removeLabDirs deletes the listed directories that the drivers left, then the lab
+// state directory if it is empty. It names what is there and was not listed.
+func (scope destroyScope) removeLabDirs(w io.Writer) error {
+	if err := config.RemoveLabDirs(scope.labDirs); err != nil {
+		return err
 	}
 	entries, err := os.ReadDir(scope.labStateDir)
 	if os.IsNotExist(err) {
@@ -1448,10 +1455,32 @@ func (scope destroyScope) removeLabDirs() error {
 	if err != nil {
 		return err
 	}
+	for _, entry := range entries {
+		path := filepath.Join(scope.labStateDir, entry.Name())
+		if !slices.Contains(scope.kept, entry.Name()) && !slices.Contains(scope.otherDirs, path) {
+			fmt.Fprintf(w, "Kept, because it was not there when the directories were listed: %s\n", scope.unlisted(path))
+		}
+	}
 	if len(entries) > 0 {
 		return nil
 	}
 	return os.Remove(scope.labStateDir)
+}
+
+// unlisted names what appeared: path, or what is left in it if path was listed.
+func (scope destroyScope) unlisted(path string) string {
+	if !slices.ContainsFunc(scope.labDirs, func(dir config.LabDir) bool { return dir.Path == path }) {
+		return path
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil || len(entries) == 0 {
+		return path
+	}
+	names := make([]string, len(entries))
+	for i, entry := range entries {
+		names[i] = filepath.Join(path, entry.Name())
+	}
+	return strings.Join(names, ", ")
 }
 
 func isRegularFile(path string) bool {
@@ -1492,12 +1521,12 @@ func destroyTaxiwayRuntime(w io.Writer, state *RootState, scope destroyScope) er
 		}
 		state.Driver = previousDriver
 		if ref.Driver != "" {
-			if err := d.Delete(context.Background(), idName(ref.Lab)); err != nil {
+			if err := d.Delete(context.Background(), idName(ref.Lab), scope.labDirsOf(ref.Lab)); err != nil {
 				return err
 			}
 		}
 	}
-	if err := scope.removeLabDirs(); err != nil {
+	if err := scope.removeLabDirs(w); err != nil {
 		return fmt.Errorf("remove lab state: %w", err)
 	}
 	fmt.Fprintln(w, "Labs: removed")

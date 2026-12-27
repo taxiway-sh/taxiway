@@ -48,7 +48,7 @@ func TestLimaOperationFailureIncludesNativeDiagnostic(t *testing.T) {
 	d := NewLimaDriver(t.TempDir())
 	for _, operation := range []func() error{
 		func() error { return d.Stop(context.Background(), "taxiway-demo") },
-		func() error { return d.Delete(context.Background(), "taxiway-demo") },
+		func() error { return d.Delete(context.Background(), "taxiway-demo", nil) },
 		func() error { return d.Copy(context.Background(), "taxiway-demo", "fixture", "/lab/work/fixture") },
 	} {
 		require.ErrorContains(t, operation(), "native failure: fixture disk full")

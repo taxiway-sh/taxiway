@@ -1108,7 +1108,11 @@ func cleanupE2EOrchestratorLab(t *testing.T, state *RootState, id, lab, orch str
 		if err := removeLabLiteLLMSidecar(context.Background(), state, ref); err != nil {
 			t.Logf("cleanup LiteLLM sidecar for %s: %v", lab, err)
 		}
-		if err := cleanupDriver.Delete(context.Background(), id); err != nil {
+		dirs, err := config.LabStateDirs(config.StateDir(state.Flags.StateDir, state.RepoDir), id)
+		if err != nil {
+			t.Logf("list directories of lab %s: %v", lab, err)
+		}
+		if err := cleanupDriver.Delete(context.Background(), id, dirs); err != nil {
 			t.Logf("cleanup lab %s: %v", lab, err)
 		}
 	})

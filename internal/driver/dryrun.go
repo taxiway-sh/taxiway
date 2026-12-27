@@ -45,7 +45,7 @@ func (dr *dryRunDriver) Stop(_ context.Context, _ string) error {
 	return nil
 }
 
-func (dr *dryRunDriver) Delete(_ context.Context, _ string) error {
+func (dr *dryRunDriver) Delete(_ context.Context, _ string, _ []config.LabDir) error {
 	return nil
 }
 

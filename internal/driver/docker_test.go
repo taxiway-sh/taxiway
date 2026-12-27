@@ -245,7 +245,7 @@ exit 0
 	require.NoError(t, d.Start(context.Background(), "taxiway-demo"))
 	require.NoError(t, d.Stop(context.Background(), "taxiway-demo"))
 	require.NoError(t, d.Copy(context.Background(), "taxiway-demo", "/host/file", "/lab/file"))
-	require.NoError(t, d.Delete(context.Background(), "taxiway-demo"))
+	require.NoError(t, deleteLab(d, d.stateDir, "taxiway-demo"))
 
 	require.Equal(t, []string{
 		"start taxiway-demo",
@@ -273,7 +273,7 @@ exit 0
 `)
 	d := NewDockerDriver(t.TempDir())
 
-	require.NoError(t, d.Delete(context.Background(), "taxiway-demo"))
+	require.NoError(t, deleteLab(d, d.stateDir, "taxiway-demo"))
 
 	require.Equal(t, []string{
 		"rm -f taxiway-demo",
@@ -308,7 +308,7 @@ done
 
 	// --state-dir may be relative; the mounts may not.
 	t.Chdir(filepath.Dir(stateDir))
-	require.NoError(t, NewDockerDriver(filepath.Base(stateDir)).Delete(context.Background(), "taxiway-demo"))
+	require.NoError(t, deleteLab(NewDockerDriver(filepath.Base(stateDir)), filepath.Base(stateDir), "taxiway-demo"))
 
 	require.NoDirExists(t, labDir)
 	require.Equal(t, []string{
@@ -343,7 +343,7 @@ printf '%s\n' "$*" >> "$TAXIWAY_FAKE_DOCKER_LOG"
 	}
 	require.NoError(t, os.MkdirAll(filepath.Join(fullNameDir, "source", "repo.git"), 0o700))
 
-	require.NoError(t, NewDockerDriver(stateDir).Delete(context.Background(), "taxiway-demo"))
+	require.NoError(t, deleteLab(NewDockerDriver(stateDir), stateDir, "taxiway-demo"))
 
 	require.NoDirExists(t, fullNameDir)
 	require.NoDirExists(t, filepath.Join(stateDir, "demo"))
@@ -364,7 +364,7 @@ func TestDockerDeleteKeepsTheTargetOfALinkedLabDirectory(t *testing.T) {
 	require.NoError(t, os.WriteFile(recording, nil, 0o644))
 	require.NoError(t, os.Symlink(target, filepath.Join(stateDir, "demo")))
 
-	require.NoError(t, NewDockerDriver(stateDir).Delete(context.Background(), "taxiway-demo"))
+	require.NoError(t, deleteLab(NewDockerDriver(stateDir), stateDir, "taxiway-demo"))
 
 	require.FileExists(t, recording)
 }
@@ -383,7 +383,7 @@ func TestDockerDeleteKeepsTheLabListedAfterAFailure(t *testing.T) {
 	require.NoError(t, os.Chmod(locked, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 
-	err := NewDockerDriver(stateDir).Delete(context.Background(), "taxiway-demo")
+	err := deleteLab(NewDockerDriver(stateDir), stateDir, "taxiway-demo")
 
 	require.ErrorContains(t, err, "no image")
 	require.FileExists(t, filepath.Join(stateDir, "demo", "created_at"))

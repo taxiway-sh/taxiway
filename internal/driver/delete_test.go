@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/taxiway-sh/taxiway/internal/config"
 )
 
 // The lab directory holds pushed work and what is needed to retry a removal.
@@ -27,7 +29,7 @@ func TestFailedDeleteKeepsTheLabDirectory(t *testing.T) {
 			require.NoError(t, os.MkdirAll(filepath.Dir(work), 0o755))
 			require.NoError(t, os.WriteFile(work, []byte("lab work\n"), 0o644))
 
-			err := tc.driver(stateDir).Delete(context.Background(), "taxiway-demo")
+			err := deleteLab(tc.driver(stateDir), stateDir, "taxiway-demo")
 
 			require.ErrorContains(t, err, "resource is busy")
 			require.FileExists(t, work)
@@ -59,7 +61,7 @@ func TestLimaDeleteRemovesBothLabDirectories(t *testing.T) {
 				t.Cleanup(func() { _ = os.Chmod(work, 0o755) })
 			}
 
-			err := NewLimaDriver(stateDir).Delete(context.Background(), "taxiway-demo")
+			err := deleteLab(NewLimaDriver(stateDir), stateDir, "taxiway-demo")
 
 			require.NoDirExists(t, full)
 			if locked {
@@ -71,4 +73,13 @@ func TestLimaDeleteRemovesBothLabDirectories(t *testing.T) {
 			require.NoDirExists(t, short)
 		})
 	}
+}
+
+// deleteLab deletes a lab as rm does.
+func deleteLab(d Driver, stateDir, id string) error {
+	dirs, err := config.LabStateDirs(stateDir, id)
+	if err != nil {
+		return err
+	}
+	return d.Delete(context.Background(), id, dirs)
 }
