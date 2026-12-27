@@ -92,6 +92,199 @@ else
 fi
 
 echo ""
+echo "=== Claude Code workspace trust while others save the file ==="
+
+# Claude Code's lock is a folder beside the file. These cases wait for it for up
+# to 20 s, so they run at the same time.
+lock_results="$tmp_dir/lock-results"
+python3 - "$CLAUDE_HOOK" "$tmp_dir" >"$lock_results" <<'PY' || true
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+hook, root = sys.argv[1], Path(sys.argv[2])
+started = []
+
+
+class Home:
+    def __init__(self, name, fifo=False):
+        self.path = root / f"lock-{name}"
+        self.path.mkdir()
+        self.config, self.lock = self.path / ".claude.json", self.path / ".claude.json.lock"
+        if fifo:  # the script then holds the lock until the test gives it the content
+            os.mkfifo(self.config)
+        else:
+            self.config.write_text('{"theme": "dark"}')
+
+    def start(self, workspace="/lab/work"):
+        env = dict(os.environ, HOME=str(self.path), TAXIWAY_WORKSPACE_TRUST_PATH=workspace)
+        process = subprocess.Popen(["bash", hook], env=env, text=True, start_new_session=True,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        started.append(process)
+        return process
+
+    def held(self):
+        try:
+            status = self.lock.stat()
+            return status.st_ino, status.st_mtime_ns
+        except FileNotFoundError:
+            return None
+
+    def give(self, content, seconds=10):
+        """Gives the script that holds the lock the content of the file."""
+        end = time.monotonic() + seconds
+        while True:
+            try:
+                pipe = os.open(self.config, os.O_WRONLY | os.O_NONBLOCK)
+                break
+            except OSError:  # nobody reads yet
+                assert time.monotonic() < end, "the script does not read the file"
+                time.sleep(0.01)
+        with os.fdopen(pipe, "w") as output:
+            output.write(content)
+
+    def trusts(self, workspace="/lab/work"):
+        return json.loads(self.config.read_text()).get("projects", {}).get(workspace, {}).get("hasTrustDialogAccepted") is True
+
+
+def until(condition, seconds=10):
+    end = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.01)
+
+
+def finish(process, seconds=30):
+    try:
+        return process.communicate(timeout=seconds)[1]
+    except subprocess.TimeoutExpired:
+        raise AssertionError("the script did not end") from None
+
+
+def waits_for_the_lock():
+    home = Home("held")
+    home.lock.mkdir()
+    process = home.start()
+    time.sleep(2)
+    assert process.poll() is None and not home.trusts(), "wrote while the lock was held"
+    home.config.write_text('{"theme": "light", "saved": "meanwhile"}')
+    home.lock.rmdir()
+    finish(process)
+    assert process.returncode == 0 and home.trusts()
+    data = json.loads(home.config.read_text())
+    assert data["theme"] == "light" and data["saved"] == "meanwhile", "lost what was saved meanwhile"
+    assert not home.lock.exists(), "left the lock behind"
+
+
+def gives_up_on_a_live_lock():
+    home = Home("live")
+    home.lock.mkdir()
+    inode, before = home.lock.stat().st_ino, home.config.read_bytes()
+    process, began = home.start(), time.monotonic()
+    while process.poll() is None and time.monotonic() - began < 30:
+        os.utime(home.lock)
+        time.sleep(0.5)
+    message = finish(process, 1)
+    assert process.returncode != 0 and str(home.lock) in message, "no error that names the lock"
+    assert home.config.read_bytes() == before, "wrote without the lock"
+    assert home.lock.stat().st_ino == inode, "removed a lock in use"
+
+
+def gives_up_on_another_script():
+    home = Home("other-script")
+    before = home.config.read_bytes()
+    with open(f"{home.config}.taxiway.lock", "w") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        process = home.start()
+        message = finish(process)
+    assert process.returncode != 0 and other.name in message, "no error that names the lock"
+    assert home.config.read_bytes() == before, "wrote without the lock"
+
+
+def takes_over_an_abandoned_lock():
+    home = Home("abandoned")
+    home.lock.mkdir()
+    processes = [home.start(f"/lab/{name}") for name in ("one", "two", "three")]
+    for process in processes:
+        finish(process)
+    assert all(process.returncode == 0 for process in processes)
+    assert all(home.trusts(f"/lab/{name}") for name in ("one", "two", "three")), "an entry is missing"
+    assert not [path for path in home.path.iterdir() if path.is_dir()], "left a lock behind"
+
+
+def stops_while_waiting():
+    home = Home("stop-waiting")
+    home.lock.mkdir()
+    process = home.start()
+    time.sleep(2)
+    assert process.poll() is None, "did not wait"
+    os.killpg(process.pid, signal.SIGTERM)
+    finish(process, 3)
+    assert process.returncode != 0 and not home.trusts()
+    assert home.lock.is_dir(), "removed the lock of another"
+
+
+def releases_the_lock_when_stopped():
+    home = Home("stop-holding", fifo=True)
+    process = home.start()
+    until(home.lock.is_dir)
+    os.killpg(process.pid, signal.SIGTERM)
+    home.give("{}")
+    finish(process, 5)
+    until(lambda: not home.lock.exists(), 3)
+
+
+def starts_again_after_a_long_hold():
+    home = Home("long-hold", fifo=True)
+    process = home.start()
+    until(home.held)
+    first = home.held()
+    time.sleep(1.3)
+    home.give('{"read": "too long ago"}')
+    until(lambda: home.held() not in (None, first))
+    home.give('{"read": "in time"}')
+    finish(process)
+    data = json.loads(home.config.read_text())
+    assert process.returncode == 0 and home.trusts() and data["read"] == "in time", "wrote after a long hold"
+    assert not home.lock.exists(), "left the lock behind"
+
+
+cases = {
+    "waits for Claude Code's lock and keeps what it saved": waits_for_the_lock,
+    "fails and changes nothing when the lock stays in use": gives_up_on_a_live_lock,
+    "fails when another run of the script never ends": gives_up_on_another_script,
+    "takes over an abandoned lock once": takes_over_an_abandoned_lock,
+    "leaves the lock of another when stopped": stops_while_waiting,
+    "releases its lock when stopped": releases_the_lock_when_stopped,
+    "reads the file again after holding the lock too long": starts_again_after_a_long_hold,
+}
+with ThreadPoolExecutor(len(cases)) as pool:
+    results = {name: pool.submit(case) for name, case in cases.items()}
+for process in started:
+    if process.poll() is None:
+        os.killpg(process.pid, signal.SIGKILL)
+for name, result in results.items():
+    error = result.exception()
+    print(f"FAIL\t{name}\t{type(error).__name__}: {error}" if error else f"PASS\t{name}\t")
+print("END\t\t")
+PY
+while IFS=$'\t' read -r result name detail; do
+    case "$result" in
+        PASS) _pass "Claude hook $name" ;;
+        FAIL) _fail "Claude hook $name" "$detail" ;;
+    esac
+done <"$lock_results"
+if [[ "$(tail -n 1 "$lock_results")" != END* ]]; then
+    _fail "Claude hook lock cases ran to the end"
+fi
+
+echo ""
 echo "=== Codex workspace trust ==="
 
 codex_empty_home="$tmp_dir/codex-empty-home"
