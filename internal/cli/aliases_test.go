@@ -554,7 +554,7 @@ func TestBootstrapDryRunPrintsSemanticSteps(t *testing.T) {
 		"Updating apt cache",
 		"Installing base packages",
 		"Installing Docker",
-		"Installing Node.js 22",
+		"Installing Node.js 24",
 		"Enabling Corepack",
 		"Toolchain summary",
 		"Enabling tmux mouse support in " + tmuxPath,

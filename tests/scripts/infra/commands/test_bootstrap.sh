@@ -27,10 +27,12 @@ if name == 'sudo':
     elif args[:2] == ['test', '-s']:
         sys.exit(0 if state.get('key', True) else 1)
     elif args[0] == 'grep':
+        if 'deb.nodesource.com' in args[2]:
+            assert args[2] == 'https://deb.nodesource.com/node_24.x'
         sys.exit(0 if state.get('repo', True) else 1)
     elif args[0] == 'apt-get' and args[-1].startswith('nodejs='):
         assert '--allow-downgrades' in args
-        assert args[-1] == 'nodejs=' + state.get('candidate', '22.21.0-1nodesource1')
+        assert args[-1] == 'nodejs=' + state.get('candidate', '24.24.0-1nodesource1')
         (root / 'install-node').touch()
         # apt keeps an already-current package unchanged unless reinstallation
         # is requested, even if files such as npm have disappeared.
@@ -39,22 +41,23 @@ if name == 'sudo':
         for tool in ('node', 'npm'):
             path = root / 'bin' / tool
             if not path.exists(): path.symlink_to('fixture-tool')
-        state['node'] = state.get('installed_node', 'v22.21.0')
+        state['node'] = state.get('installed_node', 'v24.24.0')
         state['npm'] = True
         state['npm_broken'] = state.get('installed_npm_broken', False)
         (root / 'state.json').write_text(json.dumps(state))
 elif name == 'curl':
     if state.get('setup_download_failure'): sys.exit(22)
+    assert args[-1] == 'https://deb.nodesource.com/setup_24.x'
     print('# controlled setup payload')
 elif name == 'apt-cache':
     assert args == ['madison', 'nodejs']
-    print('nodejs | ' + state.get('candidate', '22.21.0-1nodesource1') +
-          ' | https://deb.nodesource.com/node_22.x nodistro/main amd64 Packages')
+    print('nodejs | ' + state.get('candidate', '24.24.0-1nodesource1') +
+          ' | https://deb.nodesource.com/node_24.x nodistro/main amd64 Packages')
 elif name == 'node':
     print(state['node'])
 elif name == 'npm':
     if state.get('npm_broken'): sys.exit(1)
-    print('10.9.4')
+    print('11.21.3')
 else:
     if name == state.get('broken_tool'): sys.exit(1)
     print(name + ' fixture version')
@@ -62,19 +65,20 @@ else:
 
 cases = [
     ('fresh', {}, True, True),
-    ('healthy', {'node': 'v22.21.0', 'npm': True}, True, False),
-    ('missing-npm', {'node': 'v22.21.0'}, True, True),
+    ('healthy', {'node': 'v24.24.0', 'npm': True}, True, False),
+    ('missing-npm', {'node': 'v24.24.0'}, True, True),
     ('wrong-version', {'node': 'v18.19.1', 'npm': True}, True, True),
-    ('newer-major', {'node': 'v24.1.0', 'npm': True}, True, True),
+    ('previous-major', {'node': 'v22.24.0', 'npm': True}, True, True),
+    ('newer-major', {'node': 'v26.15.1', 'npm': True}, True, True),
     ('missing-key', {'key': False}, False, False),
     ('missing-repository', {'repo': False}, False, False),
     ('distribution-candidate', {'candidate': '18.19.1+dfsg-6ubuntu5'}, False, False),
     ('setup-download-fails', {'setup_download_failure': True}, False, False),
     ('wrong-installed-version', {'installed_node': 'v18.19.1'}, False, True),
-    ('broken-npm', {'node': 'v22.21.0', 'npm': True, 'npm_broken': True}, True, True),
+    ('broken-npm', {'node': 'v24.24.0', 'npm': True, 'npm_broken': True}, True, True),
     ('installed-npm-broken', {'installed_npm_broken': True}, False, True),
-    ('missing-required-tool', {'node': 'v22.21.0', 'npm': True, 'missing': 'git'}, False, False),
-    ('broken-required-tool', {'node': 'v22.21.0', 'npm': True, 'broken_tool': 'java'}, False, False),
+    ('missing-required-tool', {'node': 'v24.24.0', 'npm': True, 'missing': 'git'}, False, False),
+    ('broken-required-tool', {'node': 'v24.24.0', 'npm': True, 'broken_tool': 'java'}, False, False),
 ]
 for name, state, success, installs in cases:
     with tempfile.TemporaryDirectory(prefix='taxiway-bootstrap-') as directory:
@@ -83,8 +87,8 @@ for name, state, success, installs in cases:
         bin_dir.mkdir()
         home = root / 'home'
         home.mkdir()
-        if state.get('node') == 'v22.21.0':
-            state['package_version'] = '22.21.0-1nodesource1'
+        if state.get('node') == 'v24.24.0':
+            state['package_version'] = '24.24.0-1nodesource1'
         (root / 'state.json').write_text(json.dumps(state))
         tool = bin_dir / 'fixture-tool'
         tool.write_text('#!' + sys.executable + '\n' + dispatch)
@@ -102,7 +106,7 @@ for name, state, success, installs in cases:
         assert (result.returncode == 0) == success, (name, result.returncode, result.stdout)
         assert (root / 'install-node').exists() == installs, (name, result.stdout)
         if success:
-            assert 'Node.js 22 and a working npm are required' not in result.stdout
+            assert 'Node.js 24 and a working npm are required' not in result.stdout
             assert (home / '.profile').exists(), (name, result.stdout)
         else:
             assert not (home / '.profile').exists(), (name, result.stdout)

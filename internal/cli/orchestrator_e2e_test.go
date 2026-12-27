@@ -3549,15 +3549,16 @@ func assertE2ENodeToolchain(t *testing.T, state *RootState, id string) {
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	result, err := state.Driver.Exec(ctx, id, driver.ExecRequest{
-		Argv:   []string{"bash", "-lc", "set -e; node --version; npm --version"},
+		Argv:   []string{"bash", "-lc", "set -e; node --version; npm --version; corepack --version; command -v pnpm; command -v yarn"},
 		Stdout: &stdout, Stderr: &stderr,
 	})
 	require.NoError(t, err)
-	require.Zero(t, result.ExitCode, "Node.js/npm toolchain: %s", stderr.String())
+	require.Zero(t, result.ExitCode, "Node.js, npm and Corepack toolchain: %s", stderr.String())
 	versions := strings.Fields(stdout.String())
-	require.Len(t, versions, 2)
-	require.Regexp(t, `^v22\.[0-9]+\.[0-9]+$`, versions[0])
+	require.Len(t, versions, 5)
+	require.Regexp(t, `^v24\.[0-9]+\.[0-9]+$`, versions[0])
 	require.Regexp(t, `^[0-9]+\.[0-9]+\.[0-9]+`, versions[1])
+	require.Regexp(t, `^[0-9]+\.[0-9]+\.[0-9]+`, versions[2])
 }
 
 func assertE2EGatewayModels(t *testing.T, state *RootState, id, orch string) {
