@@ -21,9 +21,10 @@ log() { printf '\n\033[1;34m[gascity-stop]\033[0m %s\n' "$*"; }
 
 log "Stopping the Gas City session, city, supervisor and nudge pollers when present"
 taxiway_plan_detail "nothing is deleted while a process still uses /lab/work"
-if taxiway_is_plan || ! command -v gc >/dev/null 2>&1; then
+if taxiway_is_plan; then
     exit 0
 fi
+# Without gc, its commands fail and what still runs decides.
 if ! gascity_stop_city; then
     GASCITY_LEFT="$(gascity_still_running)"
     if [[ -n "$GASCITY_LEFT" ]]; then
@@ -34,3 +35,5 @@ fi
 # Not before: a supervisor started from this session would die without stopping its city.
 agent_stop_tmux_session "gascity"
 gascity_finish_stop
+# Gas City keeps its tmux server without a session. Its name is the city directory's.
+tmux -L "$(basename "$GASCITY_CITY_DIR")" kill-server >/dev/null 2>&1 || true

@@ -247,14 +247,14 @@ processes, closes the `gascity` session, then checks that no process still uses
 command started in it, even one started with `nohup`, and a recording ends.
 
 The check takes about 5 seconds, because a task database can come back just after
-the stop. A city whose supervisor has died is stopped too, which takes about 45
+the stop. A city whose supervisor has died is stopped too, which takes about 50
 seconds.
 
 If something does not stop, reset names it and deletes nothing. A process of your
 own counts too, for example a shell that you opened in `/lab/work` in another way.
-The city is stopped by then: `taxiway start <lab>` brings it back, unless what
-remains is the supervisor. To reset, end what is named or restart the lab, then
-reset again.
+The city, or a part of it, is stopped by then. To use it again, run
+`taxiway down <lab>`, then `taxiway up <lab>`: this ends every process in the lab,
+your own too. To reset, end what is named or restart the lab, then reset again.
 
 ```bash
 taxiway down <lab>

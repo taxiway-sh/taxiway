@@ -203,10 +203,10 @@ fi
 rm -f "$tmp/running"
 
 if ! out="$(run_stop env HUNG_SUPERVISOR=1 bash "$STOP_SH")" && [[ "$out" == *"nothing was deleted"*"77 gc (the Gas City supervisor)"* &&
-  "$out" == *"--prepare-only"* && "$out" != *"taxiway start"* ]]; then
-  _pass "names a supervisor that does not answer, and does not advise a start"
+  "$out" == *"--prepare-only"* ]]; then
+  _pass "names a supervisor that does not answer"
 else
-  _fail "names a supervisor that does not answer, and does not advise a start" "$out"
+  _fail "names a supervisor that does not answer" "$out"
 fi
 
 # 101 is found by its directory, 102 by its arguments alone, which can hold a key.
@@ -216,10 +216,16 @@ _process 103 less / "$tmp/work"
 _process 201 "tmux: server" "$tmp/work"
 _process 202 bash "$tmp/work-other"
 if ! out="$(run_stop env GC_STOP_WORKS_ON=9 TAXIWAY_LAB=demo bash "$STOP_SH")" && [[ "$out" == *"101 claude"* && "$out" == *"102 dolt"* && "$out" == *"103 less"* &&
-  "$out" != *"201 "* && "$out" != *"202 "* && "$out" == *"bead store is locked"* && "$out" == *"The city, or a part of it, is stopped"*"taxiway start demo"*"taxiway down demo; taxiway up demo --prepare-only"* ]]; then
+  "$out" != *"201 "* && "$out" != *"202 "* && "$out" == *"bead store is locked"* && "$out" == *"The city, or a part of it, is stopped"*"taxiway down demo; taxiway up demo"*"taxiway down demo; taxiway up demo --prepare-only"* ]]; then
   _pass "fails and names what does not stop"
 else
   _fail "fails and names what does not stop" "$out"
+fi
+# Without a supervisor, a start would not stop the former agents.
+if [[ "$out" != *"taxiway start"* ]]; then
+  _pass "does not advise a start beside what is left"
+else
+  _fail "does not advise a start beside what is left" "$out"
 fi
 if [[ "$out" != *"sk-made-up"* && "$out" != *"dolt.yaml"* ]]; then
   _pass "shows no argument of a process"
@@ -277,6 +283,47 @@ fi
 mv "$tmp/city.toml" "$city/city.toml"
 rm -rf "$tmp/proc/"[0-9]*
 
+# Without gc, what still runs decides.
+mv "$fake_bin/gc" "$tmp/gc"
+touch "$tmp/gc.log"
+if command -v gc >/dev/null 2>&1; then
+  echo "  SKIP: gc is installed on this machine"
+else
+  _process 203 vim "$tmp/work/repo"
+  if ! out="$(run_stop env bash "$STOP_SH")" && [[ "$out" == *"nothing was deleted"*"203 vim"* ]]; then
+    _pass "checks the processes without gc"
+  else
+    _fail "checks the processes without gc" "$out"
+  fi
+  rm -rf "$tmp/proc/"[0-9]*
+  if out="$(run_stop env bash "$STOP_SH")" && [[ "$(cat "$tmp/gc.log")" == *"tmux kill-session -t =gascity"* ]]; then
+    _pass "closes the session and succeeds without gc"
+  else
+    _fail "closes the session and succeeds without gc" "$out"
+  fi
+fi
+mv "$tmp/gc" "$fake_bin/gc"
+
+if ! out="$(run_stop env GASCITY_PROC_DIR="$tmp/missing" bash "$STOP_SH")" && [[ "$out" == *"nothing was deleted"*"could not be listed"* ]]; then
+  _pass "fails when the processes cannot be listed"
+else
+  _fail "fails when the processes cannot be listed" "$out"
+fi
+
+# Gas City keeps its tmux server without a session, and no process shows it.
+if out="$(run_stop env bash "$STOP_SH")" && [[ "$(tail -n 1 "$tmp/gc.log")" == "tmux -L gc kill-server" ]]; then
+  _pass "ends the city's tmux server once nothing is left"
+else
+  _fail "ends the city's tmux server once nothing is left" "$out" "$(cat "$tmp/gc.log")"
+fi
+_process 203 vim "$tmp/work/repo"
+if ! out="$(run_stop env bash "$STOP_SH")" && [[ "$(cat "$tmp/gc.log")" != *kill-server* ]]; then
+  _pass "keeps the city's tmux server when reset is refused"
+else
+  _fail "keeps the city's tmux server when reset is refused" "$out"
+fi
+rm -rf "$tmp/proc/"[0-9]*
+
 # A shell that launches the hook may name the workspace in its arguments.
 cat > "$tmp/launch.sh" <<'EOF'
 mkdir -p "$GASCITY_PROC_DIR/$$"
@@ -296,7 +343,7 @@ rm -rf "$tmp/proc/"[0-9]*
 touch "$tmp/running"
 if out="$(run_stop env GC_SUPERVISOR_STICKY=1 HUNG_SUPERVISOR=1 bash "$STOP_SH")"; then
   _fail "fails when the supervisor does not stop" "$out"
-elif [[ "$out" == *"could not stop the running Gas City supervisor"*"nothing was deleted"*"77 gc (the Gas City supervisor)"*"taxiway down"* && "$out" != *"taxiway start"* ]]; then
+elif [[ "$out" == *"could not stop the running Gas City supervisor"*"nothing was deleted"*"77 gc (the Gas City supervisor)"*"taxiway down"* ]]; then
   _pass "fails when the supervisor does not stop"
 else
   _fail "fails when the supervisor does not stop" "$out"

@@ -120,11 +120,12 @@ gascity_end_supervisor() {
 # supervisor, and the number and name of the lab user's processes whose directory is in
 # the workspace, deleted or not, or which name it in their arguments. These can hold the
 # gateway key: never print them. Left out are tmux servers, since the processes in
-# their panes are listed and a server without a session does no work, and, as a
+# their panes are listed and stop.sh ends the city's own server last, and, as a
 # precaution, the shells that run this script, which may name the workspace.
 gascity_still_running() {
     local root="${GASCITY_PROC_DIR:-/proc}" work own=" " pid="$$" proc cwd name args
     gascity_supervisor
+    [[ -d "$root" && -r "$root" ]] || echo "unknown: the processes of the lab could not be listed"
     work="$(dirname "$GASCITY_CITY_DIR")"
     while [[ "$pid" =~ ^[0-9]+$ ]] && ((pid > 1)); do
         own+="$pid "
@@ -176,7 +177,7 @@ gascity_finish_stop() {
         echo "Something still uses the workspace; stopping the city again ($attempt/2)"
         before="$GASCITY_LEFT"
         gascity_stop_pollers
-        if [[ -f "$GASCITY_CITY_DIR/city.toml" ]]; then
+        if [[ -f "$GASCITY_CITY_DIR/city.toml" ]] && command -v gc >/dev/null 2>&1; then
             status=0
             stop_error="$(cd "$GASCITY_CITY_DIR" && timeout 180 gc stop "$GASCITY_CITY_DIR" 2>&1 >/dev/null)" || status=$?
             # It can fail to stop a task database and still exit with 0.
@@ -185,7 +186,7 @@ gascity_finish_stop() {
         gascity_end_supervisor
         gascity_stop_pollers
         gascity_wait_until_ended && return 0
-        [[ "$status" != 0 || "$GASCITY_LEFT" == *supervisor* ]] \
+        [[ "$status" != 0 || "$GASCITY_LEFT" == *"Gas City supervisor"* ]] \
             || grep -qvxF -- "$before" <<<"$GASCITY_LEFT" || break
     done
     gascity_report_left "$stop_error"
@@ -198,11 +199,11 @@ gascity_report_left() {
     printf 'ERROR: still running, so nothing was deleted in %s:\n%s\n' \
         "$(dirname "$GASCITY_CITY_DIR")" "$GASCITY_LEFT" >&2
     [[ -z "$1" ]] || printf 'gc stop reported:\n%s\n' "$(tail -n 5 <<<"$1")" >&2
-    # A start would fail on a supervisor that does not stop.
-    [[ "$GASCITY_LEFT" == *supervisor* ]] \
-        || printf '  The city, or a part of it, is stopped. To use it again instead: taxiway start %s\n' "$lab" >&2
+    # Not `taxiway start`: without a supervisor, it would not stop the former agents.
+    printf '  The city, or a part of it, is stopped. To use it again: taxiway down %s; taxiway up %s\n' "$lab" "$lab" >&2
     printf '  To reset: end these processes, or run taxiway down %s; taxiway up %s --prepare-only. Then reset again.\n' \
         "$lab" "$lab" >&2
+    printf '  taxiway down ends every process in the lab, your own too.\n' >&2
 }
 
 # gascity_rig_path <name> prints the registered path of a rig, if any.

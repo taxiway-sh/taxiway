@@ -2699,7 +2699,7 @@ func assertE2EGascityStopped(t *testing.T, state *RootState, id string) {
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c",
-		`! pgrep -af '^[^ ]*gc (supervisor run|nudge poll)' && ! { tmux -L ` + e2eGascitySocket + ` list-sessions 2>/dev/null && echo "the city's tmux server"; }`}, Stdout: &stdout, Stderr: &stderr})
+		`! pgrep -lf '^[^ ]*gc (supervisor run|nudge poll)' && ! { tmux -L ` + e2eGascitySocket + ` list-sessions 2>/dev/null && echo "the city's tmux server"; }`}, Stdout: &stdout, Stderr: &stderr})
 	require.NoError(t, err)
 	require.Zero(t, res.ExitCode, "Gas City processes still running after reset: %s", stdout.String())
 	assertE2ENoProcessInDeletedDirectory(t, state, id)
