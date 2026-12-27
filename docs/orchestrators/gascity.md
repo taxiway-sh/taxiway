@@ -244,7 +244,8 @@ resumes the city and opens the `gascity` session.
 `taxiway reset` closes the `gascity` session, stops the city, the supervisor and
 the remaining `gc nudge poll` processes, then checks that no process still uses
 `/lab/work` before it clears it. An open `taxiway shell` is closed, and a
-recording ends. A city whose supervisor has died is stopped too.
+recording ends. A city whose supervisor has died is stopped too. The check
+takes about 5 seconds, because a task database can come back just after the stop.
 
 If something does not stop, reset names it and deletes nothing. A process of your
 own counts too, for example a shell that you opened in `/lab/work` in another way:
