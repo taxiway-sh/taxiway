@@ -360,7 +360,7 @@ func Discover(s Sources) (Discovery, error) {
 			}
 			// "A or B" is a choice for the reviewer, not a replacement ID.
 			if !anthropicID.MatchString(p[2]) {
-				d.Notes = append(d.Notes, "No replacement recorded for "+p[1]+": the source names no single model ("+strings.ReplaceAll(p[2], "`", "")+").")
+				d.Notes = append(d.Notes, "Replacement of "+p[1]+" not updated: the source names no single model ("+quoted(p[2])+").")
 				continue
 			}
 			r.Replacement = p[2]
