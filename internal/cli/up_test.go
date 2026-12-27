@@ -160,13 +160,13 @@ func installFakeWorkspaceGit(t *testing.T, commands *[]string) {
 		case args[0] == "for-each-ref":
 			return "ref\n", nil
 		case slices.Contains(args, "bundle"):
-			return "", os.WriteFile(args[len(args)-2], nil, 0o600)
+			return "", os.WriteFile(args[slices.Index(args, "bundle")+3], nil, 0o600)
 		}
 		return "", nil
 	}
-	runInWorkspaceLab = func(_ context.Context, _ *RootState, _ config.LabRef, argv ...string) (string, error) {
+	runInWorkspaceLab = func(_ context.Context, _ *RootState, _ config.LabRef, _ string, argv ...string) (string, error) {
 		record("lab", argv)
-		return "taxiway-mirror=absent\n", nil
+		return "taxiway-mirror=absent\nfalse\n", nil
 	}
 }
 
