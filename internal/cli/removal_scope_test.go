@@ -34,8 +34,8 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 	require.NoError(t, config.EnsureCreatedAt(labStateDir, "unfinished"))
 	require.NoError(t, config.EnsureCreatedAt(labStateDir, "not a lab"))
 	require.NoError(t, config.EnsureCreatedAt(labStateDir, "lost"))
-	write("taxiway-lost", "git", "pushed")
-	// No lab has this name any more, or the directory holds something else.
+	// No ref.json of a lab speaks for these, or the directory holds something else.
+	lost := write("taxiway-lost", "git", "pushed")
 	pushed := write("taxiway-earlier", "git", "pushed")
 	mixed := write("taxiway-unfinished", "notes.txt")
 	foreignDate := write("api", "created_at")
@@ -57,7 +57,7 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 	require.DirExists(t, filepath.Join(labStateDir, "demo"))
 	for _, text := range []string{"Labs to delete: taxiway-demo", labDeletionScope, filepath.Join(labStateDir, "demo") + "\n", filepath.Join(labStateDir, "taxiway-demo") + "\n",
 		filepath.Join(labStateDir, "unfinished") + "\n", proxyDir, observabilityDir,
-		"Kept in " + labStateDir + ", because Taxiway does not recognize them as a lab's: \"api\", \"not a lab\", \"notes\", \"project\", \"report.pdf\", \"site\", \"taxiway-earlier\", \"taxiway-unfinished\"\n",
+		"Kept in " + labStateDir + ", because Taxiway does not recognize them as a lab's: \"api\", \"not a lab\", \"notes\", \"project\", \"report.pdf\", \"site\", \"taxiway-earlier\", \"taxiway-lost\", \"taxiway-unfinished\"\n",
 	} {
 		require.Contains(t, stdout.String(), text)
 	}
@@ -71,6 +71,7 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 	// Each entry is announced once, and what happens to it is what was said.
 	_, list, found := strings.Cut(stdout.String(), "Directories to delete:\n")
 	require.True(t, found)
+	require.Contains(t, list, "Containers and volumes to delete: those of each lab's gateway, with its database, of the proxy, and of Langfuse, with its data\n")
 	deleted, kept, found := strings.Cut(list, "Kept in ")
 	require.True(t, found)
 	kept, _, _ = strings.Cut(kept, "\n")
@@ -80,12 +81,68 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 		require.Equal(t, os.IsNotExist(err), strings.Contains(deleted, "  "+path+"\n"), entry.Name())
 		require.Equal(t, err == nil, strings.Contains(kept, `"`+entry.Name()+`"`), entry.Name())
 	}
-	for _, lab := range []string{"demo", "taxiway-demo", "unfinished", "lost", "taxiway-lost"} {
+	for _, lab := range []string{"demo", "taxiway-demo", "unfinished", "lost"} {
 		require.NoDirExists(t, filepath.Join(labStateDir, lab))
 	}
-	for _, path := range []string{notes, file, nested, foreignDate, foreignRef, pushed, mixed} {
+	for _, path := range []string{notes, file, nested, foreignDate, foreignRef, lost, pushed, mixed} {
 		require.FileExists(t, path)
 	}
+}
+
+// A renamed or copied lab directory, or another lab's own, says nothing about the
+// directory whose name it records.
+func TestOnlyALabsOwnRefSpeaksForItsDirectories(t *testing.T) {
+	tmp := t.TempDir()
+	labStateDir := filepath.Join(tmp, "labs")
+	t.Setenv("TAXIWAY_CONTEXT", "dev")
+	t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
+	t.Setenv("TAXIWAY_PROXY_DIR", filepath.Join(tmp, "proxy"))
+	t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
+	writeFakeDocker(t, "#!/bin/sh\nexit 0\n")
+	for dir, lab := range map[string]string{"demo-old": "demo", "web-old": "taxiway-web", "api": "taxiway-api", "taxiway-api": "taxiway-api"} {
+		path := filepath.Join(labStateDir, dir)
+		require.NoError(t, os.MkdirAll(path, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(path, "ref.json"), []byte(`{"version":5,"lab":"`+lab+`","orch":"codex","driver":"docker"}`), 0o644))
+	}
+	var kept []string
+	for _, name := range []string{"demo/notes.txt", "demo/gateway/env", "demo-old/ref.json", "taxiway-web/git/pushed", "web-old/ref.json", "taxiway-api/ref.json", "taxiway-api/git/pushed"} {
+		path := filepath.Join(labStateDir, name)
+		kept = append(kept, path)
+		if filepath.Base(path) != "ref.json" {
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+			require.NoError(t, os.WriteFile(path, []byte("x"), 0o644))
+		}
+	}
+	dirs, err := config.LabStateDirs(labStateDir, "api")
+	require.NoError(t, err)
+	require.Equal(t, []string{filepath.Join(labStateDir, "api")}, dirs)
+	root, state, stdout, _ := buildObserveTestRoot(t, tmp)
+	state.Flags.StateDir = labStateDir
+
+	root.SetArgs([]string{"destroy", "--yes"})
+	require.NoError(t, root.Execute())
+
+	for _, path := range kept {
+		require.FileExists(t, path)
+	}
+	require.NoDirExists(t, filepath.Join(labStateDir, "api"))
+	require.Contains(t, stdout.String(), "Labs to delete: taxiway-api\n")
+	require.Contains(t, stdout.String(), `"demo", "demo-old", "taxiway-api", "taxiway-web", "web-old"`)
+}
+
+// The driver gets both directories: on native Linux it alone can empty them.
+func TestDestroyGivesTheDriverBothDirectoriesOfALab(t *testing.T) {
+	dir := t.TempDir()
+	for _, lab := range []string{"taxiway-demo", "other"} {
+		require.NoError(t, config.WriteLabRef(dir, lab, config.LabRef{Lab: lab, Orch: "codex", Driver: "docker"}))
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "taxiway-demo", "git"), 0o755))
+
+	scope, err := planDestroy(dir)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{filepath.Join(dir, "demo"), filepath.Join(dir, "taxiway-demo")}, scope.labDirsOf("taxiway-demo"))
+	require.Equal(t, []string{filepath.Join(dir, "other")}, scope.labDirsOf("other"))
 }
 
 func removeLabState(stateDir, id string) error {
@@ -285,7 +342,7 @@ func TestRmSaysWhatItDeletesBeforeAsking(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Contains(t, out, labDeletionScope+"\nDirectories to delete:\n  "+filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), "gastown")+"\nDelete lab \"gastown\"? [y/N]")
-	require.Contains(t, labDeletionScope, "the lab's Langfuse project")
+	require.Contains(t, labDeletionScope, "the lab's gateway with its database, and its Langfuse project")
 	require.Contains(t, out, "Aborted.")
 	exists, err := mock.Exists(t.Context(), id)
 	require.NoError(t, err)
@@ -300,6 +357,17 @@ func TestRmDryRunNamesTheRepositoryAndTheRecordings(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Contains(t, out, "with its local repository and recordings\n  "+filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), "gastown")+"\n")
+}
+
+func TestRmDryRunFindsTheDirectoryOfALabWithoutARecordedName(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	id := createAliasLab(t, state, "gastown")
+	require.NoError(t, state.Driver.WriteLabRef(t.Context(), id, config.LabRef{Orch: "gastown", Driver: "mock"}))
+
+	out, _, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes", "--dry-run")
+
+	require.NoError(t, err)
+	require.Contains(t, out, filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), "gastown")+"\n")
 }
 
 func TestResetSaysWhatItDeletes(t *testing.T) {

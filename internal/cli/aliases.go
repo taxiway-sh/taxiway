@@ -90,7 +90,7 @@ func newListCmd(state *RootState) *cobra.Command {
 }
 
 // labDeletionScope says what goes with a lab. rm and destroy print it.
-const labDeletionScope = "This deletes the workspace with its unpushed work, the work pushed to the lab's local repository, the host's copy of the source, the recordings, and the lab's Langfuse project."
+const labDeletionScope = "This deletes the workspace with its unpushed work, the work pushed to the lab's local repository, the host's copy of the source, the recordings, the lab's gateway with its database, and its Langfuse project."
 
 // warnKeptFullNameDir names the directory "taxiway-<name>" that rm leaves.
 func warnKeptFullNameDir(w io.Writer, stateDir, id string) {
@@ -133,7 +133,7 @@ func newRmCmd(state *RootState) *cobra.Command {
 			}
 			if state.Flags.DryRun {
 				plan := newDryRunPlan(cmd.OutOrStdout(), "operation", "rm", ref.Lab)
-				if err := planRemove(state, ref, plan); err != nil {
+				if err := planRemove(state, id, ref, plan); err != nil {
 					return err
 				}
 				plan.Finish()

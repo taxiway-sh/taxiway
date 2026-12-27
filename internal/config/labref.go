@@ -71,8 +71,8 @@ func WriteLabRef(stateDir, id string, ref LabRef) error {
 }
 
 // LabStateDirs returns the directories of the lab id that exist: its own, and
-// "taxiway-<name>" when its ref.json records that name. Nothing else proves that
-// such a directory is not what an earlier lab left.
+// "taxiway-<name>" when its ref.json records that name and that directory has no
+// ref.json itself. Nothing else proves that it is not what an earlier lab left.
 func LabStateDirs(stateDir, id string) ([]string, error) {
 	key := LabDirOf(id)
 	if key == "" {
@@ -84,7 +84,9 @@ func LabStateDirs(stateDir, id string) ([]string, error) {
 	}
 	names := []string{key}
 	if ref.Lab != key && ValidateLabName(ref.Lab) == nil && LabDirOf(ref.Lab) == key {
-		names = append(names, ref.Lab)
+		if _, err := os.Lstat(filepath.Join(stateDir, ref.Lab, "ref.json")); os.IsNotExist(err) {
+			names = append(names, ref.Lab)
+		}
 	}
 	var dirs []string
 	for _, name := range names {

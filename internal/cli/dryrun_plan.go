@@ -195,9 +195,9 @@ func planDown(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 	return nil
 }
 
-func planRemove(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
+func planRemove(state *RootState, id string, ref config.LabRef, plan *dryRunPlan) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	dirs, err := config.LabStateDirs(stateDir, idName(ref.Lab))
+	dirs, err := config.LabStateDirs(stateDir, id)
 	if err != nil {
 		return err
 	}

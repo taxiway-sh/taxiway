@@ -1367,21 +1367,20 @@ func planDestroy(labStateDir string, otherDirs ...string) (destroyScope, error) 
 // isLabStateDir reports whether a directory belongs to one of the labs, or to a
 // lab that lost its ref.json: created_at is written after it.
 func isLabStateDir(labStateDir, name string, labs []config.LabRef) bool {
-	short := config.LabDirOf(name)
 	if config.ValidateLabName(name) != nil {
 		return false
 	}
+	short := config.LabDirOf(name)
+	_, err := os.Lstat(filepath.Join(labStateDir, name, "ref.json"))
+	hasRef := !os.IsNotExist(err)
 	for _, ref := range labs {
-		if name == ref.Lab || name == config.LabDirOf(ref.Lab) {
-			return true
+		if config.LabDirOf(ref.Lab) == short {
+			// destroy removes everything of Taxiway: also what an earlier lab of that
+			// name left, when there is nothing else in the directory.
+			return name == short || !hasRef && (name == ref.Lab || holdsOnlyLabFiles(filepath.Join(labStateDir, name)))
 		}
 	}
-	if short != name {
-		// destroy removes everything of Taxiway: also what an earlier lab of that
-		// name left, when there is nothing else in the directory.
-		return isLabStateDir(labStateDir, short, labs) && holdsOnlyLabFiles(filepath.Join(labStateDir, name))
-	}
-	if _, err := os.Lstat(filepath.Join(labStateDir, name, "ref.json")); !os.IsNotExist(err) {
+	if short != name || hasRef {
 		return false
 	}
 	_, ok := config.ReadCreatedAt(labStateDir, name)
@@ -1400,12 +1399,9 @@ func holdsOnlyLabFiles(dir string) bool {
 func (scope destroyScope) print(w io.Writer) {
 	labs := "none"
 	if len(scope.labs) > 0 {
-		var names []string
-		for _, ref := range scope.labs {
-			// A copied lab directory has the name of the first one.
-			if !slices.Contains(names, ref.Lab) {
-				names = append(names, ref.Lab)
-			}
+		names := make([]string, len(scope.labs))
+		for i, ref := range scope.labs {
+			names[i] = ref.Lab
 		}
 		labs = strings.Join(names, ", ")
 	}
@@ -1427,6 +1423,7 @@ func (scope destroyScope) print(w io.Writer) {
 	if _, err := os.Stat(scope.labStateDir); err == nil && len(scope.kept) == 0 && !holdsOther {
 		fmt.Fprintf(w, "  %s, if it is then empty\n", scope.labStateDir)
 	}
+	fmt.Fprintln(w, "Containers and volumes to delete: those of each lab's gateway, with its database, of the proxy, and of Langfuse, with its data")
 	if len(scope.kept) > 0 {
 		kept := make([]string, len(scope.kept))
 		for i, name := range scope.kept {
@@ -1557,8 +1554,9 @@ func collectDestroyLabRefs(stateDir string) ([]config.LabRef, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Without a name and a driver, it is not a file of Taxiway.
-		if ok && ref.Driver != "" && config.ValidateLabName(ref.Lab) == nil {
+		// Without a name and a driver, it is not a file of Taxiway. With another name,
+		// the directory is a renamed or copied one.
+		if ok && ref.Driver != "" && config.ValidateLabName(ref.Lab) == nil && config.LabDirOf(ref.Lab) == lab {
 			refs = append(refs, ref)
 		}
 	}

@@ -39,7 +39,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway shell <lab> --check` | Verify that the lab session target is ready without attaching |
 | `taxiway doctor <lab>` | Diagnose the lab environment |
 | `taxiway down <lab>` | Stop a lab and preserve its state |
-| `taxiway rm <lab>` | Delete a lab, with its unpushed work, its local repository and the host's copy of the source, its recordings and its Langfuse project |
+| `taxiway rm <lab>` | Delete a lab, with its unpushed work, its local repository and the host's copy of the source, its recordings, its gateway and its Langfuse project |
 | `taxiway reset <lab> --yes` | Delete everything in `/lab/work`, unpushed work included, except its `.gitkeep` and `.taxiway-*` files, and clear phase markers after success |
 
 ## Runtime
