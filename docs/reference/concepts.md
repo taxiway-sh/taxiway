@@ -81,6 +81,10 @@ proxy container is missing or stopped, `taxiway repair` starts it again. Use
 Phases are idempotent. If a phase already completed, Taxiway records that state
 and can resume from later phases.
 
+The bootstrap phase installs Node.js 24, with npm and Corepack. A lab created
+with another major version keeps it until its bootstrap phase runs again;
+`taxiway bootstrap <lab>` runs it at once.
+
 ## Workspace Repositories
 
 Attach a repository when the orchestrator should work on real code:
