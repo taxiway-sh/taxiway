@@ -17,7 +17,13 @@ checks this service at each start and restarts it when it does not answer. A lab
 created before this check gets it only when you recreate the lab.
 
 If a lab still shows this fault, or if `systemctl --user` fails in it, stop it
-with `taxiway down <lab>` and start it again with `taxiway up <lab>`.
+with `taxiway down <lab>` and start it again with `taxiway up <lab>`. In a Gas
+City lab, `taxiway up` can succeed although `systemctl --user` fails and the
+user service of its supervisor, `gascity-supervisor.service`, is not active: the
+remedy is the same.
+
+Stop the agents' work first. While the login service is stuck, `taxiway down` is
+not a clean shutdown: it can take several minutes, then Lima cuts the VM.
 
 Taxiway auto-selects Lima before Docker when both are available.
 
