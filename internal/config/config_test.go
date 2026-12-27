@@ -355,3 +355,33 @@ func TestValidateLabName_MaxLength(t *testing.T) {
 	require.NoError(t, ValidateLabName(strings.Repeat("a", 48)))
 	require.EqualError(t, ValidateLabName(strings.Repeat("a", 49)), "invalid lab name: must be 48 characters or fewer")
 }
+
+func TestLoadOrchManifest_RefusesTwoDefaults(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "orchestrators", "myorch"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "orchestrators", "myorch", "manifest.yaml"), []byte(`name: myorch
+settings:
+  - name: version
+    default: latest
+    default_note: selected from a table
+`), 0o644))
+	_, err := LoadOrchManifest(dir, "myorch")
+	require.ErrorContains(t, err, `setting "version" has both default and default_note`)
+}
+
+// Every shipped setting says what happens when it is omitted.
+func TestShippedSettingsDeclareTheirDefault(t *testing.T) {
+	root := filepath.Join("..", "..")
+	manifests, err := filepath.Glob(filepath.Join(root, "orchestrators", "*", "manifest.yaml"))
+	require.NoError(t, err)
+	require.NotEmpty(t, manifests)
+	for _, path := range manifests {
+		orch := filepath.Base(filepath.Dir(path))
+		manifest, err := LoadOrchManifest(root, orch)
+		require.NoError(t, err)
+		require.NotEmpty(t, manifest.Settings, orch)
+		for _, setting := range manifest.Settings {
+			require.NotEmpty(t, setting.Default+setting.DefaultNote, "%s: %s", orch, setting.Name)
+		}
+	}
+}

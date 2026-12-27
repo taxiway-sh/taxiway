@@ -5,7 +5,7 @@ agents:
   - claude-code
 settings:
   - name: version
-    description: Gastown release version/tag to install
+    description: Gastown release version/tag to install; latest stops at the newest release in the compatibility matrix unless beads-version is set
     default: latest
     examples:
       - "1.2.1"
@@ -13,7 +13,8 @@ settings:
     phases:
       - install
   - name: beads-version
-    description: Beads version/tag override; omitted uses the Gastown compatibility matrix
+    description: Beads version/tag override
+    default_note: selected from the Gas Town compatibility matrix
     examples:
       - "1.0.4"
       - latest

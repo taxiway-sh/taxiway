@@ -40,9 +40,9 @@ completion:
 	esac
 
 completion-bash:
-	@mkdir -p "$$HOME/.bash_completion.d"
-	./taxiway completion bash > "$$HOME/.bash_completion.d/taxiway"
-	@echo "wrote $$HOME/.bash_completion.d/taxiway"
+	@mkdir -p "$$HOME/.local/share/bash-completion/completions"
+	./taxiway completion bash > "$$HOME/.local/share/bash-completion/completions/taxiway.bash"
+	@echo "wrote $$HOME/.local/share/bash-completion/completions/taxiway.bash"
 
 completion-fish:
 	@mkdir -p "$$HOME/.config/fish/completions"

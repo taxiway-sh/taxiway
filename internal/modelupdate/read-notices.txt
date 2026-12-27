@@ -7,3 +7,4 @@
 # retirement date in the catalog. Keep its line once the page drops the notice:
 # it still keeps these models from being added. Delete it if the retirement is
 # cancelled.
+633bfdef6d36 gpt-5.5 # GPT-5.5 retirement, October 14, 2026

@@ -13,7 +13,7 @@ taxiway shell mylab
 ```
 
 The first two commands are needed once per host: without prepared credentials,
-`taxiway up` stops at the `gateway` phase.
+`taxiway up` stops before it creates the lab.
 
 `taxiway shell mylab` attaches to the Codex tmux session. Send prompts directly
 in that session.
