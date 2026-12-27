@@ -8,10 +8,15 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 const maxSourceBytes = 8 << 20
+
+// GitHub serves only the first 1000 releases, newest first, 100 per page, and
+// answers HTTP 422 beyond them.
+const maxReleasePages = 10
 
 func setGitHubAuthorization(req *http.Request, token string) {
 	if token != "" && req.URL.Scheme == "https" && req.URL.Host == "api.github.com" {
@@ -116,10 +121,18 @@ func Load(ctx context.Context, client *http.Client, fixtureDir string) (Sources,
 			return Sources{}, err
 		}
 		for page := 2; ; page++ {
-			if page > 100 {
-				return Sources{}, fmt.Errorf("litellm release inventory exceeds page limit")
-			}
 			if len(all) < (page-1)*100 {
+				break
+			}
+			if page > maxReleasePages {
+				// The rest is older than every release listed. That is enough as
+				// long as the list still goes back to the pinned release.
+				if !slices.ContainsFunc(all, func(raw json.RawMessage) bool {
+					var r release
+					return json.Unmarshal(raw, &r) == nil && r.Tag == "v"+s.PinnedVersion
+				}) {
+					return Sources{}, fmt.Errorf("litellm releases: pinned release v%s is not among the latest %d", s.PinnedVersion, len(all))
+				}
 				break
 			}
 			data, err := fetch(ctx, client, ReleasesURL+"&page="+fmt.Sprint(page))
