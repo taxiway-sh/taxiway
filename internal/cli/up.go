@@ -1066,11 +1066,16 @@ func newDownCmd(state *RootState) *cobra.Command {
 // ── taxiway shell ────────────────────────────────────────────────────────────────
 
 func newShellCmd(state *RootState) *cobra.Command {
-	var check bool
+	var check, noSession bool
 	var input string
 	cmd := &cobra.Command{
-		Use:               "shell <lab>",
-		Short:             "Open a shell in the lab",
+		Use:   "shell <lab>",
+		Short: "Open a shell in the lab",
+		Long: `Attach to the lab's shell or orchestrator session.
+
+With --no-session, open a login shell in the lab instead, beside that session or
+without it. Use it when the last start failed and left no session. It starts,
+stops and deletes nothing.`,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -1088,6 +1093,12 @@ func newShellCmd(state *RootState) *cobra.Command {
 			ref, err := loadLabRef(ctx, state, id)
 			if err != nil {
 				return err
+			}
+			if noSession {
+				if check || input != "" {
+					return fmt.Errorf("--no-session opens a shell: use it without --check and --input")
+				}
+				return openLabShell(ctx, state, ref)
 			}
 			target, err := resolveShellTarget(ctx, state, ref)
 			if err != nil {
@@ -1116,7 +1127,24 @@ func newShellCmd(state *RootState) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "Check that the lab shell target is ready without opening it")
 	cmd.Flags().StringVar(&input, "input", "", "Send literal input followed by Enter to the lab shell target")
+	cmd.Flags().BoolVar(&noSession, "no-session", false, "Open a login shell in the lab without its orchestrator session")
 	return cmd
+}
+
+// openLabShell opens a login shell, which loads the lab's gateway environment.
+func openLabShell(ctx context.Context, state *RootState, ref config.LabRef) error {
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return err
+	}
+	// A full up would run start again, which may be what failed.
+	if err := ensureLabRunning(ctx, d, ref, "taxiway up "+ref.Lab+" --prepare-only"); err != nil {
+		return err
+	}
+	return d.InteractiveExec(ctx, idName(ref.Lab), driver.InteractiveExecRequest{
+		Workdir: LabRepoRoot,
+		Argv:    []string{"bash", "-l"},
+	})
 }
 
 func sendShellInput(ctx context.Context, d driver.Driver, id string, target shellTarget, input string) error {

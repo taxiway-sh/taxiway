@@ -63,6 +63,23 @@ func resolveShellTarget(ctx context.Context, state *RootState, ref config.LabRef
 	}, nil
 }
 
+// ensureLabRunning fails when the lab is stopped, naming startCommand, or when its
+// container or VM is gone: only a forced up then sets up a new one.
+func ensureLabRunning(ctx context.Context, d driver.Driver, ref config.LabRef, startCommand string) error {
+	status, err := d.Status(ctx, idName(ref.Lab))
+	if err != nil {
+		return fmt.Errorf("check lab state: %w", err)
+	}
+	switch status.State {
+	case "running":
+		return nil
+	case "absent":
+		return fmt.Errorf("the container or VM of lab %q no longer exists; create it again with: %s", ref.Lab, resumeFromBeginningCommand(ref))
+	default:
+		return fmt.Errorf("lab %q is not running; start it with: %s", ref.Lab, startCommand)
+	}
+}
+
 func ensureTmuxSession(ctx context.Context, state *RootState, ref config.LabRef, session string) error {
 	id := idName(ref.Lab)
 	d, err := driverForRef(state, ref)
@@ -73,9 +90,16 @@ func ensureTmuxSession(ctx context.Context, state *RootState, ref config.LabRef,
 		Argv: []string{"tmux", "has-session", "-t", session},
 	})
 	if err != nil || res.ExitCode != 0 {
+		// The command fails in the same way when the lab itself is stopped.
+		if err := ensureLabRunning(ctx, d, ref, "taxiway up "+ref.Lab); err != nil {
+			return err
+		}
+		if err != nil {
+			return fmt.Errorf("check shell session of lab %q: %w", ref.Lab, err)
+		}
 		return fmt.Errorf(
-			"lab %q shell session %q is not running\n\nThe tmux session may have been closed, for example after exiting the agent or pressing Ctrl-C.\n\nRestart it with:\ttaxiway up %s --from start --force\nDiagnose with:\ttaxiway doctor %s",
-			ref.Lab, session, ref.Lab, ref.Lab,
+			"lab %q shell session %q is not running\n\nThe tmux session may have been closed, for example after exiting the agent or pressing Ctrl-C, or the last start failed.\n\nEnter the lab without it:\ttaxiway shell %s --no-session\nDiagnose with:\ttaxiway doctor %s\nStart it again, once the cause of a failed start is fixed:\ttaxiway up %s --from start --force",
+			ref.Lab, session, ref.Lab, ref.Lab, ref.Lab,
 		)
 	}
 	return nil

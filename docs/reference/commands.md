@@ -50,6 +50,7 @@ lab is running, `--dry-run` shows the same list.
 | `taxiway record rm <lab> <name> [--force]` | Remove a recording and its cast file |
 | `taxiway shell <lab>` | Attach to the lab shell or orchestrator session |
 | `taxiway shell <lab> --check` | Verify that the lab session target is ready without attaching |
+| `taxiway shell <lab> --no-session` | Open a login shell in a running lab, even when its session is missing; deletes nothing |
 | `taxiway doctor <lab>` | Diagnose the lab environment |
 | `taxiway down <lab>` | Stop a lab and preserve its state |
 | `taxiway rm <lab>` | Delete a lab |

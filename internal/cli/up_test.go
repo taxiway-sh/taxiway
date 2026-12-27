@@ -1615,11 +1615,61 @@ func TestShell_TmuxSessionMissing(t *testing.T) {
 	require.Contains(t, err.Error(), `shell session "gastown" is not running`)
 	require.Contains(t, err.Error(), "gastown")
 	require.Contains(t, err.Error(), "taxiway up gastown --from start --force")
-	require.Contains(t, err.Error(), "taxiway doctor")
-	require.NotContains(t, err.Error(), "taxiway shell gastown")
+	require.Contains(t, err.Error(), "taxiway doctor gastown")
+	require.Contains(t, err.Error(), "taxiway shell gastown --no-session")
 
 	// ShellExec must NOT have been called.
 	require.Empty(t, mock.ShellExecLog, "ShellExec must not be called when tmux session is absent")
+}
+
+func TestShellNoSessionOpensALoginShellWithoutTheSession(t *testing.T) {
+	for _, running := range []bool{true, false} {
+		t.Run(fmt.Sprintf("running=%v", running), func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			id := idName("gastown")
+			require.NoError(t, state.Driver.Create(testCtx(t), id, driver.CreateOptions{}))
+			require.NoError(t, state.Driver.WriteLabRef(testCtx(t), id,
+				config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "mock"},
+			))
+			if !running {
+				require.NoError(t, state.Driver.Stop(testCtx(t), id))
+			}
+			var execs [][]string
+			mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+				execs = append(execs, req.Argv)
+				return driver.MockExecResponse{ExitCode: 1}
+			}
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, "shell", "gastown", "--no-session")
+
+			require.Empty(t, execs, "no other command may run in the lab")
+			require.Empty(t, mock.ShellExecLog)
+			if !running {
+				require.ErrorContains(t, err, "start it with: taxiway up gastown")
+				require.Empty(t, mock.InteractiveExecLog)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, mock.InteractiveExecLog, 1)
+			call := mock.InteractiveExecLog[0]
+			require.Equal(t, id, call.ID)
+			require.Equal(t, []string{"bash", "-l"}, call.Argv)
+			require.Equal(t, LabRepoRoot, call.Workdir)
+		})
+	}
+}
+
+func TestShellNoSessionRejectsSessionFlags(t *testing.T) {
+	for _, args := range [][]string{{"--check"}, {"--input", "gt status"}} {
+		root, state, mock, stdout, stderr := buildUpTestRoot(t)
+		require.NoError(t, state.Driver.Create(testCtx(t), idName("gastown"), driver.CreateOptions{}))
+		require.NoError(t, state.Driver.WriteLabRef(testCtx(t), idName("gastown"),
+			config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "mock"},
+		))
+		_, _, err := execUpRoot(t, root, stdout, stderr, append([]string{"shell", "gastown", "--no-session"}, args...)...)
+		require.ErrorContains(t, err, "use it without --check and --input")
+		require.Empty(t, mock.InteractiveExecLog)
+	}
 }
 
 // ---- taxiway rm clears phases ----

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -80,7 +81,58 @@ func TestResolveShellTargetErrorsWhenDefaultTmuxSessionIsMissing(t *testing.T) {
 	require.Contains(t, err.Error(), "tmux session may have been closed")
 	require.Contains(t, err.Error(), "taxiway up gastown --from start --force")
 	require.Contains(t, err.Error(), "taxiway doctor")
-	require.NotContains(t, err.Error(), "taxiway shell gastown")
+	require.Contains(t, err.Error(), "taxiway shell gastown --no-session")
+}
+
+func TestShellTargetOfALabThatIsNotRunning(t *testing.T) {
+	for _, tc := range []struct{ flag, start string }{
+		{"", "taxiway up gastown"},
+		{"--check", "taxiway up gastown"},
+		{"--no-session", "taxiway up gastown --prepare-only"},
+	} {
+		t.Run("shell "+tc.flag, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+			id := createAliasLab(t, state, "gastown")
+			args := []string{"shell", "gastown"}
+			if tc.flag != "" {
+				args = append(args, tc.flag)
+			}
+
+			require.NoError(t, mock.Stop(context.Background(), id))
+			_, _, err := execAlias(t, root, stdout, stderr, args...)
+			require.EqualError(t, err, `lab "gastown" is not running; start it with: `+tc.start)
+		})
+	}
+}
+
+// goneLabDriver acts as if the container or VM was removed outside Taxiway.
+type goneLabDriver struct{ *driver.MockDriver }
+
+func (goneLabDriver) Status(_ context.Context, id string) (driver.Status, error) {
+	return driver.Status{Name: id, State: "absent", Driver: "mock"}, nil
+}
+
+func TestShellOfALabWhoseContainerIsGone(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	createAliasLab(t, state, "gastown")
+	state.Driver = goneLabDriver{mock}
+
+	_, _, err := execAlias(t, root, stdout, stderr, "shell", "gastown", "--no-session")
+
+	require.EqualError(t, err, `the container or VM of lab "gastown" no longer exists; create it again with: taxiway up gastown --type gastown --force`)
+}
+
+func TestShellTargetReportsADriverError(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	createAliasLab(t, state, "gastown")
+	mock.ExecResponder = func(string, driver.ExecRequest) driver.MockExecResponse {
+		return driver.MockExecResponse{ExitCode: -1, Err: errors.New("connection refused")}
+	}
+
+	_, _, err := execAlias(t, root, stdout, stderr, "shell", "gastown", "--check")
+
+	require.ErrorContains(t, err, "connection refused")
+	require.NotContains(t, err.Error(), "may have been closed")
 }
 
 func writeShellManifest(t *testing.T, repoDir, orch, content string) {
