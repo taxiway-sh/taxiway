@@ -8,6 +8,13 @@ local driver when `limactl` is available.
 - `limactl` on `PATH`.
 - A host that can run Lima instances.
 
+Use Lima 2.3 or later. With earlier versions, the first boot of a lab more often
+leaves the guest's login service, `systemd-logind`, in a busy loop: it uses a
+whole CPU and each new login waits two minutes
+([Lima issue 5570](https://github.com/lima-vm/lima/issues/5570)). The template
+checks this service at each start and restarts it when it does not answer. A lab
+created before this check gets it only when you recreate the lab.
+
 Taxiway auto-selects Lima before Docker when both are available.
 
 The shared gateway is not part of the Lima VM. It runs on the host through
