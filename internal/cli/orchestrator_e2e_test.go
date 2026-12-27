@@ -52,6 +52,8 @@ type e2eOrchestratorExpectations struct {
 	readinessActions func(*testing.T, *RootState, string, string)
 	// upSettings are explicit, non-default selections proven by the up scenario.
 	upSettings []string
+	// upProfile is the orchestrator profile selected in the up scenario.
+	upProfile string
 	// settingsFile means Claude reads its bypass-warning setting from a
 	// --settings file written by the orchestrator instead of inline JSON.
 	settingsFile bool
@@ -91,6 +93,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			// Gastown approves each working directory when its agent launches.
 			workspaceTrustedBeforeStart: false, assertSessions: assertE2EGastownSessions,
 			checkHandoff: runE2EGastownHandoff, readinessActions: runE2EGastownReadinessActions,
+			upProfile:      "budget",
 			resetStopLabel: "Stopping Gas Town services when present",
 		}
 	case "gascity":
@@ -891,6 +894,9 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 		args := []string{"up", lab, "--type", orch, "--repo", e2eFixtureRepoURL, "--skip-auth-check", "--set", "auth_mode=api-key", "--set", "model=" + expectations.model, "--set", e2eHarnessPin(orch)}
 		for _, setting := range expectations.upSettings {
 			args = append(args, "--set", setting)
+		}
+		if expectations.upProfile != "" {
+			args = append(args, "--profile", expectations.upProfile)
 		}
 		runE2ECommand(t, root, tb, args...)
 		runE2EAssert(t, "assert:phase-started", func(t *testing.T) {
@@ -2036,8 +2042,14 @@ func assertE2EClaudeEnvironment(t *testing.T, state *RootState, id, socket, sess
 	ref, ok, err := state.Driver.ReadLabRef(context.Background(), id)
 	require.NoError(t, err)
 	require.True(t, ok)
+	model := e2eExpectations(t, ref.Orch).model
+	if ref.OrchestratorProfile != nil {
+		// The budget profile gives Sonnet to every role that keeps a session.
+		require.Equal(t, "budget", ref.OrchestratorProfile.Name)
+		model = e2eClaudeModelAliases(t)["sonnet"]
+	}
 	expected, err := json.Marshal(map[string]any{
-		"model":           e2eExpectations(t, ref.Orch).model,
+		"model":           model,
 		"harness_version": ref.Settings["claude-code-version"],
 		"models":          e2eGatewayModelNames(t, ref.Orch),
 		"aliases":         e2eClaudeModelAliases(t),

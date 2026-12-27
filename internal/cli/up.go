@@ -585,7 +585,7 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 			continue
 		}
 
-		profileMustRun := opts.profileChanged && (phase == phases.PhaseWorkspace || phase == phases.PhaseStart)
+		profileMustRun := opts.profileChanged && phase == phases.PhaseStart
 		settingsMustRun := opts.settingsChanged && phase != phases.PhaseCreate
 		phaseDone := phases.Done(stateDir, id, phase)
 		if phase == phases.PhaseCreate && phaseDone && !opts.force {
@@ -1002,9 +1002,6 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		if script == "" {
 			return nil // no workspace.sh = skip silently
 		}
-		if err := prepareOrchestratorProfileRuntime(ctx, state, ref, baseEnv, clearProfile); err != nil {
-			return err
-		}
 		if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
 			return err
 		}
@@ -1021,7 +1018,7 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		if err := preparePortForward(ctx, state, ref, baseEnv); err != nil {
 			return err
 		}
-		if err := prepareOrchestratorProfileRuntime(ctx, state, ref, baseEnv, clearProfile); err != nil {
+		if err := prepareOrchestratorProfileRuntime(state, ref, baseEnv, clearProfile); err != nil {
 			return err
 		}
 		return execScriptWithRef(ctx, state, ref, script, baseEnv)

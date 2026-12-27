@@ -145,6 +145,24 @@ func TestPlanPhaseAnnouncesProfileClear(t *testing.T) {
 	require.Contains(t, stdout.String(), "Clearing the configured orchestrator profile")
 }
 
+func TestPlanStartReceivesTheProfile(t *testing.T) {
+	repoDir := t.TempDir()
+	orchDir := filepath.Join(repoDir, "orchestrators", "gastown")
+	require.NoError(t, os.MkdirAll(filepath.Join(orchDir, "profiles", "budget"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(orchDir, "start.sh"), []byte("#!/bin/bash\necho \"profile: ${TAXIWAY_ORCH_PROFILE_NAME:-none}\"\n"), 0o755))
+	state := &RootState{
+		RepoDir: repoDir,
+		Flags:   GlobalFlags{DryRun: true, StateDir: t.TempDir()},
+		Driver:  driver.NewDryRun(driver.NewMockDriver(t.TempDir())),
+	}
+	ref := config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock", OrchestratorProfile: &config.OrchestratorProfile{Name: "budget"}}
+	var stdout, stderr bytes.Buffer
+
+	require.NoError(t, planPhase(context.Background(), state, ref, phases.PhaseStart, &stdout, &stderr, phasePlanOptions{}))
+
+	require.Contains(t, stdout.String(), "profile: budget")
+}
+
 func TestStoppedLabDryRunPlansWithoutExecutingInsideLab(t *testing.T) {
 	_, state, mock, _, _ := buildAliasTestRoot(t)
 	createAliasLab(t, state, "gastown")

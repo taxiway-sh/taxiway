@@ -92,6 +92,10 @@ case "${1:-}" in
         touch "${GT_DAEMON_STARTED_FILE:-$GT_LOG.daemon-started}"
         exit 0
         ;;
+      stop)
+        rm -f "${GT_DAEMON_STARTED_FILE:-$GT_LOG.daemon-started}"
+        exit 0
+        ;;
       logs)
         if [[ -f "${GT_DAEMON_STARTED_FILE:-$GT_LOG.daemon-started}" ]]; then
           printf '%s\n' "${GT_DAEMON_LOGS_OUTPUT:-daemon logs}"
@@ -235,6 +239,181 @@ PY
     _fail "restart applies MCP settings (${value:-defaults})"
   fi
 done
+
+echo "=== gastown start routes roles to the models of the profile ==="
+profile_dir="$SCRIPT_DIR/../../../../orchestrators/gastown/profiles/budget"
+hq_profile="$tmp/hq-profile"
+mkdir -p "$hq_profile/.claude"
+touch "$hq_profile/.taxiway-hq-initialized"
+
+_start_profile_hq() {
+  env PATH="$fake_bin:$PATH" HOME="$home" GT_LOG="$gt_log" TMUX_LOG="$tmux_log" \
+    GT_DAEMON_STATUS_AFTER_START_OUTPUT="Daemon is running. Last heartbeat: now" \
+    GT_DAEMON_LOGS_OUTPUT="Heartbeat complete (#1)" \
+    TAXIWAY_HQ_DIR="$hq_profile" TAXIWAY_LITELLM_API_KEY="test-key" TAXIWAY_SET_MODEL="test-selected-claude-model" \
+    ANTHROPIC_DEFAULT_SONNET_MODEL="test-sonnet" ANTHROPIC_DEFAULT_HAIKU_MODEL="test-haiku" \
+    "$@" bash "$START_SH" >/dev/null
+}
+
+# _check_routing <models>: "budget", "single" for the preset alone, or "removed" for
+# the preset alone after a profile.
+_check_routing() {
+  python3 - "$hq_profile" "$1" <<'PY'
+import json
+import sys
+
+hq, routing = sys.argv[1:]
+settings = json.load(open(f"{hq}/settings/config.json"))
+registry = json.load(open(f"{hq}/settings/agents.json"))["agents"]
+low = {"boot", "dog"}
+for role in ("boot", "crew", "deacon", "dog", "mayor", "polecat", "refinery", "witness"):
+    name = settings["role_agents"][role]
+    # Gas Town prefers an agent of config.json, which would bypass the launcher.
+    assert name not in settings.get("agents", {}), role
+    agent = registry[name]
+    model = "test-selected-claude-model"
+    if routing == "budget":
+        model = "test-haiku" if role in low else "test-sonnet"
+    assert agent["command"] == "/lab/orchestrators/gastown/launch-agent.sh", role
+    assert agent["args"] == [hq, "claude", "--model", model, "--dangerously-skip-permissions"], (role, agent["args"])
+    assert agent["process_names"] == ["claude", "node"], role
+# What Gas Town falls back to must stay behind the gateway.
+assert settings["default_agent"] == "claude-code-litellm", settings["default_agent"]
+assert "claude-code-litellm" in registry
+if routing == "budget":
+    assert settings["role_effort"]["boot"] == "low"
+else:
+    for key in ("role_effort", "cost_tier", "scheduler"):
+        assert key not in settings, key
+if routing == "removed":
+    # A running agent hands off to the agent it was started with.
+    for name in ("claude-sonnet", "claude-haiku"):
+        assert registry[name]["command"] == "/lab/orchestrators/gastown/launch-agent.sh", name
+PY
+}
+
+_expect_routing() {
+  if _check_routing "$2"; then _pass "$1"; else _fail "$1"; fi
+}
+
+_start_profile_hq
+_expect_routing "without a profile, every role has the single model" single
+
+: > "$gt_log"
+_start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$profile_dir"
+_expect_routing "the budget profile chooses the model of each role" budget
+_assert_order "a running daemon restarts to know the new agents" "$(cat "$gt_log")" "gt daemon stop" "gt daemon start"
+
+: > "$gt_log"
+_start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$profile_dir"
+_expect_routing "installing the profile again gives the same routing" budget
+_assert_not_contains "the daemon keeps running when nothing changed" "$(cat "$gt_log")" "gt daemon stop"
+
+: > "$gt_log"
+_start_profile_hq
+_expect_routing "a start without the profile goes back to the single model" removed
+_assert_contains "the daemon restarts after that too" "$(cat "$gt_log")" "gt daemon stop"
+
+_start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$profile_dir"
+_start_profile_hq TAXIWAY_ORCH_PROFILE_CLEAR=true
+_expect_routing "removing the profile restores the single model" removed
+
+python3 - "$hq_profile/settings/config.json" <<'PY'
+import json
+import sys
+
+settings = json.load(open(sys.argv[1]))
+settings["scheduler"] = {"max_polecats": 3}
+json.dump(settings, open(sys.argv[1], "w"))
+path = sys.argv[1].replace("config.json", "agents.json")
+registry = json.load(open(path))
+registry["agents"]["own-agent"] = {"command": "own-command"}
+json.dump(registry, open(path, "w"))
+PY
+_start_profile_hq
+_assert_contains "without a profile, a start keeps the lab's own settings" "$(cat "$hq_profile/settings/config.json")" '"max_polecats": 3'
+_assert_contains "without a profile, a start keeps the lab's own agents" "$(cat "$hq_profile/settings/agents.json")" '"own-command"'
+
+touch "$hq_profile/from-the-former-hq"
+_start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$profile_dir" TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=true
+if [[ ! -e "$hq_profile/from-the-former-hq" ]]; then _pass "a forced start replaces the HQ"; else _fail "a forced start replaces the HQ"; fi
+_expect_routing "a forced start installs the profile in the new HQ" budget
+
+_profile_plan() {
+  env PATH="$fake_bin:$PATH" HOME="$home" GT_LOG="$gt_log" TMUX_LOG="$tmux_log" TAXIWAY_EXECUTION_MODE=plan \
+    TAXIWAY_HQ_DIR="$hq_profile" TAXIWAY_LITELLM_API_KEY="test-key" TAXIWAY_SET_MODEL="test-selected-claude-model" "$@" bash "$START_SH"
+}
+_assert_contains "the plan says that the settings of a removed profile are reset" "$(_profile_plan)" "Resetting the Gas Town settings of the removed profile"
+python3 - "$hq_profile/settings/agents.json" <<'PY'
+import json
+import sys
+
+registry = json.load(open(sys.argv[1]))
+registry["agents"]["own-agent"] = {"command": "own-command"}
+json.dump(registry, open(sys.argv[1], "w"))
+PY
+_assert_not_contains "the plan of a selected profile resets nothing" "$(_profile_plan TAXIWAY_ORCH_PROFILE_NAME=budget)" "Resetting the Gas Town settings"
+_start_profile_hq
+_expect_routing "removing the profile after a forced start restores the single model" removed
+_assert_contains "removing a profile keeps the lab's own agents" "$(cat "$hq_profile/settings/agents.json")" '"own-command"'
+
+echo "=== gastown start keeps every role on a launcher agent ==="
+# The user's own Claude agent, added in the lab without a profile.
+python3 - "$hq_profile/settings/config.json" <<'PY'
+import json
+import sys
+
+settings = json.load(open(sys.argv[1]))
+settings["agents"] = {"own-claude": {"command": "claude", "args": ["--model", "own-model"], "env": {"ANTHROPIC_BASE_URL": "http://own.example"}}}
+json.dump(settings, open(sys.argv[1], "w"))
+PY
+_start_profile_hq
+if python3 - "$hq_profile/settings" <<'PY'
+import json
+import sys
+
+settings = json.load(open(f"{sys.argv[1]}/config.json"))
+registry = json.load(open(f"{sys.argv[1]}/agents.json"))["agents"]
+assert settings["agents"] == {"own-claude": {"command": "claude", "args": ["--model", "own-model"], "env": {"ANTHROPIC_BASE_URL": "http://own.example"}}}
+assert "own-claude" not in registry
+PY
+then
+  _pass "without a profile, a start leaves the user's own Claude agent alone"
+else
+  _fail "without a profile, a start leaves the user's own Claude agent alone"
+fi
+
+other_profile="$tmp/other-profile"
+mkdir -p "$other_profile/settings"
+cat > "$other_profile/settings/config.json" <<'JSON'
+{
+  "default_agent": "cheap",
+  "agents": {
+    "cheap": {"command": "claude", "args": ["--model", "sonnet"]},
+    "not-claude": {"command": "other-tool"}
+  },
+  "role_agents": {"mayor": "missing", "crew": "not-claude", "witness": "cheap"}
+}
+JSON
+_start_profile_hq TAXIWAY_ORCH_PROFILE_DIR="$other_profile"
+if python3 - "$hq_profile/settings" <<'PY'
+import json
+import sys
+
+roles = json.load(open(f"{sys.argv[1]}/config.json"))["role_agents"]
+registry = json.load(open(f"{sys.argv[1]}/agents.json"))["agents"]
+assert roles["mayor"] == "claude-code-litellm", roles
+assert roles["crew"] == "claude-code-litellm", roles
+assert roles["witness"] == "cheap", roles
+assert roles["deacon"] == "cheap", roles
+for role, name in roles.items():
+    assert registry[name]["command"] == "/lab/orchestrators/gastown/launch-agent.sh", role
+PY
+then
+  _pass "a role with an unknown or other agent uses the lab's preset"
+else
+  _fail "a role with an unknown or other agent uses the lab's preset"
+fi
 
 echo "=== gastown start logs daemon output when gt up fails ==="
 
