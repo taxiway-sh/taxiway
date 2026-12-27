@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -98,6 +99,7 @@ func TestDryRunInstallAndVerifyPlansKeepOrchestratorBeforeAgents(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.orch+"/"+string(tt.phase), func(t *testing.T) {
+			toolCalls := planScriptTestPath(t)
 			state := &RootState{
 				RepoDir: repoDir,
 				Flags:   GlobalFlags{DryRun: true, StateDir: t.TempDir()},
@@ -110,6 +112,11 @@ func TestDryRunInstallAndVerifyPlansKeepOrchestratorBeforeAgents(t *testing.T) {
 				InspectionAvailable: false,
 			})
 
+			calls, readErr := os.ReadFile(toolCalls)
+			if !os.IsNotExist(readErr) {
+				require.NoError(t, readErr)
+			}
+			require.Empty(t, string(calls), "a plan must not run these programs")
 			require.NoError(t, err)
 			require.Empty(t, stderr.String())
 			output := stdout.String()
@@ -121,6 +128,26 @@ func TestDryRunInstallAndVerifyPlansKeepOrchestratorBeforeAgents(t *testing.T) {
 			require.Less(t, orchestratorIndex, agentIndex)
 		})
 	}
+}
+
+// planScriptTestPath limits PATH to the shell tools that the plans need and to
+// stand-ins for the programs that a broken plan mode could run. Each stand-in
+// fails and records its call in the returned file.
+func planScriptTestPath(t *testing.T) string {
+	t.Helper()
+	binDir := t.TempDir()
+	calls := filepath.Join(t.TempDir(), "calls")
+	for _, name := range []string{"bash", "dirname"} {
+		resolved, err := exec.LookPath(name)
+		require.NoError(t, err)
+		require.NoError(t, os.Symlink(resolved, filepath.Join(binDir, name)))
+	}
+	for _, name := range []string{"claude", "codex", "npm", "sudo"} {
+		script := "#!/bin/sh\nprintf '%s\\n' \"" + name + " $*\" >> '" + calls + "'\nexit 97\n"
+		require.NoError(t, os.WriteFile(filepath.Join(binDir, name), []byte(script), 0o755))
+	}
+	t.Setenv("PATH", binDir)
+	return calls
 }
 
 func TestPlanPhaseAnnouncesProfileClear(t *testing.T) {
