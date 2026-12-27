@@ -27,6 +27,7 @@ Lab state defaults to:
 ```
 
 Override it with `--state-dir <path>` or `TAXIWAY_LAB_STATE_DIR`.
+`taxiway destroy` deletes only the labs in that directory and keeps other files.
 
 When running Taxiway from a source checkout, an `.envrc` redirects all state
 paths into the checkout — see [Development](../contributing/development.md).

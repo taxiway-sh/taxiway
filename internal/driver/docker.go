@@ -7,7 +7,7 @@
 //   - Copy    → docker cp
 //   - Stop    → docker stop
 //   - Start   → docker start
-//   - Delete  → docker rm -f + docker volume rm + os.RemoveAll(idDir), after a
+//   - Delete  → docker rm -f + docker volume rm + config.RemoveLabState, after a
 //     short-lived container has emptied what the host user may not delete
 package driver
 
@@ -327,7 +327,7 @@ func (d *DockerDriver) Delete(_ context.Context, id string) error {
 	if err := d.removeSharedDirs(id); err != nil {
 		return err
 	}
-	return os.RemoveAll(d.idDir(id))
+	return config.RemoveLabState(d.stateDir, id)
 }
 
 // removeSharedDirs deletes what the lab wrote in its bind mounts. On native
@@ -335,21 +335,31 @@ func (d *DockerDriver) Delete(_ context.Context, id string) error {
 // them, a short-lived container does. The rest of the state directory goes last,
 // so that a failure leaves the lab listed and `taxiway rm` can be run again.
 func (d *DockerDriver) removeSharedDirs(id string) error {
+	labDirs, err := config.LabStateDirs(d.stateDir, id)
+	if err != nil {
+		return err
+	}
 	args := []string{"run", "--rm", "--network", "none"}
 	var refused, mounted []string
-	for _, name := range []string{"git", "recordings"} {
-		dir := filepath.Join(d.idDir(id), name)
-		if err := os.RemoveAll(dir); errors.Is(err, os.ErrPermission) {
-			refused = append(refused, dir)
-			// Docker takes a relative path for the name of a volume.
-			source, err := filepath.Abs(dir)
-			if err != nil {
+	for _, labDir := range labDirs {
+		for _, name := range []string{"git", "recordings"} {
+			dir := filepath.Join(labDir, name)
+			if err := os.RemoveAll(dir); errors.Is(err, os.ErrPermission) {
+				// Docker takes a relative path for the name of a volume.
+				source, err := filepath.Abs(dir)
+				if err != nil {
+					return fmt.Errorf("docker: remove %s: %w", dir, err)
+				}
+				mount := "/shared/" + name
+				if labDir != d.idDir(id) {
+					mount = "/shared/" + filepath.Base(labDir) + "/" + name
+				}
+				refused = append(refused, dir)
+				mounted = append(mounted, mount)
+				args = append(args, "-v", source+":"+mount)
+			} else if err != nil {
 				return fmt.Errorf("docker: remove %s: %w", dir, err)
 			}
-			mounted = append(mounted, "/shared/"+name)
-			args = append(args, "-v", source+":/shared/"+name)
-		} else if err != nil {
-			return fmt.Errorf("docker: remove %s: %w", dir, err)
 		}
 	}
 	if len(refused) == 0 {

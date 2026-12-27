@@ -167,7 +167,7 @@ func (m *MockDriver) Delete(ctx context.Context, id string) error {
 	if !exists {
 		return fmt.Errorf("lab %q does not exist", id)
 	}
-	return os.RemoveAll(m.idDir(id))
+	return config.RemoveLabState(m.stateDir, id)
 }
 
 func (m *MockDriver) Status(ctx context.Context, id string) (Status, error) {
