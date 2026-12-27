@@ -21,7 +21,20 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway gateway <lab>` | Reconcile generated lab gateway access |
 | `taxiway workspace <lab>` | Prepare the lab workspace |
 | `taxiway auth <lab> [agent...]` | Run lab agent authentication interactively |
-| `taxiway start <lab>` | Start lab runtime sessions |
+| `taxiway start <lab> [--force --yes]` | Start lab runtime sessions; `--force` deletes the Gas Town HQ or Gas City city first |
+
+`--force` has two meanings:
+
+| Command | Effect of `--force` |
+|---|---|
+| `up`, `prepare`, `run` | Run phases again even if they are done. The Gas Town HQ or Gas City city is kept |
+| `start` | Delete the Gas Town HQ or Gas City city and create it again. Claude Code and Codex labs ignore it |
+
+When there is an HQ or a city, `taxiway start --force` lists what it would
+delete, with the Git repositories that hold uncommitted or unpushed work, and
+stops. Files that Git ignores are not listed, and the list says when
+Taxiway cannot tell what is pushed. Add `--yes` to delete it. While the
+lab is running, `--dry-run` shows the same list.
 
 ## Labs
 
@@ -37,6 +50,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway record rm <lab> <name> [--force]` | Remove a recording and its cast file |
 | `taxiway shell <lab>` | Attach to the lab shell or orchestrator session |
 | `taxiway shell <lab> --check` | Verify that the lab session target is ready without attaching |
+| `taxiway shell <lab> --no-session` | Open a login shell in a running lab, even when its session is missing; deletes nothing |
 | `taxiway doctor <lab>` | Diagnose the lab environment |
 | `taxiway down <lab>` | Stop a lab and preserve its state |
 | `taxiway rm <lab>` | Delete a lab |

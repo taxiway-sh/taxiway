@@ -273,7 +273,7 @@ Use --from <phase> to resume from a specific phase.`,
 	}
 
 	addTypeFlag(cmd, state, &orchType)
-	cmd.Flags().BoolVar(&force, "force", false, "re-run all phases even if already done")
+	cmd.Flags().BoolVar(&force, "force", false, "re-run all phases even if already done; keeps the Gas Town HQ or Gas City city")
 	cmd.Flags().StringVar(&fromPhase, "from", "", "resume from phase: create, bootstrap, install, verify, gateway, workspace, auth, start")
 	cmd.Flags().BoolVar(&prepareOnly, "prepare-only", false, "run only prepare phases: create, bootstrap, install, verify")
 	cmd.Flags().BoolVar(&skipGateway, "skip-gateway", false, "skip the gateway phase")
@@ -447,7 +447,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().BoolVar(&force, "force", false, "re-run run phases even if already done")
+	cmd.Flags().BoolVar(&force, "force", false, "re-run run phases even if already done; keeps the Gas Town HQ or Gas City city")
 	cmd.Flags().BoolVar(&skipGateway, "skip-gateway", false, "skip the gateway phase")
 	cmd.Flags().BoolVar(&skipWorkspace, "skip-workspace", false, "skip the workspace phase")
 	cmd.Flags().BoolVar(&skipAuthCheck, "skip-auth-check", false, "skip declared agent authentication checks before start")
@@ -748,6 +748,10 @@ func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) 
 		"TAXIWAY_ORCH": orch,
 		"TAXIWAY_LAB":  ref.Lab,
 		"TAXIWAY_ID":   idName(ref.Lab),
+		// Always sent, so that no value left in the lab can ask for a deletion.
+		// Only "taxiway start" sets them to true.
+		"TAXIWAY_FORCE":           "false",
+		"TAXIWAY_FORCE_CONFIRMED": "false",
 	}
 	if hqDir := os.Getenv("TAXIWAY_HQ_DIR"); hqDir != "" {
 		env["TAXIWAY_HQ_DIR"] = hqDir
@@ -1078,11 +1082,16 @@ func newDownCmd(state *RootState) *cobra.Command {
 // ── taxiway shell ────────────────────────────────────────────────────────────────
 
 func newShellCmd(state *RootState) *cobra.Command {
-	var check bool
+	var check, noSession bool
 	var input string
 	cmd := &cobra.Command{
-		Use:               "shell <lab>",
-		Short:             "Open a shell in the lab",
+		Use:   "shell <lab>",
+		Short: "Open a shell in the lab",
+		Long: `Attach to the lab's shell or orchestrator session.
+
+With --no-session, open a login shell in the lab instead, beside that session or
+without it. Use it when the last start failed and left no session. It starts,
+stops and deletes nothing.`,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -1100,6 +1109,12 @@ func newShellCmd(state *RootState) *cobra.Command {
 			ref, err := loadLabRef(ctx, state, id)
 			if err != nil {
 				return err
+			}
+			if noSession {
+				if check || input != "" {
+					return fmt.Errorf("--no-session opens a shell: use it without --check and --input")
+				}
+				return openLabShell(ctx, state, ref)
 			}
 			target, err := resolveShellTarget(ctx, state, ref)
 			if err != nil {
@@ -1128,7 +1143,25 @@ func newShellCmd(state *RootState) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&check, "check", false, "Check that the lab shell target is ready without opening it")
 	cmd.Flags().StringVar(&input, "input", "", "Send literal input followed by Enter to the lab shell target")
+	cmd.Flags().BoolVar(&noSession, "no-session", false, "Open a login shell in the lab without its orchestrator session")
 	return cmd
+}
+
+// openLabShell opens a login shell, which loads the lab's gateway environment.
+func openLabShell(ctx context.Context, state *RootState, ref config.LabRef) error {
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return err
+	}
+	// A full up would run start again, which may be what failed. Taxiway stops the
+	// gateway with the lab, and --prepare-only does not start it.
+	if err := ensureLabRunning(ctx, d, ref, state, "taxiway up "+ref.Lab+" --prepare-only, then its gateway with: taxiway gateway "+ref.Lab); err != nil {
+		return err
+	}
+	return d.InteractiveExec(ctx, idName(ref.Lab), driver.InteractiveExecRequest{
+		Workdir: LabRepoRoot,
+		Argv:    []string{"bash", "-l"},
+	})
 }
 
 func sendShellInput(ctx context.Context, d driver.Driver, id string, target shellTarget, input string) error {

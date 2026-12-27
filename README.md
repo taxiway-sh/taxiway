@@ -72,6 +72,7 @@ The two host-local paths are separate:
 | `taxiway up <lab> [--type <orch>]` | Prepare and start a lab |
 | `taxiway shell <lab>` | Attach to the lab shell or orchestrator session |
 | `taxiway shell <lab> --check` | Verify that the lab session target is ready |
+| `taxiway shell <lab> --no-session` | Open a login shell in a running lab, even when its session is missing |
 | `taxiway list [<lab>]` | List labs or show one lab |
 | `taxiway init` | Initialize the Taxiway runtime |
 | `taxiway status` | Show global runtime status |
