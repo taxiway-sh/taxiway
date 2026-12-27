@@ -173,7 +173,7 @@ for kind in container vm; do
     vm) gascity_vm_plan="$output" ;;
   esac
 done
-assert_contains "$gascity_container_plan" "container guest: detached gc supervisor start, then gc start"
+assert_contains "$gascity_container_plan" "container guest: detached gc supervisor start, wait for a city it starts by itself, then gc start"
 assert_contains "$gascity_vm_plan" "vm guest: gc start with its systemd user unit"
 if [[ "$gascity_container_plan" == *"vm guest:"* || "$gascity_vm_plan" == *"container guest:"* ]]; then
   printf 'Gas City start plan mixes guest kinds\n' >&2

@@ -97,11 +97,19 @@ case "$1 ${2:-}" in
     touch "$GC_RUNNING"
     ;;
   "cities "*)
+    if [[ -n "${GC_CITIES_FAILS:-}" ]]; then
+      echo "fake: unreadable registry" >&2
+      exit 1
+    fi
     printf '{"schema_version":"1","cities":[%s]}\n' "${GC_CITY_LISTED:+{\"name\":\"gc\",\"path\":\"$GC_CITY_LISTED\"\}}"
     ;;
   "start "*)
     if [[ -n "${GC_CITY_LISTED:-}" && ! -f "$GC_RUNNING.city" ]]; then
       echo "gc start: controller already running for $2, but its hosting mode is unavailable; refusing to assume it is standalone" >&2
+      exit 1
+    fi
+    if [[ -f "$GC_RUNNING.failed" ]]; then
+      echo "gc start: city failed to start: fake error" >&2
       exit 1
     fi
     printf 'GC_SUPERVISOR_ENV=%s\n' "${GC_SUPERVISOR_ENV:-}" >> "$GC_LOG"
@@ -132,6 +140,9 @@ EOF
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'curl %s\n' "${*: -1}" >> "$GC_LOG"
+# A lab can carry the proxy settings of the host's Docker configuration: curl
+# only reaches the supervisor without them.
+[[ "$*" == *"--noproxy *"* ]] || exit 5
 read -ra statuses <<<"${GC_CITY_STATUSES:-running}"
 asked="$(cat "$GC_RUNNING.asked" 2>/dev/null || echo 0)"
 echo "$((asked + 1))" > "$GC_RUNNING.asked"
@@ -146,7 +157,7 @@ case "$status" in
     ((asked == 0)) || touch "$GC_RUNNING.city"
     printf '{"items":[]}\n'; exit 0 ;;
   running) running=true; status=""; touch "$GC_RUNNING.city" ;;
-  init_failed) touch "$GC_RUNNING.city" ;;
+  init_failed) touch "$GC_RUNNING.city" "$GC_RUNNING.failed" ;;
 esac
 printf '{"items":[{"name":"other","path":"/other","running":true},{"name":"gc","path":"%s","running":%s,"status":"%s"}]}\n' \
   "$GC_CITY_LISTED" "$running" "$status"
@@ -356,14 +367,14 @@ echo "=== gascity start waits for a city that the new supervisor starts by itsel
 # at once, and `gc start` refuses it until the supervisor reports it.
 restart_listed_city() { # <statuses> [env assignment...]
   local statuses="$1"; shift
-  rm -f "$tmp/running" "$tmp/running.city" "$tmp/running.asked"
+  rm -f "$tmp/running" "$tmp/running.city" "$tmp/running.asked" "$tmp/running.failed"
   : > "$tmp/gc.log"
   status=0
   out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_GUEST_KIND=container \
     GC_CITY_LISTED="$(cd "$city" && pwd -P)" GC_CITY_STATUSES="$statuses" "$@")" || status=$?
   gc_calls="$(cat "$tmp/gc.log")"
 }
-restart_listed_city "error none starting_bead_store running" TAXIWAY_GASCITY_READY_TIMEOUT_SECONDS=60
+restart_listed_city "error none starting_bead_store running" TAXIWAY_GASCITY_START_TIMEOUT_SECONDS=60
 if [[ "$status" == 0 && "$(grep -c '^curl ' <<<"$gc_calls")" == 4 ]]; then
   _pass "starts once the supervisor reports the city as running"
 else
@@ -372,20 +383,21 @@ fi
 _assert_order "asks the supervisor before gc start" "$gc_calls" "curl http://127.0.0.1:8372/v0/cities" "gc start $city"
 
 restart_listed_city init_failed
-if [[ "$status" == 0 ]]; then
-  _pass "leaves a failed initialization to gc start, which reports it"
+if [[ "$status" != 0 && "$(grep -c '^curl ' <<<"$gc_calls")" == 1 ]]; then
+  _pass "leaves a failed initialization to gc start at once"
 else
-  _fail "leaves a failed initialization to gc start, which reports it" "status=$status" "$out"
+  _fail "leaves a failed initialization to gc start at once" "status=$status" "$gc_calls" "$out"
 fi
+_assert_contains "shows the error that gc start reports" "$out" "city failed to start: fake error"
 
-restart_listed_city "starting_agents none" TAXIWAY_GASCITY_READY_TIMEOUT_SECONDS=60
+restart_listed_city "starting_agents none" TAXIWAY_GASCITY_START_TIMEOUT_SECONDS=60
 if [[ "$status" == 0 && "$(grep -c '^curl ' <<<"$gc_calls")" == 2 ]]; then
   _pass "leaves a city whose start ended early to gc start"
 else
   _fail "leaves a city whose start ended early to gc start" "status=$status" "$gc_calls" "$out"
 fi
 
-restart_listed_city "starting_bead_store died" TAXIWAY_GASCITY_READY_TIMEOUT_SECONDS=60
+restart_listed_city "starting_bead_store died" TAXIWAY_GASCITY_START_TIMEOUT_SECONDS=60
 if [[ "$status" != 0 && "$(grep -c '^curl ' <<<"$gc_calls")" == 2 ]]; then
   _pass "stops at once when the supervisor ends"
 else
@@ -394,7 +406,7 @@ fi
 _assert_contains "says that the supervisor ended" "$out" "the Gas City supervisor stopped while it was starting $city (last status: starting_bead_store)"
 
 # A suspended city runs too: only its agents wait for `gc resume`.
-restart_listed_city "starting_agents running" GC_CITY_SUSPENDED=true GC_SESSION_STATE=creating TAXIWAY_GASCITY_READY_TIMEOUT_SECONDS=60
+restart_listed_city "starting_agents running" GC_CITY_SUSPENDED=true GC_SESSION_STATE=creating TAXIWAY_GASCITY_START_TIMEOUT_SECONDS=60
 if [[ "$status" == 0 && "$(grep -c '^curl ' <<<"$gc_calls")" == 2 ]]; then
   _pass "starts a suspended city without waiting for its agents"
 else
@@ -402,14 +414,18 @@ else
 fi
 _assert_contains "names the suspension after a stopped lab" "$out" "The city is suspended: no agent runs"
 
-restart_listed_city starting_bead_store
+restart_listed_city starting_bead_store TAXIWAY_GASCITY_START_TIMEOUT_SECONDS=3
 if [[ "$status" != 0 ]]; then
   _pass "stops waiting at the limit"
 else
   _fail "stops waiting at the limit" "$out"
 fi
-_assert_contains "names the last reported status" "$out" "the Gas City supervisor did not finish starting $city within 4s (last status: starting_bead_store)"
+_assert_contains "names the last reported status" "$out" "the Gas City supervisor did not finish starting $city within 3s (last status: starting_bead_store)"
 _assert_not_contains "does not call gc start on a city that is still starting" "$gc_calls" "gc start $city"
+
+restart_listed_city running GC_CITIES_FAILS=1
+_assert_contains "says that the wait is skipped when the registry cannot be read" "$out" "Could not read the registered cities"
+_assert_contains "goes on to gc start when the registry cannot be read" "$gc_calls" "gc start $city"
 
 mkdir -p "$home/.gc"
 printf '[supervisor]\nbind = "0.0.0.0"\nport = 9000\n' > "$home/.gc/supervisor.toml"

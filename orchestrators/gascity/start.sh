@@ -3,8 +3,8 @@
 #
 # Creates the city when missing, routes every Claude agent through the lab's
 # LiteLLM gateway with a Taxiway-managed config fragment, restarts the Gas City
-# supervisor so it carries the current lab environment, waits for the city's
-# agent sessions unless the city is suspended, and opens the `gascity`
+# supervisor so it carries the current lab environment, waits for a city that
+# the new supervisor starts by itself, waits for the city's agent sessions unless the city is suspended, and opens the `gascity`
 # workspace shell session.
 
 set -euo pipefail
@@ -36,6 +36,7 @@ SESSION="gascity"
 FRAGMENT="taxiway.toml"
 GASCITY_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
 TAXIWAY_LITELLM_BASE_URL="${TAXIWAY_LITELLM_BASE_URL:-http://${TAXIWAY_LAB:-lab}.litellm.internal:4000}"
+START_TIMEOUT="${TAXIWAY_GASCITY_START_TIMEOUT_SECONDS:-300}"
 READY_TIMEOUT="${TAXIWAY_GASCITY_READY_TIMEOUT_SECONDS:-240}"
 # Gas City's official runtime differs by environment: its container images run
 # the supervisor in the foreground under an init, while `gc start` installs a
@@ -70,7 +71,7 @@ if taxiway_is_plan; then
     log "Trusting the Gas City city for Claude Code"
     log "Restarting the Gas City supervisor"
     if [[ "$GUEST_KIND" == container ]]; then
-        taxiway_plan_detail "container guest: detached gc supervisor start, then gc start"
+        taxiway_plan_detail "container guest: detached gc supervisor start, wait for a city it starts by itself, then gc start"
     else
         taxiway_plan_detail "vm guest: gc start with its systemd user unit"
     fi
@@ -309,15 +310,21 @@ PY
 # city, so a new supervisor starts it by itself. Until that ends, `gc start`
 # can find the city's lock taken by a controller that does not answer yet, and
 # refuses it (gastownhall/gascity#9946). A suspended city runs too, without
-# agents. A start that failed is left to `gc start`, which reports it.
+# agents. A start that failed is left to `gc start`, which reports it. Remove
+# this wait once a release that fixes gastownhall/gascity#9946 is pinned.
 wait_for_listed_city() {
-    local city url state last="" deadline=$((SECONDS + READY_TIMEOUT))
+    local city listed url state last="" deadline=$((SECONDS + START_TIMEOUT))
     city="$(cd "$GASCITY_CITY_DIR" && pwd -P)"
-    timeout 30 gc cities --json | jq -e --arg city "$city" 'any(.cities[]; .path == $city)' >/dev/null || return 0
+    if ! listed="$(timeout 30 gc cities --json | jq --arg city "$city" 'any(.cities[]; .path == $city)')"; then
+        echo "Could not read the registered cities; not waiting for the supervisor to start one" >&2
+        return 0
+    fi
+    [[ "$listed" == true ]] || return 0
     url="$(supervisor_api_url)" || return 1
     echo "The supervisor is starting the registered city; waiting for it"
     while (( SECONDS < deadline )); do
-        if state="$(curl --silent --fail --max-time 10 "$url/v0/cities" 2>/dev/null \
+        # curl does not exempt the loopback address from a proxy by itself.
+        if state="$(curl --silent --fail --noproxy '*' --max-time 10 "$url/v0/cities" 2>/dev/null \
             | jq -er --arg city "$city" '[.items[] | select(.path == $city)][0]
                 | if . == null then "unlisted" elif .running then "running" else .status // "unknown" end' 2>/dev/null)"; then
             case "$state" in
@@ -332,7 +339,7 @@ wait_for_listed_city() {
         fi
         sleep 1
     done
-    echo "ERROR: the Gas City supervisor did not finish starting $GASCITY_CITY_DIR within ${READY_TIMEOUT}s (last status: ${last:-unknown})" >&2
+    echo "ERROR: the Gas City supervisor did not finish starting $GASCITY_CITY_DIR within ${START_TIMEOUT}s (last status: ${last:-unknown})" >&2
     return 1
 }
 
@@ -350,7 +357,7 @@ else
     # $TAXIWAY_LITELLM_API_KEY references in the fragment.
     export GC_SUPERVISOR_ENV="TAXIWAY_LITELLM_API_KEY TAXIWAY_LITELLM_BASE_URL"
 fi
-(cd "$GASCITY_CITY_DIR" && timeout 300 gc start "$GASCITY_CITY_DIR") || supervisor_failed
+(cd "$GASCITY_CITY_DIR" && timeout "$START_TIMEOUT" gc start "$GASCITY_CITY_DIR") || supervisor_failed
 
 # city_is_suspended reports whether the user paused the city with `gc suspend`.
 # A suspended city starts no agent session until `gc resume`.
