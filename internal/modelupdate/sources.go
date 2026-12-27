@@ -54,6 +54,8 @@ type Discovery struct {
 	Candidates  []Candidate
 	Waiting     []Candidate
 	Retirements map[string]Retirement
+	Unread      []UnreadNotice
+	Read        map[string]UnreadNotice // the ChatGPT notice behind each retirement read
 	Notes       []string
 }
 
@@ -66,28 +68,15 @@ var ReferenceURLs = map[string]string{
 }
 
 // chatRetirementTemplates are the known ChatGPT subscription retirement
-// notices. A parsed section's heading must be exactly "<model> retirement" and
-// its whole body, normalised, exactly one of them: the notice sentence and its
-// OpenAI API exclusion sentence. Only the effective form may then carry the
-// guidance known for that model. A qualifier, a second announcement, a list or
-// any other text makes the notice unknown and needs manual review. Both retire
-// the model from Codex signed in with ChatGPT, which is the `chatgpt` route,
-// and explicitly leave the OpenAI API out of scope.
+// notices. A section is read as a notice only when its heading is exactly
+// "<model> retirement" and its whole body, normalised, is exactly one of them:
+// the notice sentence and its OpenAI API exclusion sentence. A qualifier, a
+// second announcement, guidance, a list or any other text leaves the notice
+// unread. Both retire the model from Codex signed in with ChatGPT, which is the
+// `chatgpt` route, and explicitly leave the OpenAI API out of scope.
 var chatRetirementTemplates = []*regexp.Regexp{
 	regexp.MustCompile(`^On (?P<date>[A-Z][a-z]+ [0-9]{1,2}, [0-9]{4}), (?P<model>(?i:GPT)-[A-Za-z0-9. -]+?) will retire from ChatGPT, ChatGPT Work, and Codex\. This retirement does not apply to the OpenAI API\.$`),
-	regexp.MustCompile(`^Effective (?P<date>[A-Z][a-z]+ [0-9]{1,2}, [0-9]{4})(?:, at (?P<clock>noon|(?:1[0-2]|[1-9])(?::[0-5][0-9])? ?[AaPp]M) (?P<zone>P[DS]?T|E[DS]?T|C[DS]?T|M[DS]?T|UTC|GMT)(?: \((?P<utc>(?:[01]?[0-9]|2[0-3]):[0-5][0-9]) UTC\))?)?, (?P<model>(?i:GPT)-[A-Za-z0-9. -]+?) retires from Codex for users signed in with ChatGPT\. The OpenAI API and Codex sessions authenticated with an API key (?:aren't|aren\x{2019}t|are not) affected\.(?: (?P<guidance>.+))?$`),
-}
-
-// chatRetirementGuidance is the exact replacement guidance, normalised, that
-// the ChatGPT models page publishes after a model's notice, up to the next
-// heading. Any other text after a notice, or a change to it, needs review.
-var chatRetirementGuidance = map[string]string{
-	"gpt-5.5": "For Codex with ChatGPT sign-in, choose an available replacement: " +
-		"- On Plus, Pro, Business, Enterprise, and Edu plans, choose **GPT-6.1 Sol** (`gpt-6.1-sol`) when available. " +
-		"- On Free and Go plans, choose **GPT-6 Luna** (`gpt-6-luna`) in the desktop app when available. " +
-		"Replace `gpt-5.5` in workspace defaults, saved model settings, managed configurations, custom agents, scheduled tasks, and scripts that select a model. " +
-		"See [workspace model availability](https://learn.chatgpt.com/docs/enterprise/workspace-model-availability#prepare-for-the-gpt-55-retirement) for administrator guidance. " +
-		`<ContentModeSwitch group="codex-surface" id="app">`,
+	regexp.MustCompile(`^(?:Effective|On) (?P<date>[A-Z][a-z]+ [0-9]{1,2}, [0-9]{4})(?:, at (?P<clock>noon|(?:1[0-2]|[1-9])(?::[0-5][0-9])? ?[AaPp]M) (?P<zone>P[DS]?T|E[DS]?T|C[DS]?T|M[DS]?T|UTC|GMT)(?: \((?P<utc>(?:[01]?[0-9]|2[0-3]):[0-5][0-9]) UTC\))?)?, (?P<model>(?i:GPT)-[A-Za-z0-9. -]+?) retire[sd] from Codex for users signed in with ChatGPT\. The OpenAI API and Codex sessions authenticated with an API key (?:aren't|aren\x{2019}t|are not) affected\.$`),
 }
 
 // Hours behind UTC for each zone a notice may name.
@@ -139,8 +128,9 @@ func chatSameUTCDay(clock, zone, utc string) error {
 }
 
 // A section whose heading or body names both "effective" and a retirement is
-// a notice to parse, whatever its heading, so a near-miss notice fails closed
-// instead of being skipped.
+// a notice to parse, whatever its heading, so a near-miss notice is reported
+// for review instead of being skipped.
+var chatHeadingMark = regexp.MustCompile(`(?m)^#{1,6} `)
 var chatEffective = regexp.MustCompile(`(?i)\beffective\b`)
 var chatRetire = regexp.MustCompile(`(?i)\bretir`)
 
@@ -158,6 +148,11 @@ var chatNormalise = strings.NewReplacer(
 	string(rune(0xfeff)), "",
 )
 var whitespace = regexp.MustCompile(`\s+`)
+
+func subscriptionNote(id string) string {
+	return id + " retirement applies only to ChatGPT/Codex subscriptions; OpenAI API retirement is explicitly excluded. Replacement depends on account/plan and requires review."
+}
+
 var chatVersionID = regexp.MustCompile(`^gpt-[0-9.]+$`)
 
 func clean(s string) string { return strings.Trim(strings.TrimSpace(s), "`") }
@@ -181,7 +176,7 @@ func date(s string) (string, error) {
 
 // Discover requires every source; missing models never imply retirement.
 func Discover(s Sources) (Discovery, error) {
-	d := Discovery{Retirements: map[string]Retirement{}}
+	d := Discovery{Retirements: map[string]Retirement{}, Read: map[string]UnreadNotice{}}
 	if !finalVersion.MatchString(s.PinnedVersion) {
 		return d, fmt.Errorf("litellm: pin must be a final release version")
 	}
@@ -368,8 +363,11 @@ func Discover(s Sources) (Discovery, error) {
 	}
 	// Check each Markdown section independently: one understood announcement
 	// must never hide another or lend it an API-scope disclaimer.
-	sections := regexp.MustCompile(`(?m)^#{1,6} `).Split(chatNormalise.Replace(string(s.ChatGPT)), -1)
-	for i, section := range sections {
+	page := chatNormalise.Replace(string(s.ChatGPT))
+	marks := chatHeadingMark.FindAllString(page, -1)
+	headings := [7]string{}
+	reported := 0 // level of the unread section this one is under
+	for i, section := range chatHeadingMark.Split(page, -1) {
 		// Text before the first heading has no heading of its own.
 		heading, body := "", section
 		if i > 0 {
@@ -378,58 +376,40 @@ func Discover(s Sources) (Discovery, error) {
 		// Markdown wraps sentences at arbitrary points.
 		heading = strings.TrimSpace(whitespace.ReplaceAllString(heading, " "))
 		text := strings.TrimSpace(whitespace.ReplaceAllString(body, " "))
+		parent, level := "", 0
+		if i > 0 {
+			level = len(marks[i-1]) - 1
+			clear(headings[level:])
+			parent = strings.Join(strings.Fields(strings.Join(headings[:level], " ")), " ")
+			headings[level] = heading
+		}
+		if level <= reported {
+			reported = 0
+		}
 		// Historical summaries and links are not primary announcements. A
-		// retirement heading, a future announcement or an effective retirement
-		// always requires parsing.
+		// retirement heading, a future announcement or an effective or dated
+		// retirement always requires parsing.
 		effective := (chatEffective.MatchString(heading) && chatRetire.MatchString(heading)) || (chatEffective.MatchString(text) && chatRetire.MatchString(text))
 		lower := strings.ToLower(heading + " " + text)
-		if !effective && !strings.Contains(strings.ToLower(heading), "retirement") && !strings.Contains(lower, "will retire") && !strings.Contains(lower, "will be retired") {
+		if reported == 0 && !effective && !strings.Contains(strings.ToLower(heading), "retirement") && !strings.Contains(lower, "will retire") && !strings.Contains(lower, "will be retired") && !announcesRetirement(parent, heading, text) {
 			continue
 		}
-		var match []string
-		var template *regexp.Regexp
-		for _, t := range chatRetirementTemplates {
-			if m := t.FindStringSubmatch(text); m != nil {
-				match, template = m, t
+		id, dt, err := readChatNotice(heading, text, seen)
+		if err != nil {
+			// The sections under a notice may name its models, each on its own.
+			// The page title is above everything and says nothing about them.
+			if reported == 0 && level > 1 {
+				reported = level
 			}
-		}
-		if template == nil {
-			return d, fmt.Errorf("chatgpt: unrecognized retirement notice; manual source review required")
-		}
-		group := func(name string) string {
-			if i := template.SubexpIndex(name); i >= 0 {
-				return match[i]
-			}
-			return ""
-		}
-		model := group("model")
-		// A qualified heading ("postponed", "tentative") can void its body.
-		if !strings.EqualFold(heading, model+" retirement") {
-			return d, fmt.Errorf("chatgpt: unrecognized retirement notice; manual source review required")
-		}
-		id := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(model)), " ", "-")
-		if guidance := group("guidance"); guidance != "" && guidance != chatRetirementGuidance[id] {
-			return d, fmt.Errorf("chatgpt: unrecognized retirement notice; manual source review required")
-		}
-		dt, e := date(group("date"))
-		if e != nil {
-			return d, e
-		}
-		if clock := group("clock"); clock != "" {
-			if e = chatSameUTCDay(clock, group("zone"), group("utc")); e != nil {
-				return d, e
-			}
-		}
-		// Plain historical version IDs are unambiguous. Suffix names must resolve
-		// to an exact public Codex slug; no fuzzy family matching.
-		if !chatVersionID.MatchString(id) && !seen[id] {
-			return d, fmt.Errorf("chatgpt: ambiguous retirement model %q", model)
+			d.Unread = append(d.Unread, UnreadNotice{Parent: parent, Heading: heading, Text: text, Reason: err.Error()})
+			continue
 		}
 		if old, ok := d.Retirements[id]; ok && old.Date != dt {
 			return d, fmt.Errorf("conflicting retirement dates for %s", id)
 		}
 		d.Retirements[id] = Retirement{Status: "deprecated", Date: dt, Scope: "subscription", Source: ReferenceURLs["chatgpt"]}
-		d.Notes = append(d.Notes, id+" retirement applies only to ChatGPT/Codex subscriptions; OpenAI API retirement is explicitly excluded. Replacement depends on account/plan and requires review.")
+		d.Read[id] = UnreadNotice{Parent: parent, Heading: heading, Text: text}
+		d.Notes = append(d.Notes, subscriptionNote(id))
 	}
 	sort.Slice(d.Candidates, func(i, j int) bool { return d.Candidates[i].Name < d.Candidates[j].Name })
 	sort.Strings(d.Notes)

@@ -1008,7 +1008,11 @@ func initializeTaxiwayRuntime(state *RootState, w io.Writer, printAccess bool) (
 	if err := observabilityComposeCmd(state, observabilityStateDir(state), envPath, observabilityComposeFiles(state), "up", "-d").Run(); err != nil {
 		return taxiwayRuntimeInitResult{}, fmt.Errorf("docker compose up: %w", err)
 	}
-	if err := connectProxyToRouteNetworks(state, proxy.StateDir); err != nil {
+	// This network was just created: without it Langfuse cannot be reached.
+	if err := connectProxyToNetwork(state, runtime.DockerNetwork()); err != nil {
+		return taxiwayRuntimeInitResult{}, err
+	}
+	if _, err := connectProxyToRouteNetworks(state, proxy.StateDir); err != nil {
 		return taxiwayRuntimeInitResult{}, err
 	}
 	proxyConfigUpdated, err := ensureProxyConfigForState(state, labStateDir, proxy.StateDir)
@@ -1031,8 +1035,45 @@ func initializeTaxiwayRuntime(state *RootState, w io.Writer, printAccess bool) (
 	} else {
 		fmt.Fprintf(w, "\nWarning: Langfuse may still be starting. Check with: taxiway status\n")
 	}
+	warnUntracedLabGateways(w, state)
 
 	return taxiwayRuntimeInitResult{Observability: runtime, Proxy: proxy, EnvPath: envPath}, nil
+}
+
+// The gateway command copies settings into the lab, which must be running, and
+// leaves tracing out while Langfuse is not.
+const untracedGatewayFix = "Start the lab if it is stopped, check that taxiway status shows Langfuse running, then run: "
+
+// Inspect the rendered sidecar configuration: ingestion keys in gateway/env
+// alone do not mean an existing sidecar was configured to use them.
+func warnUntracedLabGateways(w io.Writer, state *RootState) {
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	command := "taxiway"
+	if state.Flags.StateDir != "" {
+		command += " --state-dir " + shellQuote(state.Flags.StateDir)
+	}
+	sidecars, err := readLabLiteLLMSidecarStatuses(stateDir)
+	if err != nil {
+		fmt.Fprintf(w, "Warning: could not check lab gateway tracing. Check with: %s status\n", command)
+		return
+	}
+	for _, sidecar := range sidecars {
+		var compose struct {
+			Services map[string]struct {
+				Environment map[string]string `yaml:"environment"`
+			} `yaml:"services"`
+		}
+		data, err := os.ReadFile(sidecar.ComposePath)
+		if err != nil || yaml.Unmarshal(data, &compose) != nil {
+			// Do not print parser errors: the source includes gateway secrets.
+			fmt.Fprintf(w, "Warning: could not check Langfuse tracing for lab %q. "+untracedGatewayFix+"%s gateway -- %s\n", sidecar.Lab, command, shellQuote(sidecar.Lab))
+			continue
+		}
+		env := compose.Services["litellm"].Environment
+		if env[labLangfuseProjectPublicKeyEnv] == "" || env[labLangfuseProjectSecretKeyEnv] == "" || env["LANGFUSE_OTEL_HOST"] == "" {
+			fmt.Fprintf(w, "Warning: lab %q gateway is not configured to send Langfuse traces. "+untracedGatewayFix+"%s gateway -- %s\n", sidecar.Lab, command, shellQuote(sidecar.Lab))
+		}
+	}
 }
 
 func newObserveUpCmd(state *RootState) *cobra.Command {
@@ -1461,24 +1502,26 @@ func newRepairCmd(state *RootState) *cobra.Command {
 						if err := refreshProxyPublishedPort(state); err != nil {
 							return err
 						}
-						if err := connectProxyToRouteNetworks(state, proxy.StateDir); err != nil {
+						skipped, err := connectProxyToRouteNetworks(state, proxy.StateDir)
+						if err != nil {
 							return err
 						}
 						if err := reloadProxy(state); err != nil {
 							return err
 						}
 						proxyRepair.Container = "reloaded"
-						proxyRepair.Networks = "connected"
+						proxyRepair.Networks = proxyNetworksSummary(skipped)
 					default:
 						if proxyRuntimePortAvailable(proxy) || len(labRoutes) > 0 || len(proxyRoutes) > 0 {
 							if _, _, err := ensureProxyRunning(state, proxy.StateDir); err != nil {
 								return err
 							}
-							if err := connectProxyToRouteNetworks(state, proxy.StateDir); err != nil {
+							skipped, err := connectProxyToRouteNetworks(state, proxy.StateDir)
+							if err != nil {
 								return err
 							}
 							proxyRepair.Container = "restarted"
-							proxyRepair.Networks = "connected"
+							proxyRepair.Networks = proxyNetworksSummary(skipped)
 						} else {
 							proxyRepair.Container = "skipped (proxy is not initialized)"
 						}
@@ -1513,6 +1556,13 @@ type observabilityRepairResult struct {
 	Env    string
 	Stack  string
 	Routes string
+}
+
+func proxyNetworksSummary(skipped []string) string {
+	if len(skipped) == 0 {
+		return "connected"
+	}
+	return "partial (network missing for " + strings.Join(skipped, ", ") + ")"
 }
 
 func repairObservabilityStack(state *RootState) (observabilityRepairResult, error) {

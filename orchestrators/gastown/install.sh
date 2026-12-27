@@ -197,6 +197,33 @@ install_github_release_binary() {
   rm -rf "$tmpdir"
 }
 
+# The newest release of beads_ref_for_gastown.
+GASTOWN_NEWEST_KNOWN_REF="v1.2.1"
+
+# beads_ref_for_gastown <ref> prints the Beads release that goes with a Gas Town
+# release, and fails for one that is not in the table.
+beads_ref_for_gastown() {
+  case "$1" in
+    "1.0.0"|"v1.0.0") echo "v1.0.0" ;;
+    "1.0.1"|"v1.0.1") echo "v1.0.0" ;;
+    "1.1.0"|"v1.1.0") echo "v1.0.4" ;;
+    "1.2.1"|"v1.2.1"|latest) echo "v1.0.4" ;;
+    *) return 1 ;;
+  esac
+}
+
+# resolve_latest_gastown_ref prints the latest release, or the newest one whose Beads
+# release is known: a new upstream release must not stop the default installation.
+resolve_latest_gastown_ref() {
+  local ref
+  ref="$(resolve_latest_release_ref gastownhall gastown)" || return 1
+  if [[ -z "${TAXIWAY_SET_BEADS_VERSION:-}" ]] && ! beads_ref_for_gastown "$ref" >/dev/null; then
+    log "Gas Town $ref is newer than the releases Taxiway knows; installing $GASTOWN_NEWEST_KNOWN_REF. To install $ref, set version and beads-version" >&2
+    ref="$GASTOWN_NEWEST_KNOWN_REF"
+  fi
+  printf '%s\n' "$ref"
+}
+
 resolve_beads_install_ref() {
   BEADS_VERSION="${TAXIWAY_SET_BEADS_VERSION:-}"
   if [[ -n "$BEADS_VERSION" ]]; then
@@ -207,13 +234,10 @@ resolve_beads_install_ref() {
     return
   fi
 
-  case "$GASTOWN_INSTALL_REF" in
-    "1.0.0"|"v1.0.0") BEADS_INSTALL_REF="v1.0.0" ;;
-    "1.0.1"|"v1.0.1") BEADS_INSTALL_REF="v1.0.0" ;;
-    "1.1.0"|"v1.1.0") BEADS_INSTALL_REF="v1.0.4" ;;
-    "1.2.1"|"v1.2.1"|latest) BEADS_INSTALL_REF="v1.0.4" ;;
-    *) echo "no Beads compatibility mapping for Gas Town ${GASTOWN_INSTALL_REF}; set --set beads-version=<version>" >&2; exit 1 ;;
-  esac
+  if ! BEADS_INSTALL_REF="$(beads_ref_for_gastown "$GASTOWN_INSTALL_REF")"; then
+    echo "no Beads compatibility mapping for Gas Town ${GASTOWN_INSTALL_REF}; set --set beads-version=<version>" >&2
+    exit 1
+  fi
 }
 
 install_patched_gastown_121() (
@@ -259,7 +283,7 @@ install_patched_gastown_121() (
 install_gastown() {
   log "Installing Gas Town"
   if [ "$GASTOWN_INSTALL_REF" = "latest" ]; then
-    GASTOWN_INSTALL_REF="$(resolve_latest_release_ref gastownhall gastown)"
+    GASTOWN_INSTALL_REF="$(resolve_latest_gastown_ref)"
   fi
   if [ "$GASTOWN_INSTALL_REF" = "v1.2.1" ]; then
     install_patched_gastown_121
