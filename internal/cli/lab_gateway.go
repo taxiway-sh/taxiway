@@ -332,6 +332,11 @@ func prepareLabLiteLLMSidecarFiles(state *RootState, labStateDir, authDir string
 	if err := os.MkdirAll(labDir, 0o700); err != nil {
 		return labLiteLLMSidecarFiles{}, fmt.Errorf("create lab LiteLLM sidecar dir: %w", err)
 	}
+	// Compose mounts this directory. When it is missing, Docker creates it, as root on
+	// Linux, and taxiway credentials codex can then not write in it.
+	if err := os.MkdirAll(liteLLMChatGPTTokenStateDir(authDir), 0o700); err != nil {
+		return labLiteLLMSidecarFiles{}, fmt.Errorf("create LiteLLM ChatGPT auth directory: %w", err)
+	}
 	includeCodexModels := false
 	if _, err := os.Stat(liteLLMChatGPTAuthStatePath(authDir)); err == nil {
 		includeCodexModels = true

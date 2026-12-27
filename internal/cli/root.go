@@ -117,8 +117,8 @@ func addDryRunFlag(cmd *cobra.Command, state *RootState) {
 	cmd.Flags().BoolVar(&state.Flags.DryRun, "dry-run", false, "print operations without executing or changing state")
 }
 
-// The initial workspace Git clone inherits the caller's directory. Check it
-// before provisioning, rather than reporting a later Git error.
+// The first workspace preparation needs the caller's directory. Check it before
+// provisioning, rather than reporting a later error.
 func validateWorkingDirectory() error {
 	dir, err := os.Getwd()
 	if err == nil {
