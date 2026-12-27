@@ -476,6 +476,19 @@ func TestRecordAnalyzeErrorsWhenRecordingIsUnknown(t *testing.T) {
 	require.Contains(t, err.Error(), "recording \"missing\" not found for lab \"demo\"")
 }
 
+func TestSelectAnalysisRecordingsRefusesAnAmbiguousName(t *testing.T) {
+	first := recording.Session{ID: "id-one", Name: "repeat", State: recording.StateStopped}
+	second := recording.Session{ID: "id-two", Name: "repeat", State: recording.StateStopped}
+	idx := recording.Index{Sessions: []recording.Session{first, second}}
+
+	_, err := selectAnalysisRecordings("demo", idx, "repeat")
+	require.ErrorContains(t, err, `recording name "repeat" is ambiguous`)
+
+	selected, err := selectAnalysisRecordings("demo", idx, "id-two")
+	require.NoError(t, err)
+	require.Equal(t, []recording.Session{second}, selected)
+}
+
 func TestRecordAnalyzeErrorsWhenNoStoppedRecordingsAreSelected(t *testing.T) {
 	root, state, mock, stdout, stderr := buildRecordTestRoot(t)
 	createRecordLab(t, state, mock, "demo", "sampleorch")
