@@ -991,6 +991,7 @@ func initializeTaxiwayRuntime(state *RootState, w io.Writer, printAccess bool) (
 		fmt.Fprintf(w, "Registered Langfuse route in %s\n", proxyRoutesStatePath(proxy.StateDir))
 	}
 
+	warnLowDockerMemory(context.Background(), state, w)
 	fmt.Fprintf(w, "Starting proxy %s...\n", proxy.Container)
 	started, restarted, err := ensureProxyRunning(state, proxy.StateDir)
 	if err != nil {

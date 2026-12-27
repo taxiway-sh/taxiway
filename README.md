@@ -18,13 +18,16 @@ Use Taxiway when you want to answer practical questions about agent systems:
 | Requirement | Used for |
 |---|---|
 | `docker` on `PATH`, a reachable Docker daemon, and `docker compose` | Taxiway host services with either driver, and Docker-backed labs |
+| At least 4 GiB of memory for Docker, more for several labs or a Gas City one | The shared services and one lab |
 | `limactl` on `PATH` | Lima-backed labs |
 | Git 2.29 or later on `PATH` | Labs with a repository (`--repo`) |
 
 Use macOS, Linux, or Windows with WSL2. Start with the prerequisite
 instructions for [macOS](docs/reference/installation.md#macos),
 [Linux](docs/reference/installation.md#linux), or
-[Windows WSL2](docs/reference/installation.md#windows-with-wsl2).
+[Windows WSL2](docs/reference/installation.md#windows-with-wsl2), and see how to
+[give Docker enough memory](docs/reference/installation.md#memory-for-docker) on
+each of them.
 See [Installation qualification](docs/contributing/installation-qualification.md#qualification-and-limitations)
 for tested hosts and architectures.
 

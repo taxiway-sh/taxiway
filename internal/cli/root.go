@@ -44,6 +44,8 @@ type RootState struct {
 	Driver        driver.Driver
 	Observability observabilityRuntime
 	Proxy         proxyRuntime
+
+	dockerMemoryChecked bool
 }
 
 // Execute builds the root command and runs it.
