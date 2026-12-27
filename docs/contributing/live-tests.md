@@ -25,7 +25,7 @@ below `TAXIWAY_RUNTIME_DIR`. The helper rejects the primary runtime context.
 Build the local CLI to match the worktree assets, then create a reference lab:
 
 ```bash
-go build -o taxiway ./cmd/taxiway
+make build
 direnv exec . ./taxiway init
 direnv exec . ./taxiway up test-claude --driver docker --type claude-code --skip-auth-check
 direnv exec . ./taxiway auth test-claude claude-code

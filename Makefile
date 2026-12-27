@@ -2,8 +2,10 @@
 
 .PHONY: test-release-tools
 
+## build: compile every package, then ./taxiway with the version of this checkout
 build:
 	go build ./...
+	@flags="$$(bash scripts/build-ldflags.sh)" && go build -ldflags "$$flags" -o ./taxiway ./cmd/taxiway
 
 E2E_TIMEOUT ?= 1200s
 # Go test timeouts: one scenario, one Gas City scenario (a full city restarts

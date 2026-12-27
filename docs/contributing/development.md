@@ -34,15 +34,34 @@ Optional: use `direnv` to load `.envrc` automatically.
 ## Build
 
 ```bash
-go build -o ./taxiway ./cmd/taxiway
+make build
 ./taxiway version
 ```
 
-The Makefile target builds all packages:
+`make build` compiles every package, then writes `./taxiway` with the state of
+the checkout at that moment:
 
-```bash
-make build
-```
+| Field | Value |
+|---|---|
+| `version` | The latest release tag before `HEAD`, then `+` and the number of commits since that tag, then `.dirty` with uncommitted changes, new files included |
+| `commit` | The full ID of `HEAD` |
+| `build_date` | The time of the build, in UTC |
+
+| Checkout | `version` |
+|---|---|
+| On `v0.2.0` | `0.2.0` |
+| On `v0.2.0`, with uncommitted changes | `0.2.0+0.dirty` |
+| Three commits after `v0.2.0` | `0.2.0+3` |
+| Three commits after `v0.2.0`, with uncommitted changes | `0.2.0+3.dirty` |
+
+A binary keeps these values until the next build, whatever happens to the
+checkout. `.dirty` does not say which changes were built: two such builds can
+differ only by their date. The suffix does not order versions either, and two
+branches can have the same one: compare `commit`.
+
+Without a release tag, as in a shallow clone, `version` is `dev`, or `dev+dirty`
+with uncommitted changes. A plain `go build` embeds nothing: `version` is `dev`,
+`commit` and `build_date` are `unknown`.
 
 ## Test
 

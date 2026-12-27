@@ -13,9 +13,11 @@ import (
 	"github.com/taxiway-sh/taxiway/internal/driver"
 )
 
+// Set at link time by a release (.goreleaser.yaml) and by make build. A plain go
+// build keeps these values, which name no release.
 var (
-	Version   = "0.1.0"
-	Commit    = "dev"
+	Version   = "dev"
+	Commit    = "unknown"
 	BuildDate = "unknown"
 )
 
