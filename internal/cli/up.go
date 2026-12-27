@@ -526,7 +526,6 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	}
 
 	resumedStoppedLab := false
-	workspaceRan := false
 	for i, phase := range phases.Order {
 		if i < startIdx {
 			continue
@@ -587,7 +586,7 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 				resumedStoppedLab = true
 			}
 		}
-		startMustRunAfterResume := (resumedStoppedLab || workspaceRan) && phase == phases.PhaseStart
+		startMustRunAfterResume := resumedStoppedLab && phase == phases.PhaseStart
 		authMustRun := phase == phases.PhaseAuth
 
 		if !opts.force && !profileMustRun && !settingsMustRun && !authMustRun && !startMustRunAfterResume && phaseDone {
@@ -607,16 +606,6 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 			}
 			fmt.Fprintf(opts.out, "  ✓  %-20s (cached)\n", phase)
 			continue
-		}
-		if phase == phases.PhaseWorkspace {
-			// Only start runs the crew or the agents on what this phase adds. A
-			// command that stops in between leaves start to the next one.
-			workspaceRan = true
-			if !opts.dryRun {
-				if err := phases.Clear(stateDir, id, phases.PhaseStart); err != nil {
-					return err
-				}
-			}
 		}
 		if opts.dryRun {
 			fmt.Fprintf(opts.out, "  ⏵  %-20s …\n", phase)

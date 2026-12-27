@@ -383,29 +383,6 @@ else
 fi
 
 echo ""
-echo "=== gascity start never deletes a city that lost its city.toml ==="
-rm -f "$city/city.toml"
-echo work > "$city/unsaved.txt"
-set +e
-out="$(run_start env GC_RIG_PATH="$rig")"
-status=$?
-set -e
-if [[ "$status" != 0 && -f "$city/unsaved.txt" ]]; then
-  _pass "keeps the directory"
-else
-  _fail "keeps the directory" "status $status" "$out"
-fi
-_assert_contains "says how to recreate the city" "$out" "taxiway start demo --force --yes"
-
-touch "$city.initializing"
-out="$(run_start env GC_RIG_PATH="$rig")"
-if [[ ! -e "$city/unsaved.txt" && -f "$city/city.toml" && ! -e "$city.initializing" ]]; then
-  _pass "replaces what an interrupted gc init left"
-else
-  _fail "replaces what an interrupted gc init left" "$out"
-fi
-
-echo ""
 echo "=== gascity start fails when sessions never become active ==="
 set +e
 out="$(run_start env GC_RIG_PATH="$rig" GC_SESSION_STATE=creating)"

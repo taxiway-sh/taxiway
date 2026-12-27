@@ -22,8 +22,6 @@ export PATH="$HOME/.local/bin:$PATH"
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || true
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
-# shellcheck source=lib.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 log() { printf '\n\033[1;34m[gastown-workspace]\033[0m %s\n' "$*"; }
 
@@ -61,7 +59,6 @@ if [[ -n "${TAXIWAY_REPO_PATH:-}" ]]; then
 fi
 
 HQ_DIR="${TAXIWAY_HQ_DIR:-/lab/work/gt}"
-HQ_DIR="${HQ_DIR%/}"
 MARKER="$HQ_DIR/.taxiway-hq-initialized"
 
 if taxiway_is_plan; then
@@ -107,7 +104,6 @@ install_town_settings() {
 
 # Initialisation paresseuse du HQ (workspace tourne AVANT start dans le pipeline)
 if [[ ! -f "$MARKER" ]]; then
-    gastown_refuse_unfinished_replacement "$HQ_DIR" "$MARKER"
     echo "Initializing gastown HQ at $HQ_DIR (lazy init from workspace phase)"
     mkdir -p "$HQ_DIR"
     prepare_beads_dir

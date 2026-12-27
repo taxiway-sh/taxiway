@@ -139,25 +139,6 @@ out="$(
 )"
 _assert_contains "missing repo skips workspace phase" "$out" "No repo configured for this lab"
 
-echo "=== gastown workspace after an interrupted start --force ==="
-
-mkdir -p "$tmp/hq-cut/mayor" "$tmp/hq-cut.previous/mayor"
-set +e
-out="$(
-  PATH="$fake_bin:$PATH" GT_LOG="$tmp/gt-cut.log" GIT_LOG="$tmp/git-cut.log" HOME="$tmp" \
-  TAXIWAY_HQ_DIR="$tmp/hq-cut" TAXIWAY_REPO_URL="https://github.com/example/repo.git" \
-  TAXIWAY_RIG_NAME=demo_rig TAXIWAY_CREW_NAME=demo_crew \
-  bash "$WORKSPACE_SH" 2>&1
-)"
-status=$?
-set -e
-if [[ "$status" != 0 && ! -e "$tmp/gt-cut.log" && -d "$tmp/hq-cut.previous/mayor" ]]; then
-  _pass "does not build a new HQ beside the former one"
-else
-  _fail "does not build a new HQ beside the former one" "status $status" "$out"
-fi
-_assert_contains "removes the partial HQ first" "$out" "rm -rf $tmp/hq-cut"$'\n'"         mv $tmp/hq-cut.previous $tmp/hq-cut"
-
 echo ""
 echo "=== gastown workspace validation ==="
 

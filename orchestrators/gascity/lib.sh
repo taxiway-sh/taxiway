@@ -47,28 +47,17 @@ gascity_rig_name() {
 # gascity_ensure_city creates the city non-interactively when it is missing.
 # The template only applies to a new city; an existing city keeps its own.
 gascity_ensure_city() {
-    # Tells a directory left by an interrupted gc init, which holds no work,
-    # from a city that lost its city.toml.
-    local initializing="$GASCITY_CITY_DIR.initializing"
     if [[ -f "$GASCITY_CITY_DIR/city.toml" ]]; then
         echo "Gas City city already initialized at $GASCITY_CITY_DIR"
-        rm -f "$initializing"
         return 0
-    fi
-    if [[ ! -e "$initializing" && -d "$GASCITY_CITY_DIR" && -n "$(ls -A "$GASCITY_CITY_DIR")" ]]; then
-        printf 'ERROR: %s has no city.toml but is not empty; nothing was deleted.\n' "$GASCITY_CITY_DIR" >&2
-        printf '       Restore city.toml, or delete the directory and create a new city: taxiway start %s --force --yes\n' "${TAXIWAY_LAB:-<lab>}" >&2
-        return 1
     fi
     # Never adopt a half-initialized directory: gc init refuses to overwrite.
     rm -rf "$GASCITY_CITY_DIR"
     mkdir -p "$(dirname "$GASCITY_CITY_DIR")"
     echo "Initializing Gas City city at $GASCITY_CITY_DIR (template: $GASCITY_TEMPLATE)"
-    touch "$initializing"
     gc init "$GASCITY_CITY_DIR" --template "$GASCITY_TEMPLATE" \
         --default-provider claude --providers claude \
         --yes --no-start --skip-provider-readiness
-    rm -f "$initializing"
 }
 
 # gascity_stop_city stops the city, the machine-wide supervisor and the
