@@ -270,6 +270,24 @@ exit 0
 	require.FileExists(t, filepath.Join(stateDir, "demo", "created_at"))
 }
 
+func TestLimaStatusKeepsLimaState(t *testing.T) {
+	installFakeLimactl(t, `#!/bin/sh
+case "$2" in
+  *Status*) printf 'taxiway-up Running\ntaxiway-down Stopped\ntaxiway-broken Broken\ntaxiway-blank \n' ;;
+  *) printf 'taxiway-up\ntaxiway-down\ntaxiway-broken\ntaxiway-blank\n' ;;
+esac
+`)
+	d := NewLimaDriver(t.TempDir())
+
+	for id, want := range map[string]string{"taxiway-up": "running", "taxiway-down": "stopped", "taxiway-broken": "broken", "taxiway-gone": "absent"} {
+		st, err := d.Status(context.Background(), id)
+		require.NoError(t, err)
+		require.Equal(t, want, st.State, id)
+	}
+	_, err := d.Status(context.Background(), "taxiway-blank")
+	require.ErrorContains(t, err, "no state reported")
+}
+
 func TestLimaListParsesManagedLabsOnly(t *testing.T) {
 	logPath := installFakeLimactl(t, `#!/bin/sh
 printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
@@ -277,6 +295,7 @@ if [ "$1" = "list" ]; then
   printf 'taxiway-alpha Running\n'
   printf 'unmanaged Running\n'
   printf 'taxiway-beta Stopped\n'
+  printf 'taxiway-gamma \n'
 fi
 exit 0
 `)
@@ -288,13 +307,14 @@ exit 0
 	got, err := d.List(context.Background())
 
 	require.NoError(t, err)
-	require.Len(t, got, 2)
+	require.Len(t, got, 3)
 	require.Equal(t, Status{Name: "taxiway-alpha", State: "running", Driver: "lima", Created: got[0].Created}, got[0])
 	require.Equal(t, "taxiway-beta", got[1].Name)
 	require.Equal(t, "stopped", got[1].State)
 	require.Equal(t, "lima", got[1].Driver)
 	require.False(t, got[0].Created.IsZero())
 	require.True(t, got[1].Created.IsZero())
+	require.Equal(t, Status{Name: "taxiway-gamma", State: "unknown", Driver: "lima"}, got[2])
 	require.Equal(t, []string{"list --format={{.Name}} {{.Status}}"}, readCommandLog(t, logPath))
 }
 

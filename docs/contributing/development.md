@@ -240,6 +240,11 @@ make completion-bash
 make completion-fish
 ```
 
+Each target writes to the default folder of the
+[user instructions](../reference/configuration.md#shell-completion), which also say
+how your shell loads it. The targets ignore `XDG_DATA_HOME`, `XDG_CONFIG_HOME` and
+`BASH_COMPLETION_USER_DIR`.
+
 ## Release
 
 See [Release](release.md).
