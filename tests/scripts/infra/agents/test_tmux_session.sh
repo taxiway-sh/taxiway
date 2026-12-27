@@ -27,6 +27,11 @@ mkdir -p "$tmp/bin"
 # The hooks also stop what the agent recorded in its home.
 export HOME="$tmp/home"
 unset CODEX_HOME
+# The hooks act only in a lab: run a copy whose lab is this directory.
+lab="$tmp/lab"
+mkdir -p "$lab"
+cp -R "$ROOT_DIR/agents" "$ROOT_DIR/infra" "$ROOT_DIR/orchestrators" "$lab/"
+sed -i.bak "s#== /lab/infra/commands#== $lab/infra/commands#" "$lab/infra/commands/steps.sh"
 # The pane is process 41 with a child 42. $ENDS_ON names what ends them.
 cat > "$tmp/bin/tmux" <<'EOS'
 #!/usr/bin/env bash
@@ -57,7 +62,7 @@ _stop() {
   : > "$tmp/log"
   status=0
   output="$(env PATH="$tmp/bin:$PATH" LOG="$tmp/log" SESSION="$session" ENDS_ON="$ends_on" "$@" \
-    bash "$ROOT_DIR/orchestrators/$orch/stop.sh" 2>&1)" || status=$?
+    bash "${scripts:-$lab}/orchestrators/$orch/stop.sh" 2>&1)" || status=$?
   calls="$(grep -v '^tmux list-panes' "$tmp/log" || true)"
 }
 
@@ -75,6 +80,8 @@ for orch in claude-code codex; do
   _check "does nothing without its session" "$status $calls" "0 "
   _stop "$orch" "$orch" hangup TAXIWAY_EXECUTION_MODE=plan
   _check "plan mode changes nothing" "$status $calls" "0 "
+  scripts="$ROOT_DIR" _stop "$orch" "$orch" hangup
+  _check "outside a lab the user's session is left alone" "$status $(cat "$tmp/log")" "0 "
 done
 
 # With the real tmux, on a socket of its own.
@@ -94,7 +101,7 @@ if real_tmux="$(command -v tmux)"; then
   _real_stop() {
     : > "$tmp/real.log"
     status=0
-    env PATH="$tmp/real:$PATH" LOG="$tmp/real.log" bash "$ROOT_DIR/orchestrators/codex/stop.sh" >/dev/null 2>&1 || status=$?
+    env PATH="$tmp/real:$PATH" LOG="$tmp/real.log" bash "$lab/orchestrators/codex/stop.sh" >/dev/null 2>&1 || status=$?
     sessions="$("${on_socket[@]}" list-sessions -F '#{session_name}')"
   }
   _real_stop

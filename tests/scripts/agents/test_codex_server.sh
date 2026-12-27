@@ -35,12 +35,19 @@ home="$tmp/home"
 state="$home/.codex/app-server-daemon"
 copy="$home/.codex/packages/app-server-daemon/current/bin"
 mkdir -p "$fake_bin"
+# The hooks act only in a lab: run a copy whose lab is this directory.
+lab="$tmp/lab"
+mkdir -p "$lab"
+cp -R "$REPO_ROOT/agents" "$REPO_ROOT/infra" "$REPO_ROOT/orchestrators" "$lab/"
+sed -i.bak "s#== /lab/infra/commands#== $lab/infra/commands#" "$lab/infra/commands/steps.sh"
+scripts="$lab"
 
 cat > "$fake_bin/codex" <<'SH'
 #!/usr/bin/env bash
 case "$*" in
     --version) echo "codex-cli 2.0.0" ;;
     "app-server daemon update --help") echo "${FAKE_UPDATE_HELP---from-cli}" ;;
+    "app-server daemon update"*) echo "$*" >> "$CALLS"; exit "${FAKE_UPDATE_STATUS:-0}" ;;
     *) echo "$*" >> "$CALLS"; exit "${FAKE_STOP_STATUS:-0}" ;;
 esac
 SH
@@ -63,8 +70,8 @@ server() {
     : > "$tmp/calls"
     env PATH="$fake_bin:$PATH" HOME="$home" CALLS="$tmp/calls" "$@" > "$tmp/out" 2>&1
 }
-stop_hook() { server "$@" bash "$REPO_ROOT/orchestrators/codex/stop.sh"; }
-policy() { server bash -c 'set -euo pipefail; source "$1"; codex_server_version_policy "$2"' _ "$REPO_ROOT/agents/codex/server.sh" "$1"; }
+stop_hook() { server "$@" bash "$scripts/orchestrators/codex/stop.sh"; }
+policy() { server bash -c 'set -euo pipefail; source "$1/infra/commands/steps.sh"; source "$1/agents/codex/server.sh"; codex_server_version_policy "$2"' _ "$scripts" "$1"; }
 refused() { ! "$@"; }
 calls() { [[ "$(cat "$tmp/calls")" == "$1" ]]; }
 says() { grep -q "$1" "$tmp/out"; }
@@ -84,6 +91,7 @@ _assert "with a second request" calls "$daemon_stop"$'\n'"$daemon_stop"
 _assert "and says so" says "A task is still running"
 _assert "the hook fails when the server cannot be stopped" refused stop_hook env FAKE_STOP_STATUS=1
 _assert "with the reason" says "ERROR: could not stop the Codex background server"
+_assert "and the way out" says "taxiway down"
 
 if [[ -r /proc/sys/kernel/random/boot_id ]]; then
     # record <tick offset>: starts a process and records it as Codex records its updater
@@ -114,6 +122,16 @@ else
     echo "  SKIP: the updater is identified through /proc, which this host does not have"
 fi
 
+echo "=== Outside a lab, as with the mock driver ==="
+fresh_home
+echo '{}' > "$state/daemon.pid"
+scripts="$REPO_ROOT"
+_assert "the hook succeeds" stop_hook env
+_assert "and leaves the user's own server alone" calls ""
+_assert "a pinned release is accepted" policy 2.0.0
+_assert "and leaves the user's own settings alone" test ! -e "$state/settings.json"
+scripts="$lab"
+
 echo "=== Pinned release ==="
 fresh_home
 echo '{"shutdownGraceSeconds": 5}' > "$state/settings.json"
@@ -140,6 +158,9 @@ echo '{}' > "$state/daemon.pid"
 _assert "a pin accepts a server at another release" policy 2.0.0
 _assert "it stops the server, then moves it to the pinned release" \
     calls "$daemon_stop"$'\n'"app-server daemon update --from-cli --yes"
+fails_to_move() { ! FAKE_UPDATE_STATUS=1 policy 2.0.0; }
+_assert "a server that cannot be moved is an error" fails_to_move
+_assert "with what to do" says "taxiway start"
 FAKE_UPDATE_HELP="" policy 2.0.0
 _assert "it leaves the copy when this Codex cannot replace it" calls ""
 policy latest
