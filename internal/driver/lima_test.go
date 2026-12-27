@@ -252,11 +252,13 @@ func TestRealLimaTemplateRecoversAStuckLogind(t *testing.T) {
 	// Checked before the script runs here: any other one could install packages.
 	require.Contains(t, first.Script, "systemd-logind")
 
-	for name, tc := range map[string]struct{ timeout, want string }{
-		"stuck": {"exit 124", "systemctl kill --signal=SIGKILL systemd-logind.service\n" +
+	for name, tc := range map[string]struct{ timeout, systemctl, want, warning string }{
+		"stuck": {"exit 124", "", "systemctl kill --signal=SIGKILL systemd-logind.service\n" +
 			"systemctl start systemd-logind.service\n" +
-			"loginctl enable-linger labuser"},
-		"healthy": {"exit 0", ""},
+			"loginctl enable-linger labuser", ""},
+		"cannot recover": {"exit 124", "exit 1", "systemctl kill --signal=SIGKILL systemd-logind.service\n" +
+			"systemctl start systemd-logind.service", "WARNING: systemd-logind could not be recovered"},
+		"healthy": {"exit 0", "", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -264,7 +266,7 @@ func TestRealLimaTemplateRecoversAStuckLogind(t *testing.T) {
 			require.NoError(t, os.WriteFile(log, nil, 0o600))
 			for command, body := range map[string]string{
 				"timeout":   tc.timeout,
-				"systemctl": `echo "systemctl $*" >> "$FAKE_LOG"`,
+				"systemctl": `echo "systemctl $*" >> "$FAKE_LOG"` + "\n" + tc.systemctl,
 				"loginctl":  `echo "loginctl $*" >> "$FAKE_LOG"`,
 			} {
 				require.NoError(t, os.WriteFile(filepath.Join(dir, command), []byte("#!/bin/sh\n"+body+"\n"), 0o755))
@@ -274,6 +276,7 @@ func TestRealLimaTemplateRecoversAStuckLogind(t *testing.T) {
 			cmd.Env = []string{"PATH=" + dir, "FAKE_LOG=" + log, "LIMA_CIDATA_USER=labuser"}
 			out, err := cmd.CombinedOutput()
 			require.NoError(t, err, string(out))
+			require.Contains(t, string(out), tc.warning)
 			calls, err := os.ReadFile(log)
 			require.NoError(t, err)
 			require.Equal(t, tc.want, strings.TrimSpace(string(calls)))
