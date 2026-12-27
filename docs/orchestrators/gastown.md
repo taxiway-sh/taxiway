@@ -104,11 +104,21 @@ mail. Without `--yes`, the command lists the Git work it would delete and stops.
 
 > **Known defect:** the command does not stop the services of the HQ first. While
 > they run, creating the new HQ may fail, and the old one is then already gone.
+> The new HQ also has no rig, so the command can fail when it starts the crew.
 
-The new HQ has no rig, so the command can also fail on a lab with a repository.
-`taxiway workspace <lab>` adds the repository again, and replaces work that was
-pushed only to the lab's repository: fetch it before you delete the HQ. The list
-does not show this work, because Git counts it as pushed.
+To get a working lab again, restart it, which stops the old services, then run
+its run phases again:
+
+```bash
+taxiway down <lab>
+taxiway up <lab> --prepare-only
+taxiway up <lab> --from gateway --force
+```
+
+The last command creates the HQ if it is missing, adds the repository again and
+starts its crew. It replaces work that was pushed only to the lab's repository:
+fetch it before you delete the HQ. The list does not show this work, because Git
+counts it as pushed.
 
 ## Rig And Crew Name Sanitization
 
