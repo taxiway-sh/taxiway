@@ -1599,14 +1599,14 @@ func TestShellInputWritesLiteralInputToTmuxSession(t *testing.T) {
 		return driver.MockExecResponse{ExitCode: 0}
 	}
 
-	out, _, err := execUpRoot(t, root, stdout, stderr, "shell", "gastown", "--input", "gt status")
+	out, _, err := execUpRoot(t, root, stdout, stderr, "shell", "gastown", "--input", "- gt status")
 
 	require.NoError(t, err)
 	require.Contains(t, out, "Sent to shell target:")
 	require.Empty(t, mock.ShellExecLog, "shell --input must not open the interactive shell")
 	require.Contains(t, joinedCommands(commands), "tmux has-session -t gastown")
 	require.Equal(t, [][]string{
-		{"tmux", "send-keys", "-l", "-t", "gastown", "gt status"},
+		{"tmux", "send-keys", "-l", "-t", "gastown", "--", "- gt status"},
 		{"tmux", "send-keys", "-t", "gastown", "Enter"},
 	}, sent)
 	require.GreaterOrEqual(t, sentAt[1].Sub(sentAt[0]), shellInputEnterDelay, "Enter must not reach the agent with the text")

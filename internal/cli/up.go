@@ -1127,7 +1127,7 @@ func sendShellInput(ctx context.Context, d driver.Driver, id string, target shel
 		return fmt.Errorf("shell --input requires a tmux-backed shell target")
 	}
 	for i, argv := range [][]string{
-		{"tmux", "send-keys", "-l", "-t", target.SessionName, input},
+		{"tmux", "send-keys", "-l", "-t", target.SessionName, "--", input},
 		{"tmux", "send-keys", "-t", target.SessionName, "Enter"},
 	} {
 		if i > 0 {
