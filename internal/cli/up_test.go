@@ -1288,6 +1288,60 @@ func TestPrepareCommandRunsPrepareSegment(t *testing.T) {
 	require.False(t, containsStr(mock.ExecLog, "start.sh"), "start should not run during prepare")
 }
 
+func TestPrepareKeepsTheTypeOfAnExistingLab(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		installs int
+	}{
+		{"setting", []string{"--set", "version=1.1.0"}, 1},
+		{"profile", []string{"--profile", "budget"}, 0},
+		{"force", []string{"--force"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			addOrchestratorProfile(t, state, "gastown", "budget", map[string]string{
+				"settings/config.json": `{"type":"town-settings","default_agent":"claude-sonnet"}`,
+			})
+			id := createCLITestLabWithOrch(t, state, "demo", "gastown")
+			markPrepareCompleted(t, state.Flags.StateDir, id)
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, append([]string{"prepare", "demo"}, tc.args...)...)
+
+			require.NoError(t, err)
+			ref, ok, err := mock.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, "gastown", ref.Orch)
+			require.Equal(t, tc.installs, countStr(mock.ExecLog, "install.sh"))
+			for i, script := range mock.ExecLog {
+				if script == "install.sh" {
+					require.Equal(t, "gastown", mock.ExecEnvLog[i]["TAXIWAY_ORCH"])
+				}
+			}
+		})
+	}
+}
+
+func TestPrepareRefusesAnotherTypeAndSavesNothing(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	id := createCLITestLabWithOrch(t, state, "demo", "gastown")
+	markPrepareCompleted(t, state.Flags.StateDir, id)
+	before, ok, err := mock.ReadLabRef(testCtx(t), id)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	_, _, err = execUpRoot(t, root, stdout, stderr, "prepare", "demo", "--type", "codex", "--set", "version=1.1.0")
+
+	require.ErrorContains(t, err, `lab "demo" already exists with orchestrator type "gastown" (requested "codex")`)
+	require.Contains(t, stderr.String(), "   Omit --type to re-use the existing lab, or create another lab: taxiway up <new-lab> --type <type>\n"+
+		"   `taxiway rm demo` would delete this lab, with its work, pushes, tasks, recordings and traces.\n")
+	after, _, err := mock.ReadLabRef(testCtx(t), id)
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+	require.Empty(t, mock.ExecLog)
+}
+
 func TestRunCommandRunsRunSegment(t *testing.T) {
 	root, state, mock, stdout, stderr := buildUpTestRoot(t)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
