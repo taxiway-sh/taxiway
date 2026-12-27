@@ -37,7 +37,7 @@ GASTOWN_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator throu
 TAXIWAY_LITELLM_BASE_URL="${TAXIWAY_LITELLM_BASE_URL:-http://${TAXIWAY_LAB:-lab}.litellm.internal:4000}"
 
 PUSHED_WORK_NOTICE="The workspace phase drops work that was pushed only to the lab's repository. Read it before that phase runs again: https://github.com/taxiway-sh/taxiway/blob/main/docs/reference/concepts.md#read-what-a-lab-pushed"
-SERVICES_NOTICE="Known defect: the services of this HQ are not stopped first, so creating the new one may fail once this one is deleted. A new lab is safer: https://github.com/taxiway-sh/taxiway/blob/main/docs/orchestrators/gastown.md#recreate-the-hq"
+SERVICES_NOTICE="Known defect: the services of this HQ are not stopped first. While they run, this HQ is deleted and creating the new one fails. Use a new lab instead: https://github.com/taxiway-sh/taxiway/blob/main/docs/orchestrators/gastown.md#recreate-the-hq"
 
 confirm_reinitialize() {
     if [[ -d "$HQ_DIR" && -n "$(ls -A "$HQ_DIR")" ]]; then
