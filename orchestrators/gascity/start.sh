@@ -26,6 +26,12 @@ if [ -f "${HOME}/.config/taxiway/env" ]; then
     set +a
 fi
 
+START_TIMEOUT="${TAXIWAY_GASCITY_START_TIMEOUT_SECONDS:-300}"
+if [[ ! "$START_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: TAXIWAY_GASCITY_START_TIMEOUT_SECONDS must be a positive whole number (got '$START_TIMEOUT')" >&2
+    exit 1
+fi
+
 if ! taxiway_is_plan; then
     # shellcheck source=../../agents/claude-code/env.sh
     source "$(dirname "${BASH_SOURCE[0]}")/../../agents/claude-code/env.sh"
@@ -37,11 +43,6 @@ SESSION="gascity"
 FRAGMENT="taxiway.toml"
 GASCITY_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
 TAXIWAY_LITELLM_BASE_URL="${TAXIWAY_LITELLM_BASE_URL:-http://${TAXIWAY_LAB:-lab}.litellm.internal:4000}"
-START_TIMEOUT="${TAXIWAY_GASCITY_START_TIMEOUT_SECONDS:-300}"
-if [[ ! "$START_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
-    echo "ERROR: TAXIWAY_GASCITY_START_TIMEOUT_SECONDS must be a positive whole number (got '$START_TIMEOUT')" >&2
-    exit 1
-fi
 READY_TIMEOUT="${TAXIWAY_GASCITY_READY_TIMEOUT_SECONDS:-240}"
 # Gas City's official runtime differs by environment: its container images run
 # the supervisor in the foreground under an init, while `gc start` installs a
@@ -296,7 +297,8 @@ supervisor_failed() {
     exit 1
 }
 
-# supervisor_api_url prints the supervisor's API address, as gc resolves it.
+# supervisor_api_url prints the supervisor's API address from
+# ~/.gc/supervisor.toml, with gc's defaults.
 supervisor_api_url() {
     python3 - "$HOME/.gc/supervisor.toml" <<'PY'
 import sys, tomllib

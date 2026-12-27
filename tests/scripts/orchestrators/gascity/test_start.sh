@@ -439,11 +439,12 @@ rm -f "$tmp/running"
 out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_GUEST_KIND=container)"
 _assert_not_contains "does not wait for a city that is not registered" "$(cat "$tmp/gc.log")" "curl "
 
+rm -rf "$home/.config/taxiway/agents"
 for limit in 5m 0 -1; do
   : > "$tmp/gc.log"
   status=0
   out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_GUEST_KIND=container TAXIWAY_GASCITY_START_TIMEOUT_SECONDS="$limit")" || status=$?
-  if [[ "$status" != 0 && ! -s "$tmp/gc.log" && "$out" == *"TAXIWAY_GASCITY_START_TIMEOUT_SECONDS must be a positive whole number"* ]]; then
+  if [[ "$status" != 0 && ! -s "$tmp/gc.log" && ! -e "$home/.config/taxiway/agents" && "$out" == *"TAXIWAY_GASCITY_START_TIMEOUT_SECONDS must be a positive whole number"* ]]; then
     _pass "rejects a start limit of $limit before any change"
   else
     _fail "rejects a start limit of $limit before any change" "status=$status" "$out"
