@@ -527,7 +527,11 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		if err != nil {
 			return err
 		}
-		if opts.requirePrepareCompleted && (opts.agentVersionChanged || !phases.Done(stateDir, id, phases.PhaseVerify)) {
+		if opts.requirePrepareCompleted && !inspectionAvailable {
+			// The markers may be left: prepare would then install nothing in a new lab.
+			plan.Step(opts.planName, "The lab does not exist: without --dry-run, this command saves nothing and stops")
+			plan.Detail("to create it from the beginning: " + resumeFromBeginningCommand(ref))
+		} else if opts.requirePrepareCompleted && (opts.agentVersionChanged || !phases.Done(stateDir, id, phases.PhaseVerify)) {
 			// A new version clears the marker of verify, which a dry run keeps.
 			plan.Step(opts.planName, "The lab must be prepared first: without --dry-run, this command saves its new settings, if any, and stops")
 			plan.Detail("then run: " + prepareCommand(ref) + ", and this command again")

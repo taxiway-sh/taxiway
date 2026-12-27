@@ -96,6 +96,20 @@ exit 1
 	}
 }
 
+func TestRemoveProxyNetworkAcceptsOnlyItsOwnNetworkMissing(t *testing.T) {
+	for detail, missing := range map[string]bool{
+		"Error response from daemon: network taxiway-proxy_default not found":       true,
+		"Error response from daemon: No such network: taxiway-proxy_default":        true,
+		"Error: No such network: taxiway-proxy_default":                             true,
+		"Error response from daemon: network taxiway-proxy_default not found today": false,
+		"Error: No such network: taxiway-proxy_default_2":                           false,
+	} {
+		writeFakeDocker(t, fmt.Sprintf("#!/bin/sh\necho %q >&2\nexit 1\n", detail))
+		err := removeProxyDockerNetwork(proxyRuntime{ComposeProject: "taxiway-proxy"})
+		require.Equal(t, missing, err == nil, "%s: %v", detail, err)
+	}
+}
+
 func TestStartProxyRetainsNetworkDuringRecreation(t *testing.T) {
 	tmp := t.TempDir()
 	logPath := filepath.Join(tmp, "docker.log")
