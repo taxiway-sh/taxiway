@@ -24,7 +24,7 @@ permissions:
   attestations: read
 
 env:
-  LIMA_VERSION: v2.1.1
+  LIMA_VERSION: v2.3.2
   TAXIWAY_RELEASE: ${{ inputs.release || 'latest' }}
 
 jobs:
