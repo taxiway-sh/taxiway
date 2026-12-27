@@ -58,7 +58,7 @@ func preparePortForward(ctx context.Context, state *RootState, ref config.LabRef
 			return err
 		}
 		if !running {
-			return fmt.Errorf("lab %q is not running; restart it with `taxiway create %s`, then `taxiway run %s`", ref.Lab, ref.Lab, ref.Lab)
+			return fmt.Errorf("lab %q is not running; start it with: taxiway up %s", ref.Lab, ref.Lab)
 		}
 	}
 	port, err := portForwardHostPort(stateDir, ref, spec, state.Flags.DryRun, checkHostPort)

@@ -321,11 +321,12 @@ Fresh readiness means successful guest execution, writable `/lab/work` and a
 nonempty `/run/lima-boot-done`, not merely a VM reported Running. When retry is
 relevant, temporarily remove the owned lab's `phases/create.done` marker and
 rename `/run/lima-boot-done` to `/run/lima-boot-done.taxiway-check` using guest
-sudo. Keep the VM Running; a bounded `taxiway create <lab> --driver lima --type
-claude-code` must fail with `Lima boot scripts have not finished`, leave the
-create marker absent and preserve the existing VM. Capture the CLI output
-locally for that specific assertion; do not print raw output. Restore the boot
-file in `finally`, even after a failed assertion.
+sudo. Keep the VM Running; with `TAXIWAY_LIMA_START_TIMEOUT=15s`, `taxiway create
+<lab> --driver lima --type claude-code` must wait, then fail with
+`Lima boot scripts have not finished`, leave the create marker absent and
+preserve the existing VM. Capture the CLI output locally for that specific
+assertion; do not print raw output. Restore the boot file in `finally`, even
+after a failed assertion.
 
 Use `subprocess.run(..., capture_output=True, timeout=30)` for that expected
 rejection so you can inspect its exit code and specific stderr locally; the
