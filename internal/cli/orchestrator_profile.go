@@ -63,11 +63,15 @@ func applyProfileSelection(ctx context.Context, state *RootState, id string, ref
 }
 
 func persistProfileIfExists(ctx context.Context, state *RootState, id string, ref config.LabRef) error {
-	exists, err := state.Driver.Exists(ctx, id)
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return err
+	}
+	exists, err := d.Exists(ctx, id)
 	if err != nil || !exists {
 		return err
 	}
-	if err := state.Driver.WriteLabRef(ctx, id, ref); err != nil {
+	if err := d.WriteLabRef(ctx, id, ref); err != nil {
 		return fmt.Errorf("persisting orchestrator profile: %w", err)
 	}
 	return nil
@@ -90,7 +94,11 @@ func prepareOrchestratorProfileRuntime(ctx context.Context, state *RootState, re
 	} else if !info.IsDir() {
 		return fmt.Errorf("orchestrator profile %q is not a directory: %s", ref.OrchestratorProfile.Name, src)
 	}
-	if err := state.Driver.Copy(ctx, idName(ref.Lab), src, labOrchestratorProfileDir); err != nil {
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return err
+	}
+	if err := d.Copy(ctx, idName(ref.Lab), src, labOrchestratorProfileDir); err != nil {
 		return fmt.Errorf("copy orchestrator profile to lab: %w", err)
 	}
 	env["TAXIWAY_ORCH_PROFILE_NAME"] = ref.OrchestratorProfile.Name
