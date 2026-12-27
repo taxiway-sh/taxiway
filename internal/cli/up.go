@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -216,6 +217,33 @@ Use --from <phase> to resume from a specific phase.`,
 				}
 			}
 
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			var fromP phases.Phase
+			if fromPhase != "" {
+				fromP, err = phases.ParsePhase(fromPhase)
+				if err != nil {
+					return err
+				}
+			}
+			opts := runUpOpts{
+				planName:             "up",
+				force:                force,
+				from:                 fromP,
+				prepareOnly:          prepareOnly,
+				skipGateway:          skipGateway,
+				skipWorkspace:        skipWorkspace,
+				dryRun:               state.Flags.DryRun,
+				out:                  cmd.OutOrStdout(),
+				skipAuthCheck:        skipAuthCheck,
+				showPrepareOnlySkips: true,
+				profileChanged:       profileSel.set || profileSel.clear,
+				settingsChanged:      len(settingsSel.values) > 0 || len(settingsSel.clears) > 0,
+				profileClear:         profileSel.clear,
+			}
+			if err := preflightWorkspaceWorkingDirectory(state, ref, id, stateDir, opts); err != nil {
+				return err
+			}
+
 			// B3/I1: Persist workspace config in the sidecar immediately after it
 			// is configured, regardless of which phase we start from (--from).
 			// This ensures ref.json always reflects the current workspace so that
@@ -234,40 +262,14 @@ Use --from <phase> to resume from a specific phase.`,
 					}
 				}
 			}
-			settingsChanged, err := applySettingsSelection(ctx, state, id, &ref, settingsSel)
-			if err != nil {
+			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
 				return err
 			}
-			profileChanged, err := applyProfileSelection(ctx, state, id, &ref, profileSel)
-			if err != nil {
+			if opts.profileChanged, err = applyProfileSelection(ctx, state, id, &ref, profileSel); err != nil {
 				return err
 			}
 
-			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-
-			var fromP phases.Phase
-			if fromPhase != "" {
-				fromP, err = phases.ParsePhase(fromPhase)
-				if err != nil {
-					return err
-				}
-			}
-
-			return runUp(context.Background(), state, ref, id, stateDir, runUpOpts{
-				planName:             "up",
-				force:                force,
-				from:                 fromP,
-				prepareOnly:          prepareOnly,
-				skipGateway:          skipGateway,
-				skipWorkspace:        skipWorkspace,
-				dryRun:               state.Flags.DryRun,
-				out:                  cmd.OutOrStdout(),
-				skipAuthCheck:        skipAuthCheck,
-				showPrepareOnlySkips: true,
-				profileChanged:       profileChanged,
-				settingsChanged:      settingsChanged,
-				profileClear:         profileSel.clear,
-			})
+			return runUp(context.Background(), state, ref, id, stateDir, opts)
 		},
 	}
 
@@ -418,16 +420,8 @@ func newRunCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			settingsChanged, err := applySettingsSelection(ctx, state, id, &ref, settingsSel)
-			if err != nil {
-				return err
-			}
-			profileChanged, err := applyProfileSelection(ctx, state, id, &ref, profileSel)
-			if err != nil {
-				return err
-			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-			return runUp(ctx, state, ref, id, stateDir, runUpOpts{
+			opts := runUpOpts{
 				planName:                "run",
 				force:                   force,
 				from:                    phases.PhaseGateway,
@@ -437,10 +431,22 @@ func newRunCmd(state *RootState) *cobra.Command {
 				dryRun:                  state.Flags.DryRun,
 				out:                     cmd.OutOrStdout(),
 				skipAuthCheck:           skipAuthCheck,
-				profileChanged:          profileChanged,
-				settingsChanged:         settingsChanged,
+				profileChanged:          profileSel.set || profileSel.clear,
+				settingsChanged:         len(settingsSel.values) > 0 || len(settingsSel.clears) > 0,
 				profileClear:            profileSel.clear,
-			})
+			}
+			if err := preflightWorkspaceWorkingDirectory(state, ref, id, stateDir, opts); err != nil {
+				return err
+			}
+			settingsBefore := ref.Settings
+			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
+				return err
+			}
+			opts.agentVersionChanged = agentVersionChanged(settingsBefore, ref.Settings)
+			if opts.profileChanged, err = applyProfileSelection(ctx, state, id, &ref, profileSel); err != nil {
+				return err
+			}
+			return runUp(ctx, state, ref, id, stateDir, opts)
 		},
 	}
 
@@ -460,6 +466,7 @@ type runUpOpts struct {
 	force                   bool
 	from                    phases.Phase
 	requirePrepareCompleted bool
+	agentVersionChanged     bool
 	prepareOnly             bool
 	skipGateway             bool
 	skipWorkspace           bool
@@ -470,6 +477,19 @@ type runUpOpts struct {
 	profileChanged          bool
 	settingsChanged         bool
 	profileClear            bool
+}
+
+// Check only a workspace phase that will execute, before callers persist flags
+// or invalidate phase markers. A cached workspace does not use the host cwd.
+func preflightWorkspaceWorkingDirectory(state *RootState, ref config.LabRef, id, stateDir string, opts runUpOpts) error {
+	if opts.dryRun || opts.prepareOnly || opts.skipWorkspace || !workspaceConfigured(ref) ||
+		opts.from == phases.PhaseAuth || opts.from == phases.PhaseStart {
+		return nil
+	}
+	if !opts.force && !opts.settingsChanged && !opts.profileChanged && phases.Done(stateDir, id, phases.PhaseWorkspace) {
+		return nil
+	}
+	return validateWorkspaceCloneWorkingDirectory(state, ref)
 }
 
 func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDir string, opts runUpOpts) error {
@@ -507,6 +527,15 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		inspectionAvailable, err = d.Exists(ctx, id)
 		if err != nil {
 			return err
+		}
+		if opts.requirePrepareCompleted && !inspectionAvailable {
+			// The markers may be left: prepare would then install nothing in a new lab.
+			plan.Step(opts.planName, "The lab does not exist: without --dry-run, this command saves nothing and stops")
+			plan.Detail("to create it from the beginning: " + resumeFromBeginningCommand(ref))
+		} else if opts.requirePrepareCompleted && (opts.agentVersionChanged || !phases.Done(stateDir, id, phases.PhaseVerify)) {
+			// A new version clears the marker of verify, which a dry run keeps.
+			plan.Step(opts.planName, "The lab must be prepared first: without --dry-run, this command saves its new settings, if any, and stops")
+			plan.Detail("then run: " + prepareCommand(ref) + ", and this command again")
 		}
 	}
 
@@ -1115,14 +1144,23 @@ func newShellCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
+// shellInputEnterDelay separates the text from Enter. Codex (0.180.0) makes Enter a
+// new line for 120 ms after it handles fast input (PASTE_ENTER_SUPPRESS_WINDOW).
+// Claude Code also leaves some prompts unsent without a wait, for a reason not
+// known. This is a mitigation: no fixed wait is enough while the agent is busy.
+const shellInputEnterDelay = 300 * time.Millisecond
+
 func sendShellInput(ctx context.Context, d driver.Driver, id string, target shellTarget, input string) error {
 	if target.SessionName == "" || !target.RequiresTmux {
 		return fmt.Errorf("shell --input requires a tmux-backed shell target")
 	}
-	for _, argv := range [][]string{
-		{"tmux", "send-keys", "-l", "-t", target.SessionName, input},
+	for i, argv := range [][]string{
+		{"tmux", "send-keys", "-l", "-t", target.SessionName, "--", input},
 		{"tmux", "send-keys", "-t", target.SessionName, "Enter"},
 	} {
+		if i > 0 {
+			time.Sleep(shellInputEnterDelay)
+		}
 		var stdout, stderr strings.Builder
 		res, err := d.Exec(ctx, id, driver.ExecRequest{
 			Argv:   argv,

@@ -182,7 +182,7 @@ fi
 
 output="$(run_plan "$ROOT_DIR/infra/commands/reset.sh")"
 assert_contains "$output" "Clearing /lab/work contents"
-for orch in gastown gascity; do
+for orch in claude-code codex gastown gascity; do
   if grep -q -- "$orch" "$ROOT_DIR/infra/commands/reset.sh"; then
     printf 'reset.sh must not know orchestrator %s\n' "$orch" >&2
     exit 1
@@ -193,5 +193,9 @@ output="$(run_plan "$ROOT_DIR/orchestrators/gastown/stop.sh")"
 assert_contains "$output" "Stopping Gas Town services when present"
 output="$(run_plan "$ROOT_DIR/orchestrators/gascity/stop.sh")"
 assert_contains "$output" "Stopping the Gas City city, supervisor and nudge pollers when present"
+output="$(run_plan "$ROOT_DIR/orchestrators/claude-code/stop.sh")"
+assert_contains "$output" "Stopping the Claude Code session and background sessions when present"
+output="$(run_plan "$ROOT_DIR/orchestrators/codex/stop.sh")"
+assert_contains "$output" "Stopping the Codex session and background server when present"
 
 printf 'dry-run plan scripts: OK\n'
