@@ -61,7 +61,15 @@ case "$*" in
         [[ -z "${FAKE_STUCK:-}" ]] || exit 0
         # As the real one, it answers before the last process ended.
         kill "$(cat "$RECORDS/supervisor")"
+        if [[ -n "${FAKE_LATE:-}" ]]; then
+            setsid "$0" late-session >/dev/null 2>&1 &
+            late=$!
+            echo "$late" > "$RECORDS/late"
+            read -r _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ start _ < "/proc/$late/stat"
+            printf '{"workers": {"b": {"pid": %s, "procStart": "%s"}}}\n' "$late" "$start" > "$HOME/.claude/daemon/roster.json"
+        fi
         (sleep 1; kill "$(cat "$RECORDS/session")" "$(cat "$RECORDS/command")") >/dev/null 2>&1 & ;;
+    late-session) exec sleep 300 ;;
     *) echo "unexpected: $*" >> "$RECORDS/calls"; exit 1 ;;
 esac
 SH
@@ -105,6 +113,12 @@ _assert "the hook waits until every process ended" none_runs
 supervise
 _assert "a command that stops nothing is accepted" stop_hook env FAKE_STUCK=1
 _assert "the hook then ends the processes itself" none_runs
+
+supervise
+_assert "a session that starts during the stop is accepted" stop_hook env FAKE_LATE=1
+started+=("$(cat "$tmp/late")")
+_assert "it is ended too" refused runs "$(cat "$tmp/late")"
+_assert "and the others" none_runs
 
 supervise
 rm "$config/daemon.lock"

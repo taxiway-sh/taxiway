@@ -86,8 +86,12 @@ for attempt in range(150):
     current = processes()
     left = [pid for pid, start in known if pid in current and current[pid][0] == start]
     if not left:
-        sys.exit()
-    if attempt == 100:
+        # The supervisor may have started another session before it stopped.
+        known = running(sys.argv[1])
+        if not known:
+            sys.exit()
+        left = [pid for pid, _ in known]
+    if attempt >= 100:
         for pid in left:
             try:
                 os.kill(pid, signal.SIGKILL)
