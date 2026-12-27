@@ -108,7 +108,7 @@ Each run then:
 3. records in `approvals` the maintainer's answers to its previous proposals,
    and every revert or correction of one of its `auto` actions as
    `corrected`; each answer is recorded once, by the first run that sees it.
-   The first run after a replacement also takes over the
+   After a replacement, it also takes over the
    [pending items](#pending-items-of-a-replaced-agent) of the old session;
 4. does the job in its prompt file, and records each friction it met in
    `frictions` ([State repository](#state-repository)): a rule that was
@@ -382,15 +382,21 @@ model change replace both:
 1. create a new session as in step 2, and wait until its setup is verified,
    with the `add_repo` call approved;
 2. run the [dry run](#verification) in it and wait for the maintainer's OK;
-3. only then create a new scheduled task bound to it as in step 4, with the
-   same `title`, schedule and bootstrap prompt;
-4. delete the old scheduled task with `delete_trigger`, and record `replaced`,
+3. close the old session. Wait until it is idle, then ask it to record in
+   `approvals` the answers it has not recorded yet and to push a last heartbeat
+   with its `waiting` items. If that heartbeat does not arrive, stop and report
+   it: the old agent stays in service. Once it has arrived, tell the old session
+   that it is replaced: it takes no further action, and answers anyone who
+   writes there with the new session's title;
+4. only then create a new scheduled task bound to the new session as in
+   [Steps](#steps) step 4, with the same `title`, schedule and bootstrap prompt;
+5. delete the old scheduled task with `delete_trigger`, and record `replaced`,
    the UTC date-time of that deletion, in the agent's `deployed.json` entry;
-5. run the real test of [Verification](#verification) step 3 on the new
+6. run the real test of [Verification](#verification) step 3 on the new
    scheduled task;
-6. rename the old session `OLD session – <title>` with `set_session_title`
+7. rename the old session `OLD session – <title>` with `set_session_title`
    and remove its `taxiway-agent:<id>` tag, so lookups find only the new one;
-7. archive the old session with `archive_session` once it is ready to
+8. archive the old session with `archive_session` once it is ready to
    archive: an `ok` `status/<id>.json` dated after `replaced`. Then clear
    `replaced`. The Install run that sees that heartbeat archives it,
    otherwise the next `/taxiway-install-agents` run does, listed in that run's plan;
@@ -400,17 +406,20 @@ The new scheduled task's run history starts empty.
 
 #### Pending items of a replaced agent
 
-The new session does not know what the old one proposed. A run is the first one
-after a replacement when the agent's `deployed.json` entry has `replaced` and
-`status/<id>.json` is dated before it. That run reads the `waiting` items of
-that heartbeat before it writes its own, and checks each one on GitHub:
+The new session does not know what the old one proposed. While the agent's
+`deployed.json` entry has `replaced` and no `ok` heartbeat follows that date,
+every run takes over the old session's items. It reads them in the git history
+of the `agents` clone: the `waiting` of the last `status/<id>.json` commit
+before `replaced`, not the current file, which a failed run may have
+overwritten. It checks each item on GitHub:
 
 - an item that still needs the maintainer is proposed again in the report, with
-  a new id. The old id is superseded: an answer to it no longer counts;
-- an item that is settled is left out, and the report says so in one line.
-
-Its heartbeat lists in `waiting` the items it proposed again, whatever its
-`result`, so that a run that fails does not lose them.
+  its content written again, since `waiting` holds only a link and an action,
+  even when the agent's prompt says that a waiting item is not drafted again.
+  It gets a new id, which later runs keep; an answer to the old id no longer
+  counts. An item that the job also finds is proposed once;
+- a settled item is left out, and the report says so in one line;
+- an item that the run could not check stays in `waiting` unchanged.
 
 ### Verification
 
@@ -428,7 +437,7 @@ needs no dry run and no test run. In order:
    maintainer and wait for their OK; the scheduled task is created or updated
    only after it;
 3. once the scheduled task exists (in a replacement, after
-   [Replacing an agent](#replacing-an-agent) step 4), the real test run: fire it
+   [Replacing an agent](#replacing-an-agent) step 5), the real test run: fire it
    (`fire_trigger`), which tests its prompt and its binding. If, after about
    10 minutes, `get_session` shows the session idle and no turn started from
    the fire, send the bootstrap prompt with `send_message` and report that the
