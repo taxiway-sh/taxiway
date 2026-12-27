@@ -3,6 +3,7 @@ package driver
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -207,6 +208,95 @@ func TestRealLimaTemplateUsesMinimalRuntimeMounts(t *testing.T) {
 	}
 
 	require.NotContains(t, rendered, `mountPoint: "/lab/observability"`)
+}
+
+// Lima installs rootless containerd unless a template turns it off. Labs do not
+// use it, and its install takes a large part of the first start.
+func TestRealLimaTemplateDisablesGuestContainerd(t *testing.T) {
+	outPath := filepath.Join(t.TempDir(), "rendered.yaml")
+	tmplPath := filepath.Join(findRepoRoot(t), "infra", "lima", "agent-lab.yaml.tmpl")
+	require.NoError(t, renderLimaYAML(tmplPath, LimaTemplateData{Orch: "codex"}, outPath))
+	raw, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+
+	var rendered struct {
+		Containerd struct {
+			System *bool `yaml:"system"`
+			User   *bool `yaml:"user"`
+		} `yaml:"containerd"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &rendered))
+	require.NotNil(t, rendered.Containerd.System)
+	require.NotNil(t, rendered.Containerd.User)
+	require.False(t, *rendered.Containerd.System)
+	require.False(t, *rendered.Containerd.User)
+}
+
+// Lima's first boot can leave the logind of Ubuntu 24.04 in a busy loop
+// (https://github.com/lima-vm/lima/issues/5570).
+func TestRealLimaTemplateRecoversAStuckLogind(t *testing.T) {
+	outPath := filepath.Join(t.TempDir(), "rendered.yaml")
+	tmplPath := filepath.Join(findRepoRoot(t), "infra", "lima", "agent-lab.yaml.tmpl")
+	require.NoError(t, renderLimaYAML(tmplPath, LimaTemplateData{Orch: "codex"}, outPath))
+	raw, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+	var rendered struct {
+		Provision []struct {
+			Mode   string `yaml:"mode"`
+			Script string `yaml:"script"`
+		} `yaml:"provision"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &rendered))
+	require.NotEmpty(t, rendered.Provision)
+	first := rendered.Provision[0]
+	require.Equal(t, "system", first.Mode)
+	// Checked before the script runs here: any other one could install packages.
+	require.Contains(t, first.Script, "systemd-logind")
+	const lingerDir = "/var/lib/systemd/linger"
+	require.Contains(t, first.Script, lingerDir)
+
+	const (
+		probe   = "timeout 10 loginctl list-sessions\n"
+		restart = "systemctl kill --signal=SIGKILL systemd-logind.service\nsystemctl restart systemd-logind.service\n"
+		linger  = "loginctl enable-linger labuser\n"
+	)
+	for name, tc := range map[string]struct {
+		timeout, systemctl, loginctl int  // exit codes
+		lingering                    bool // already on before the script
+		want, warning                string
+	}{
+		"healthy":           {want: probe},
+		"stuck":             {timeout: 124, want: probe + restart + linger},
+		"cannot restart":    {timeout: 124, systemctl: 1, want: probe + restart, warning: "WARNING: systemd-logind could not be restarted"},
+		"cannot set linger": {timeout: 124, loginctl: 1, want: probe + restart + linger, warning: "WARNING: lingering is off"},
+		"linger already on": {timeout: 124, loginctl: 1, lingering: true, want: probe + restart + linger},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			log := filepath.Join(dir, "log")
+			require.NoError(t, os.WriteFile(log, nil, 0o600))
+			for command, code := range map[string]int{"timeout": tc.timeout, "systemctl": tc.systemctl, "loginctl": tc.loginctl} {
+				fake := fmt.Sprintf("#!/bin/sh\necho \"%s $*\" >> \"$FAKE_LOG\"\nexit %d\n", command, code)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, command), []byte(fake), 0o755))
+			}
+			if tc.lingering {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "labuser"), nil, 0o600))
+			}
+			cmd := exec.Command("bash", "-c", strings.ReplaceAll(first.Script, lingerDir, dir))
+			// Only the fakes are on PATH.
+			cmd.Env = []string{"PATH=" + dir, "FAKE_LOG=" + log, "LIMA_CIDATA_USER=labuser"}
+			out, err := cmd.CombinedOutput()
+			require.NoError(t, err, string(out))
+			if tc.warning == "" {
+				require.NotContains(t, string(out), "WARNING")
+			} else {
+				require.Contains(t, string(out), tc.warning)
+			}
+			calls, err := os.ReadFile(log)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, string(calls))
+		})
+	}
 }
 
 func TestRealLimaTemplateMapsObservabilityHost(t *testing.T) {
