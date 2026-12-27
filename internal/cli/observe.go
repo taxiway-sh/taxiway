@@ -1410,7 +1410,7 @@ func (scope destroyScope) print(w io.Writer) {
 	for _, dir := range scope.labDirs {
 		name := config.LabDirOf(filepath.Base(dir))
 		if !slices.ContainsFunc(scope.labs, func(ref config.LabRef) bool { return config.LabDirOf(ref.Lab) == name }) {
-			fmt.Fprintf(w, "  Except for %s: it has lost its ref.json. Only its directory is deleted, with its local repository and recordings. Its container or VM and its gateway stay.\n", name)
+			fmt.Fprintf(w, "  Except for %s: it has lost its ref.json. Only its directory is deleted, with its local repository and recordings. Its container or VM and the containers of its gateway stay.\n", name)
 		}
 	}
 	fmt.Fprintln(w, "Directories to delete:")
