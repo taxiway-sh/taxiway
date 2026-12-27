@@ -39,6 +39,17 @@ copy them into the lab during `taxiway auth`. Claude Code Max still needs
 a Claude Code OAuth token in the lab so LiteLLM can forward the
 `Authorization` header to Anthropic.
 
+### Renew an expired login
+
+When the lab already has a credentials file, `taxiway auth` keeps it: it does
+not check whether the login is still valid, and does not copy a newer one from
+the host. If Claude Code reports that the login expired or was revoked, open its
+session with `taxiway shell mylab` and run `/login`.
+
+In a Gas Town or Gas City lab, run `/login` in an agent session, such as the
+Mayor, which you join from the lab shell: see Shell Behavior for
+[Gas Town](gastown.md#shell-behavior) and [Gas City](gascity.md#shell-behavior).
+
 ## Settings
 
 The adapter exposes these settings through `--set`:

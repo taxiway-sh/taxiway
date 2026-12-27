@@ -80,11 +80,15 @@ On failure, the error retains a bounded output tail, the last reported readiness
 stage and the instance name. A timeout does not delete the VM; inspect that
 instance with the suggested `limactl list` command before retrying or removing it.
 
-`Running` alone does not prove the guest is ready. Retrying `taxiway create` checks
-SSH execution and Lima's native boot-completion marker before marking creation
-complete. If boot scripts are unfinished, the retry reports that stage and keeps
-the partial lab available for inspection or a later retry. Use
-`taxiway rm <lab> --yes` for targeted cleanup when it is no longer needed.
+`Running` alone does not prove the guest is ready: an interrupted `taxiway up` or
+`taxiway create` can leave a VM that is still booting. The next one waits until
+SSH answers and Lima's native boot-completion marker exists, within the same time
+limit, before marking creation complete. It stops sooner, with the cause, when
+the VM refuses the SSH login for a minute without a break. At the limit, it
+reports the unfinished stage with its last failure and keeps the lab. If the
+boot is only slow, run `taxiway up <lab>` again, or set a longer
+`TAXIWAY_LIMA_START_TIMEOUT`. Otherwise restart the lab with `taxiway down
+<lab>`, then `taxiway up <lab>`, or remove it with `taxiway rm <lab> --yes`.
 
 ## Gateway
 

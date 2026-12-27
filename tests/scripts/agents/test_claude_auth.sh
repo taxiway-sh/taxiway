@@ -54,6 +54,17 @@ _check "the login session has no nonessential traffic" "$(_login default)" "1"
 _check "the login writes the credentials" "$(cat "$tmp/default/.claude/.credentials.json")" "{}"
 _check "an explicit value is kept" "$(_login explicit CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=0)" "0"
 
+echo "=== an existing credentials file is not presented as a valid login ==="
+rm "$tmp/default/claude.log"
+_check "an existing file opens no login" "$(_login default 2>/dev/null)" ""
+_check "the output says that validity is not checked" \
+  "$(grep -c "whether the login is still valid was not checked" "$tmp/default/out.log")" "1"
+_check "the output says how to renew the login" \
+  "$(grep -c "run /login in a Claude Code session of this lab" "$tmp/default/out.log")" "1"
+_login default TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=available >/dev/null 2>&1 || true
+_check "the dry run says that validity is not checked" \
+  "$(grep -c "whether the login is still valid is not checked" "$tmp/default/out.log")" "1"
+
 echo ""
 echo "Results: $pass passed, $fail failed"
 [[ $fail -eq 0 ]]

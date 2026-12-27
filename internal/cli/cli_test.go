@@ -488,9 +488,10 @@ func TestList_ErrorsWhenLabSidecarIsMissing(t *testing.T) {
 	require.NoError(t, os.MkdirAll(labDir, 0755))
 	require.NoError(t, os.WriteFile(filepath.Join(labDir, "created_at"), []byte("2026-05-26T10:00:00Z\n"), 0644))
 
-	_, _, err := execRoot(t, root, stdout, stderr, "list")
+	out, _, err := execRoot(t, root, stdout, stderr, "list")
 
-	require.EqualError(t, err, `lab "broken-lab" is missing ref.json`)
+	require.Regexp(t, `(?m)^broken-lab +- +unknown `, out)
+	require.EqualError(t, err, "inspect lab broken-lab: missing ref.json")
 }
 
 func TestList_ShowsLatestCompletedPhaseLabel(t *testing.T) {
