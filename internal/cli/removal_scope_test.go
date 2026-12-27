@@ -307,7 +307,7 @@ func TestRemovalIsRetriedWhileFilesOfTheLabAreLeft(t *testing.T) {
 func TestRmDeletesTheDirectoryOfTheFullNameOnlyWhenTheRefRecordsIt(t *testing.T) {
 	for _, recorded := range []string{"gastown", "taxiway-gastown"} {
 		t.Run(recorded, func(t *testing.T) {
-			root, state, _, stdout, stderr := buildAliasTestRoot(t)
+			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 			createAliasLab(t, state, "gastown")
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 			require.NoError(t, state.Driver.WriteLabRef(t.Context(), idName("gastown"), config.LabRef{Lab: recorded, Orch: "gastown", Driver: "mock"}))
@@ -322,6 +322,7 @@ func TestRmDeletesTheDirectoryOfTheFullNameOnlyWhenTheRefRecordsIt(t *testing.T)
 			require.NoError(t, err)
 			require.Equal(t, recorded == "gastown", strings.Contains(plan, "Warning: "+full+" is kept"))
 			state.Flags.DryRun = false
+			state.Driver = mock
 
 			out, errOut, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes")
 
@@ -445,6 +446,7 @@ func TestRemovalRefusesADamagedLabName(t *testing.T) {
 				_, _, err := execAlias(t, root, stdout, stderr, args...)
 				require.ErrorContains(t, err, "the lab name in "+filepath.Join(stateDir, "demo", "ref.json")+" is missing or not valid")
 				state.Flags.DryRun = false
+				state.Driver = mock
 			}
 			scope, err := planDestroy(stateDir)
 			require.NoError(t, err)
