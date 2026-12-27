@@ -13,15 +13,19 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null 
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 
+taxiway_save_command_mode
 if [ -f "${HOME}/.config/taxiway/env" ]; then
     set -a
     # shellcheck disable=SC1091
     . "${HOME}/.config/taxiway/env"
     set +a
 fi
+taxiway_restore_command_mode
 
 # shellcheck source=../../agents/codex/env.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../agents/codex/env.sh"
+# shellcheck source=../../agents/codex/server.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../agents/codex/server.sh"
 log()  { printf '\n\033[1;34m[codex-start]\033[0m %s\n' "$*"; }
 pass() { printf '  \033[1;32mOK\033[0m   %s\n' "$*"; }
 
@@ -121,6 +125,7 @@ supports_websockets = false
 EOF
 mv "$tmp_config" "$CODEX_CONFIG"
 pass "Codex configured for LiteLLM subscription proxy using model ${CODEX_MODEL}"
+codex_server_version_policy "${TAXIWAY_SET_CODEX_VERSION:-latest}"
 
 # Launch codex in a detached tmux session
 log "Starting tmux session '$SESSION'"

@@ -150,6 +150,9 @@ func runAuth(ctx context.Context, state *RootState, ref config.LabRef, requireAu
 			agentEnv[k] = v
 		}
 		agentEnv["TAXIWAY_AGENT"] = agent
+		// Always sent, as in execScriptToWithRefMode.
+		agentEnv["TAXIWAY_EXECUTION_MODE"] = "apply"
+		agentEnv["TAXIWAY_PLAN_INSPECTION"] = "available"
 		authMode, err := injectAgentAuthEnv(state.RepoDir, agent, agentEnv)
 		if err != nil {
 			return err

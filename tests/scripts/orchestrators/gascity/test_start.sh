@@ -355,6 +355,8 @@ echo work > "$city/worktrees/demo/unsaved.txt"
 for name in TAXIWAY_FORCE TAXIWAY_FORCE_CONFIRMED FORCE FORCE_CONFIRMED; do
   echo "$name=true"
 done >> "$home/.config/taxiway/env"
+# Nor may one make a dry run real.
+echo "TAXIWAY_EXECUTION_MODE=apply" >> "$home/.config/taxiway/env"
 out="$(run_start_alone TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false)"
 if [[ -f "$city/worktrees/demo/unsaved.txt" ]]; then
   _pass "a plain start keeps the city whatever the env file says"
@@ -383,6 +385,12 @@ set -e
 _assert_contains "without city.toml, says that the directory is replaced" "$out" "the start and workspace phases replace this directory without asking"
 _assert_not_contains "without city.toml, does not advise a start" "$out" "--from start"
 mv "$tmp/city.toml" "$city/city.toml"
+out="$(run_start_alone TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=true)"
+if [[ -f "$city/worktrees/demo/unsaved.txt" && -f "$city/city.toml" ]]; then
+  _pass "the plan of a confirmed command deletes nothing"
+else
+  _fail "the plan of a confirmed command deletes nothing" "$out"
+fi
 out="$(run_start_alone TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
 _assert_contains "the plan says that --yes is needed" "$out" "Without --yes, nothing is deleted"
 _assert_not_contains "the plan of a refused command announces no new city" "$out" "Initializing Gas City city"

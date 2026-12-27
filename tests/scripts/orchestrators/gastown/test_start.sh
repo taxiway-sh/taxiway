@@ -268,6 +268,8 @@ mkdir -p "$force_home/.config/taxiway"
 for name in TAXIWAY_FORCE TAXIWAY_FORCE_CONFIRMED FORCE FORCE_CONFIRMED; do
   echo "$name=true"
 done > "$force_home/.config/taxiway/env"
+# Nor may one make a dry run real.
+echo "TAXIWAY_EXECUTION_MODE=apply" >> "$force_home/.config/taxiway/env"
 echo work > "$force_hq/demo_rig/crew/demo_crew/unsaved.txt"
 
 run_force() {
@@ -304,16 +306,21 @@ _assert_contains "says how to confirm" "$force_output" "taxiway start demo --for
 _assert_contains "the refusal names the work pushed only to the lab's repository" "$force_output" "pushed only to the lab's repository"
 _assert_not_contains "runs no gt command before the confirmation" "$(cat "$tmp/force-gt.log")" "gt"
 
+force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE_CONFIRMED=true)"
+if [[ -f "$force_hq/demo_rig/crew/demo_crew/unsaved.txt" ]]; then
+  _pass "the plan of a confirmed command deletes nothing"
+else
+  _fail "the plan of a confirmed command deletes nothing" "$force_output"
+fi
+_assert_contains "the plan of a confirmed command announces the new HQ" "$force_output" "Initializing Gas Town HQ"
+_assert_contains "the plan of a confirmed command stops the services" "$force_output" "Stopping the services of the Gas Town HQ"
+_assert_not_contains "the plan of a confirmed command starts no crew" "$force_output" "Starting crew workspace"
+_assert_contains "the plan of a confirmed command says how to add the repository back" "$force_output" "taxiway workspace demo"
 force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan)"
 _assert_contains "the plan names the repository with work" "$force_output" "$force_hq/demo_rig/crew/demo_crew:"
 _assert_contains "the plan says that --yes is needed" "$force_output" "Without --yes, nothing is deleted"
 _assert_contains "the plan names the work pushed only to the lab's repository" "$force_output" "pushed only to the lab's repository"
 _assert_not_contains "the plan of a refused command announces no new HQ" "$force_output" "Initializing Gas Town HQ"
-force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE_CONFIRMED=true)"
-_assert_contains "the plan of a confirmed command announces the new HQ" "$force_output" "Initializing Gas Town HQ"
-_assert_contains "the plan of a confirmed command stops the services" "$force_output" "Stopping the services of the Gas Town HQ"
-_assert_not_contains "the plan of a confirmed command starts no crew" "$force_output" "Starting crew workspace"
-_assert_contains "the plan of a confirmed command says how to add the repository back" "$force_output" "taxiway workspace demo"
 force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=unavailable)"
 _assert_contains "the plan of a stopped lab says that --yes is needed" "$force_output" "an existing HQ is deleted only with --yes"
 force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_RIG_NAME=)"

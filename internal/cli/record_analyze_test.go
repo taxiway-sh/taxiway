@@ -487,6 +487,28 @@ func TestSelectAnalysisRecordingsRefusesAnAmbiguousName(t *testing.T) {
 	selected, err := selectAnalysisRecordings("demo", idx, "id-two")
 	require.NoError(t, err)
 	require.Equal(t, []recording.Session{second}, selected)
+
+	namedLikeAnID := recording.Session{ID: "id-three", Name: "id-two", State: recording.StateStopped}
+	selected, err = selectAnalysisRecordings("demo", recording.Index{Sessions: []recording.Session{namedLikeAnID, second}}, "id-two")
+	require.NoError(t, err)
+	require.Equal(t, []recording.Session{second}, selected, "an exact ID goes before a name")
+
+	active := recording.Session{ID: "id-four", Name: "repeat", State: recording.StateRecording}
+	_, err = selectAnalysisRecordings("demo", recording.Index{Sessions: []recording.Session{first, active}}, "repeat")
+	require.ErrorContains(t, err, `recording name "repeat" is ambiguous`)
+}
+
+func TestRecordAnalyzeAcceptsTheIDOfARecording(t *testing.T) {
+	root, state, mock, stdout, stderr := buildRecordTestRoot(t)
+	createRecordLab(t, state, mock, "demo", "sampleorch")
+	one := analysisSession("demo", "one", recording.StateStopped, time.Date(2026, 5, 20, 10, 0, 0, 0, time.UTC))
+	two := analysisSession("demo", "two", recording.StateStopped, time.Date(2026, 5, 20, 11, 0, 0, 0, time.UTC))
+	writeRecordAnalysisSessions(t, state, "demo", one, two)
+
+	out, _, err := execRoot(t, root, stdout, stderr, "record", "analyze", "demo", "--record", two.ID, "--prompt-only")
+	require.NoError(t, err)
+	require.Contains(t, out, "two")
+	require.NotContains(t, out, "Name: one")
 }
 
 func TestRecordAnalyzeErrorsWhenNoStoppedRecordingsAreSelected(t *testing.T) {

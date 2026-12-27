@@ -58,6 +58,8 @@ type e2eOrchestratorExpectations struct {
 	// resetStopLabel is the step the adapter's stop.sh hook plans before reset
 	// clears the workspace; empty when the adapter has no stop hook.
 	resetStopLabel string
+	// assertServicesRunning observes, before reset, what assertServicesStopped looks for.
+	assertServicesRunning func(*testing.T, *RootState, string)
 	// assertServicesStopped observes that reset stopped the adapter's services.
 	assertServicesStopped func(*testing.T, *RootState, string)
 	// reinitializeDir is the directory start --force asks to delete; empty when
@@ -90,12 +92,18 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceAssertion: "assert:workspace-cloned", workspace: e2ePlainFixtureWorkspace,
 			workspaceTrustedBeforeStart: true,
 			assertSessions:              assertE2EClaudeCodeSession,
+			resetStopLabel:              "Stopping the Claude Code session and background sessions when present",
+			assertServicesRunning:       assertE2EProcessInWorkspace,
+			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}
 	case "codex":
 		return e2eOrchestratorExpectations{
 			model: e2ePrincipalModel(t, orch), recordInput: "/status",
 			workspaceAssertion: "assert:workspace-cloned", workspace: e2ePlainFixtureWorkspace,
 			workspaceTrustedBeforeStart: true,
+			resetStopLabel:              "Stopping the Codex session and background server when present",
+			assertServicesRunning:       assertE2ECodexServerRunning,
+			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}
 	case "gastown":
 		return e2eOrchestratorExpectations{
@@ -941,6 +949,11 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2EStep(t, "fixture:resume-owned-agent-after-rm-preview", func(t *testing.T) { rmResume(t) })
 	}
 	runE2EStep(t, "taxiway:reset[--yes]", func(t *testing.T) {
+		if expectations.assertServicesRunning != nil {
+			runE2EAssert(t, "assert:orchestrator-services-running", func(t *testing.T) {
+				expectations.assertServicesRunning(t, state, id)
+			})
+		}
 		runE2ECommand(t, root, tb, "reset", "--yes", lab)
 		_, err := os.Stat(phases.Dir(stateDir, id))
 		require.True(t, os.IsNotExist(err), "successful reset clears lifecycle markers")
@@ -2727,6 +2740,41 @@ func assertE2EGastownCrewStarted(t *testing.T, state *RootState, id string) {
 		}
 	}
 	require.Fail(t, "No crew agent runs in the rig")
+}
+
+// Without it, a client that ended before reset would pass for one that reset stopped.
+func assertE2EProcessInWorkspace(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c",
+		`for p in /proc/[0-9]*; do case "$(readlink "$p/cwd" 2>/dev/null)" in "/lab/work"*"(deleted)") ;; "/lab/work"*) exit 0 ;; esac; done; exit 1`}, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "no process works in /lab/work before reset: %s", stderr.String())
+}
+
+// The client alone would hide that reset had no background server to stop.
+func assertE2ECodexServerRunning(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	assertE2EProcessInWorkspace(t, state, id)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"pgrep", "-f", "[c]odex app-server.*managed-daemon"}})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "the Codex background server does not run before reset")
+}
+
+// The native client worked in /lab/work, which reset cleared.
+func assertE2ENoProcessInDeletedDirectory(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c",
+		`for p in /proc/[0-9]*; do d="$(readlink "$p/cwd" 2>/dev/null)" || continue; case "$d" in "/lab/work"*"(deleted)") echo "${p#/proc/} $d"; found=1 ;; esac; done; [ -z "${found:-}" ]`}, Stdout: &stdout, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "processes still running in a deleted directory after reset: %s%s", stdout.String(), stderr.String())
 }
 
 // After reset, the stop hook left no Gas City supervisor or deferred-nudge

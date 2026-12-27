@@ -718,6 +718,8 @@ func TestStart_Force(t *testing.T) {
 	require.NotNil(t, startEnv, "ExecEnvLog entry for start.sh should not be nil")
 	require.Equal(t, "true", startEnv["TAXIWAY_FORCE"], "expected TAXIWAY_FORCE=true with --force")
 	require.Equal(t, "false", startEnv["TAXIWAY_FORCE_CONFIRMED"], "--force alone does not confirm the deletion")
+	require.Equal(t, "apply", startEnv["TAXIWAY_EXECUTION_MODE"], "a value left in the lab must not turn a real start into a plan")
+	require.Equal(t, "available", startEnv["TAXIWAY_PLAN_INSPECTION"], "a value left in the lab must not hide what it already has")
 	require.NotEmpty(t, startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
 	require.NotEqual(t, "8080", startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
 }

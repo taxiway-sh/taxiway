@@ -746,7 +746,12 @@ func selectAnalysisRecordings(lab string, idx recording.Index, recordName string
 	if recordName != "" {
 		var named []recording.Session
 		for _, session := range idx.Sessions {
-			if session.Name == recordName || session.ID == recordName {
+			// An ID is unique; another recording may have it as its name.
+			if session.ID == recordName {
+				named = []recording.Session{session}
+				break
+			}
+			if session.Name == recordName {
 				named = append(named, session)
 			}
 		}
