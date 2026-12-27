@@ -7,7 +7,8 @@
 //   - Copy    → docker cp
 //   - Stop    → docker stop
 //   - Start   → docker start
-//   - Delete  → docker rm -f + docker volume rm + os.RemoveAll(idDir)
+//   - Delete  → docker rm -f + docker volume rm + config.RemoveLabDirs, after a
+//     short-lived container has emptied what the host user may not delete
 package driver
 
 import (
@@ -310,7 +311,7 @@ func (d *DockerDriver) Stop(_ context.Context, id string) error {
 // directory. Both the container and the volume may be absent (e.g. Create
 // failed partway through); those cases are silently tolerated so that
 // `taxiway rm` always succeeds for partially-created labs.
-func (d *DockerDriver) Delete(_ context.Context, id string) error {
+func (d *DockerDriver) Delete(_ context.Context, id string, dirs []string) error {
 	// docker rm -f: tolerate "no such container" (partial create or already removed).
 	if out, err := exec.Command("docker", "rm", "-f", id).CombinedOutput(); err != nil { //nolint:gosec
 		if !strings.Contains(strings.ToLower(string(out)), "no such container") {
@@ -323,7 +324,61 @@ func (d *DockerDriver) Delete(_ context.Context, id string) error {
 			return fmt.Errorf("docker volume rm %s: %w\n%s", labVolumeName(id), err, out)
 		}
 	}
-	return os.RemoveAll(d.idDir(id))
+	if err := d.removeSharedDirs(dirs); err != nil {
+		return err
+	}
+	return config.RemoveLabDirs(dirs)
+}
+
+// removeSharedDirs deletes what the lab wrote in its bind mounts. On native
+// Linux these files belong to the lab's user: when the host user may not delete
+// them, a short-lived container does. The rest of the state directory goes last,
+// so that a failure leaves the lab listed and `taxiway rm` can be run again.
+func (d *DockerDriver) removeSharedDirs(labDirs []string) error {
+	args := []string{"run", "--rm", "--network", "none"}
+	var refused, mounted []string
+	for _, labDir := range labDirs {
+		// What a linked directory leads to is not Taxiway's to delete.
+		if info, err := os.Lstat(labDir); err != nil || !info.IsDir() {
+			continue
+		}
+		for _, name := range []string{"git", "recordings"} {
+			dir := filepath.Join(labDir, name)
+			if err := os.RemoveAll(dir); errors.Is(err, os.ErrPermission) {
+				// Docker takes a relative path for the name of a volume.
+				source, err := filepath.Abs(dir)
+				if err != nil {
+					return fmt.Errorf("docker: remove %s: %w", dir, err)
+				}
+				mount := "/shared/" + name
+				if base := filepath.Base(labDir); config.LabDirOf(base) != base {
+					mount = "/shared/" + base + "/" + name
+				}
+				refused = append(refused, dir)
+				mounted = append(mounted, mount)
+				args = append(args, "-v", source+":"+mount)
+			} else if err != nil {
+				return fmt.Errorf("docker: remove %s: %w", dir, err)
+			}
+		}
+	}
+	if len(refused) == 0 {
+		return nil
+	}
+	image := d.image
+	if image == "" {
+		image = DefaultDockerImage
+	}
+	args = append(append(append(args, image, "find"), mounted...), "-mindepth", "1", "-delete")
+	if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil { //nolint:gosec
+		return fmt.Errorf("docker: empty %s: %w\n%s", strings.Join(refused, " and "), err, out)
+	}
+	for _, dir := range refused {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("docker: remove %s: %w", dir, err)
+		}
+	}
+	return nil
 }
 
 // normaliseDockerState maps Docker container state strings to the Driver
@@ -598,4 +653,17 @@ func (d *DockerDriver) WriteLabRef(_ context.Context, id string, ref config.LabR
 // ReadLabRef reads the lab reference sidecar.
 func (d *DockerDriver) ReadLabRef(_ context.Context, id string) (config.LabRef, bool, error) {
 	return config.ReadLabRef(d.stateDir, id)
+}
+
+// RecordingsDir reads the recordings mount of the container.
+func (d *DockerDriver) RecordingsDir(ctx context.Context, id string) (string, error) {
+	out, err := dockerCmd(ctx, "inspect", `--format={{range .Mounts}}{{if eq .Destination "/lab/recordings"}}{{.Source}}{{end}}{{end}}`, id)
+	if err != nil {
+		return "", inspectionError("inspect recordings mount of "+id, err)
+	}
+	dir := strings.TrimSpace(string(out))
+	if dir == "" {
+		return "", fmt.Errorf("lab %q does not mount /lab/recordings", id)
+	}
+	return dir, nil
 }

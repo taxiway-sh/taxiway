@@ -191,6 +191,10 @@ lab-local bare Git repository, then clone the working tree from that isolated
 remote. After start and restart, `taxiway shell <lab> --check` verifies that
 the session target is ready without opening an interactive shell.
 
+The phase-by-phase scenarios also leave a harmless hook in that repository and
+refresh it: only the lab may run the hook. They then push a branch from the lab
+and fetch it on the host.
+
 For Gas Town, the same scenarios also compare present persistent agent sessions
 with `gt status --json` and inspect the zombie check from `gt doctor` (without
 `--fix`). They inspect the startup doctor log as well, so deleting falsely

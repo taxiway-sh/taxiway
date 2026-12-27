@@ -152,7 +152,7 @@ Use --from <phase> to resume from a specific phase.`,
 				return err
 			}
 
-			ref, err := makeLabRef(args[0], orchType)
+			ref, err := labRefToCreate(context.Background(), state, args[0], orchType)
 			if err != nil {
 				return err
 			}
@@ -268,6 +268,9 @@ Use --from <phase> to resume from a specific phase.`,
 				return err
 			}
 
+			if err := saveRestoredName(ctx, state, ref.Lab); err != nil {
+				return err
+			}
 			return runUp(context.Background(), state, ref, id, stateDir, opts)
 		},
 	}
@@ -312,7 +315,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ref, err := makeLabRef(args[0], orchType)
+			ref, err := labRefToCreate(context.Background(), state, args[0], orchType)
 			if err != nil {
 				return err
 			}
@@ -354,6 +357,9 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			if err := saveRestoredName(ctx, state, ref.Lab); err != nil {
+				return err
+			}
 			return runUp(ctx, state, ref, id, stateDir, runUpOpts{
 				planName:             "prepare",
 				force:                force,
@@ -585,7 +591,7 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 			continue
 		}
 
-		profileMustRun := opts.profileChanged && (phase == phases.PhaseWorkspace || phase == phases.PhaseStart)
+		profileMustRun := opts.profileChanged && phase == phases.PhaseStart
 		settingsMustRun := opts.settingsChanged && phase != phases.PhaseCreate
 		phaseDone := phases.Done(stateDir, id, phase)
 		if phase == phases.PhaseCreate && phaseDone && !opts.force {
@@ -1002,9 +1008,6 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		if script == "" {
 			return nil // no workspace.sh = skip silently
 		}
-		if err := prepareOrchestratorProfileRuntime(ctx, state, ref, baseEnv, clearProfile); err != nil {
-			return err
-		}
 		if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
 			return err
 		}
@@ -1021,7 +1024,7 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		if err := preparePortForward(ctx, state, ref, baseEnv); err != nil {
 			return err
 		}
-		if err := prepareOrchestratorProfileRuntime(ctx, state, ref, baseEnv, clearProfile); err != nil {
+		if err := prepareOrchestratorProfileRuntime(state, ref, baseEnv, clearProfile); err != nil {
 			return err
 		}
 		return execScriptWithRef(ctx, state, ref, script, baseEnv)

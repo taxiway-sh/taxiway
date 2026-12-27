@@ -345,10 +345,37 @@ func TestValidateLabName(t *testing.T) {
 	for _, n := range valid {
 		require.NoError(t, ValidateLabName(n), "expected valid: %s", n)
 	}
-	invalid := []string{"", "bad name", "bad!", "a/b", "../../etc", "help", "version"}
+	invalid := []string{"", "bad name", "bad!", "a/b", "../../etc", "help", "version", "taxiway-"}
 	for _, n := range invalid {
 		require.Error(t, ValidateLabName(n), "expected invalid: %s", n)
 	}
+}
+
+func TestValidateNewLabName(t *testing.T) {
+	for _, n := range []string{"mon-lab", "lab1", "my_lab", "Lab123", "a", "proxy-2", "taxiway"} {
+		require.NoError(t, ValidateNewLabName(n), "expected valid: %s", n)
+	}
+	for n, message := range map[string]string{
+		"taxiway-demo": `use "demo"`,
+		"proxy":        "reserved for the Taxiway proxy",
+		"Proxy":        "reserved for the Taxiway proxy",
+		"my--lab":      "single dashes or underscores",
+		"my-_lab":      "single dashes or underscores",
+		"taxiway-":     "a name must follow the prefix",
+		"lab_":         "single dashes or underscores",
+		"_lab":         "single dashes or underscores",
+		"help":         "reserved word",
+	} {
+		require.ErrorContains(t, ValidateNewLabName(n), message, "name: %s", n)
+	}
+}
+
+func TestValidateNewLabName_RefusesTheContextPrefix(t *testing.T) {
+	t.Setenv("TAXIWAY_CONTEXT", "dev")
+	t.Setenv("TAXIWAY_CONTEXT_ID", "59eb6a64")
+
+	require.ErrorContains(t, ValidateNewLabName("dev-59eb6a64-demo"), `use "demo"`)
+	require.NoError(t, ValidateNewLabName("demo"))
 }
 
 func TestValidateLabName_MaxLength(t *testing.T) {

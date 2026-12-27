@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -35,7 +37,7 @@ func newCreateCmd(state *RootState) *cobra.Command {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
-			ref, err := makeLabRef(a[0], orchType)
+			ref, err := labRefToCreate(context.Background(), state, a[0], orchType)
 			if err != nil {
 				return err
 			}
@@ -50,6 +52,9 @@ func newCreateCmd(state *RootState) *cobra.Command {
 				}
 				plan.Finish()
 				return nil
+			}
+			if err := saveRestoredName(ctx, state, ref.Lab); err != nil {
+				return err
 			}
 			if err := labUp(ctx, state, ref, os.Stderr); err != nil {
 				return err
@@ -84,12 +89,24 @@ func newListCmd(state *RootState) *cobra.Command {
 	}
 }
 
+// labDeletionScope says what goes with a lab. rm and destroy print it.
+const labDeletionScope = "This deletes the workspace with its unpushed work, the work pushed to the lab's local repository, the host's copy of the source, the recordings, the lab's gateway with its database, and its Langfuse project."
+
+// warnKeptFullNameDir names the directory "taxiway-<name>" that rm leaves.
+func warnKeptFullNameDir(w io.Writer, stateDir, id string) {
+	dir := filepath.Join(stateDir, config.DefaultPrefix+config.LabDirOf(id))
+	if _, err := os.Lstat(dir); err == nil {
+		fmt.Fprintf(w, "Warning: %s is kept: nothing in it shows that it belongs to this lab. It may hold the recordings and the pushed work of an earlier one.\n", dir)
+	}
+}
+
 // newRmCmd: taxiway rm <lab> — delete lab runtime state + clear phase markers
 func newRmCmd(state *RootState) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:               "rm <lab>",
 		Short:             "Delete a lab",
+		Long:              "Delete a lab.\n\n" + labDeletionScope,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -111,13 +128,25 @@ func newRmCmd(state *RootState) *cobra.Command {
 				forkName := repoBasename(ref.Workspace.Fork)
 				fmt.Fprintf(cmd.OutOrStdout(), "Warning: lab %q has a workspace fork that must be deleted manually:\n  Repo: %s\n  URL:  %s\n\n", lab, forkName, ref.Workspace.Fork)
 			}
+			for _, other := range labsSharingGateway(state, ref) {
+				fmt.Fprintf(cmd.OutOrStdout(), "Warning: labs %q and %q share one gateway, which is removed too.\n  To give %q its own again: taxiway gateway %s\n\n", lab, other, other, other)
+			}
 			if state.Flags.DryRun {
 				plan := newDryRunPlan(cmd.OutOrStdout(), "operation", "rm", ref.Lab)
-				if err := planRemove(state, ref, plan); err != nil {
+				if err := planRemove(state, id, ref, plan); err != nil {
 					return err
 				}
 				plan.Finish()
 				return nil
+			}
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			dirs, err := config.LabStateDirs(stateDir, id)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\nDirectories to delete:\n", labDeletionScope)
+			for _, dir := range dirs {
+				fmt.Fprintf(cmd.OutOrStdout(), "  %s\n", dir)
 			}
 			if !yes && !state.Flags.DryRun {
 				fmt.Fprintf(cmd.OutOrStdout(), "Delete lab %q? [y/N] ", lab)
@@ -133,7 +162,6 @@ func newRmCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 			if !state.Flags.DryRun && labGatewayStateExists(stateDir, ref) {
 				fmt.Fprintf(cmd.ErrOrStderr(), "\nStopping LiteLLM sidecar for lab %q\n", lab)
 				if err := stopLabLiteLLMSidecarForRm(ctx, state, ref); err != nil {
@@ -149,9 +177,10 @@ func newRmCmd(state *RootState) *cobra.Command {
 				}
 				fmt.Fprintln(cmd.ErrOrStderr())
 			}
-			if err := d.Delete(ctx, id); err != nil {
+			if err := d.Delete(ctx, id, dirs); err != nil {
 				return err
 			}
+			warnKeptFullNameDir(cmd.ErrOrStderr(), stateDir, id)
 			remindManualWorkspaceForkCleanup(cmd.ErrOrStderr(), ref)
 			if !state.Flags.DryRun {
 				if err := phases.ClearAll(stateDir, id); err != nil {
@@ -164,6 +193,25 @@ func newRmCmd(state *RootState) *cobra.Command {
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "skip confirmation prompt")
 	addDryRunFlag(cmd, state)
 	return cmd
+}
+
+// labsSharingGateway returns the other labs whose gateway is also that of ref.
+// Names such as my-lab and my_lab give the same one; new labs cannot have it.
+func labsSharingGateway(state *RootState, ref config.LabRef) []string {
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	if !labGatewayStateExists(stateDir, ref) {
+		return nil
+	}
+	runtime := state.proxyRuntime()
+	project := labLiteLLMComposeProject(runtime.Context, runtime.ContextID, ref.Lab)
+	var labs []string
+	for _, other := range readableLabRefs(stateDir) {
+		if idName(other.Lab) != idName(ref.Lab) && labGatewayStateExists(stateDir, other) &&
+			labLiteLLMComposeProject(runtime.Context, runtime.ContextID, other.Lab) == project {
+			labs = append(labs, other.Lab)
+		}
+	}
+	return labs
 }
 
 func labGatewayStateExists(stateDir string, ref config.LabRef) bool {
@@ -217,6 +265,9 @@ func newStartCmd(state *RootState) *cobra.Command {
 				env["TAXIWAY_FORCE"] = "true"
 			}
 			if err := preparePortForward(ctx, state, ref, env); err != nil {
+				return err
+			}
+			if err := prepareOrchestratorProfileRuntime(state, ref, env, false); err != nil {
 				return err
 			}
 			if err := execScriptWithRef(ctx, state, ref, script, env); err != nil {
@@ -525,12 +576,15 @@ func newDoctorCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
+const resetScope = "delete everything in /lab/work, uncommitted and unpushed work included, except its .gitkeep and .taxiway-* files, and clear phase markers."
+
 // newResetCmd: taxiway reset <lab>
 func newResetCmd(state *RootState) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:               "reset <lab>",
-		Short:             "Reset the lab and clear phase markers",
+		Short:             "Delete the lab's workspace and clear phase markers",
+		Long:              "Reset the lab: " + resetScope + "\n\nThe lab itself, its local repository and its recordings are kept. Run taxiway up to prepare the workspace and start the agent again.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, a []string) error {
@@ -544,7 +598,7 @@ func newResetCmd(state *RootState) *cobra.Command {
 			id := idName(a[0])
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 			if !state.Flags.DryRun && !yes {
-				return fmt.Errorf("reset requires --yes: interactive confirmation is not supported")
+				return fmt.Errorf("reset requires --yes: it will %s Interactive confirmation is not supported", resetScope)
 			}
 			ref, err := loadLabRef(ctx, state, id)
 			if err != nil {

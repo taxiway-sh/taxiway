@@ -67,7 +67,6 @@ if taxiway_is_plan; then
     else
         log "Initializing Gas Town HQ at $HQ_DIR"
     fi
-    log "Applying Gas Town profile settings"
     log "Adding rig '$TAXIWAY_RIG_NAME' from ${TAXIWAY_RIG_SOURCE_URL:-$TAXIWAY_REPO_URL} when missing"
     if [[ -n "${TAXIWAY_REPO_REF:-}" ]]; then
         log "Checking out rig ref ${TAXIWAY_REPO_REF}"
@@ -91,17 +90,6 @@ prepare_beads_dir() {
     chmod 700 "$HQ_DIR/.beads"
 }
 
-install_town_settings() {
-    if [[ "${TAXIWAY_ORCH_PROFILE_CLEAR:-false}" == "true" ]]; then
-        rm -f "$HQ_DIR/settings/config.json"
-        return
-    fi
-    if [[ -f "${TAXIWAY_ORCH_PROFILE_DIR:-}/settings/config.json" ]]; then
-        mkdir -p "$HQ_DIR/settings"
-        cp "$TAXIWAY_ORCH_PROFILE_DIR/settings/config.json" "$HQ_DIR/settings/config.json"
-    fi
-}
-
 # Initialisation paresseuse du HQ (workspace tourne AVANT start dans le pipeline)
 if [[ ! -f "$MARKER" ]]; then
     echo "Initializing gastown HQ at $HQ_DIR (lazy init from workspace phase)"
@@ -110,7 +98,6 @@ if [[ ! -f "$MARKER" ]]; then
     gt install "$HQ_DIR" --git
     touch "$MARKER"
 fi
-install_town_settings
 
 cd "$HQ_DIR"  # toutes les commandes gt ci-dessous héritent du cwd
 

@@ -13,6 +13,8 @@ import (
 	"text/template"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/taxiway-sh/taxiway/internal/config"
 	"github.com/taxiway-sh/taxiway/internal/event"
 )
@@ -183,15 +185,14 @@ func (l *LimaDriver) Stop(ctx context.Context, id string) error {
 
 // Delete stops, deletes the lima lab, and removes all on-disk state for the lab
 // (rendered YAML, work dirs, phase markers, events.jsonl).
-func (l *LimaDriver) Delete(ctx context.Context, id string) error {
+func (l *LimaDriver) Delete(ctx context.Context, id string, dirs []string) error {
 	if err := limaOperation(ctx, "delete", "--force", id); err != nil {
 		return err
 	}
 	// Remove the entire lab state directory so work/, phases/, agent-lab.yaml, etc.
 	// do not linger.
-	idDir := filepath.Join(l.stateDir, config.LabDirOf(id))
-	if err := os.RemoveAll(idDir); err != nil && !os.IsNotExist(err) {
-		return fmt.Errorf("lima: remove id state dir %s: %w", idDir, err)
+	if err := config.RemoveLabDirs(dirs); err != nil {
+		return fmt.Errorf("lima: remove the state of %s: %w", id, err)
 	}
 	return nil
 }
@@ -411,4 +412,27 @@ func (l *LimaDriver) WriteLabRef(_ context.Context, id string, ref config.LabRef
 // ReadLabRef reads the lab ref sidecar via the config package.
 func (l *LimaDriver) ReadLabRef(_ context.Context, id string) (config.LabRef, bool, error) {
 	return config.ReadLabRef(l.stateDir, id)
+}
+
+// RecordingsDir reads the recordings mount in the configuration kept at creation.
+func (l *LimaDriver) RecordingsDir(_ context.Context, id string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(l.stateDir, config.LabDirOf(id), "agent-lab.yaml"))
+	if err != nil {
+		return "", fmt.Errorf("read the configuration of lab %q: %w", id, err)
+	}
+	var lab struct {
+		Mounts []struct {
+			Location   string `yaml:"location"`
+			MountPoint string `yaml:"mountPoint"`
+		} `yaml:"mounts"`
+	}
+	if err := yaml.Unmarshal(data, &lab); err != nil {
+		return "", fmt.Errorf("read the configuration of lab %q: %w", id, err)
+	}
+	for _, mount := range lab.Mounts {
+		if mount.MountPoint == "/lab/recordings" && mount.Location != "" {
+			return mount.Location, nil
+		}
+	}
+	return "", fmt.Errorf("lab %q does not mount /lab/recordings", id)
 }
