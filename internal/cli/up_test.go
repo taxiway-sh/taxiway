@@ -2140,6 +2140,8 @@ func TestChoicesAreSavedForALabOnAnotherDriver(t *testing.T) {
 		}
 		return ref
 	}
+	withSetting := lab("", "budget")
+	withSetting.Settings = map[string]string{"model": "test-model"}
 	for _, tc := range []struct {
 		args    []string
 		saved   config.LabRef
@@ -2154,7 +2156,7 @@ func TestChoicesAreSavedForALabOnAnotherDriver(t *testing.T) {
 		{args: []string{"up", "gastown", "--prepare-only", "--repo", repo, "--dry-run"}, saved: lab("", ""), want: lab("", "")},
 		{args: []string{"prepare", "gastown", "--profile", "budget"}, saved: lab("", ""), want: lab("", "budget")},
 		{args: []string{"prepare", "gastown", "--no-profile"}, saved: lab("", "budget"), want: lab("", "")},
-		{args: []string{"prepare", "gastown", "--profile", "typo"}, saved: lab("", "budget"), want: lab("", "budget"), wantErr: `orchestrator profile "typo" not found`},
+		{args: []string{"prepare", "gastown", "--set", "model=test-model", "--profile", "typo"}, saved: lab("", "budget"), want: withSetting, wantErr: `orchestrator profile "typo" not found`},
 		{args: []string{"prepare", "gastown", "--type", "codex", "--no-profile"}, saved: lab("", "budget"), want: lab("", "budget"), wantErr: "already exists with orchestrator type"},
 		{args: []string{"prepare", "gastown", "--profile", "budget", "--dry-run"}, saved: lab("", ""), want: lab("", "")},
 		{args: []string{"run", "gastown", "--profile", "budget", "--skip-gateway", "--skip-auth-check"}, saved: lab("", ""), want: lab("", "budget"), copies: true},
@@ -2188,6 +2190,24 @@ func TestChoicesAreSavedForALabOnAnotherDriver(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUpKeepsTheSavedProfileWhenAnotherIsNotFound(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	id := createCLITestLabWithOrch(t, state, "demo", "gastown")
+	saved := config.LabRef{
+		Lab: "demo", Orch: "gastown", Driver: "mock",
+		Workspace:           &config.Workspace{Repo: "https://github.com/org/proj"},
+		OrchestratorProfile: &config.OrchestratorProfile{Name: "budget"},
+	}
+	require.NoError(t, mock.WriteLabRef(testCtx(t), id, saved))
+
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "demo", "--prepare-only", "--profile", "typo")
+
+	require.ErrorContains(t, err, `orchestrator profile "typo" not found`)
+	got, _, err := mock.ReadLabRef(testCtx(t), id)
+	require.NoError(t, err)
+	require.Equal(t, saved, got)
 }
 
 func TestUpSavesNoRepoWhenTheLabCannotBeInspected(t *testing.T) {
