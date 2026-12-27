@@ -24,8 +24,8 @@ func newCreateCmd(state *RootState) *cobra.Command {
 	var orchType string
 	cmd := &cobra.Command{
 		Use:               "create <lab> [--type <orch>]",
-		Short:             "Create the lab",
-		Long:              "Create the lab.\n\n" + labNameHelpText() + "\n\nPass --type <orch> to choose the orchestrator type. If omitted, --type defaults to claude-code.",
+		Short:             "Create the lab, or start an existing one with its gateway",
+		Long:              "Create the lab, or start an existing one. A gateway that is already set up is started with it.\n\n" + labNameHelpText() + "\n\nPass --type <orch> to choose the orchestrator type. If omitted, --type defaults to claude-code.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, a []string) error {
@@ -48,14 +48,30 @@ func newCreateCmd(state *RootState) *cobra.Command {
 				if err := planCreate(state, ref, plan); err != nil {
 					return err
 				}
+				if phases.Done(config.StateDir(state.Flags.StateDir, state.RepoDir), idName(ref.Lab), phases.PhaseGateway) {
+					plan.Step("gateway", "Reconciling LiteLLM sidecar")
+					plan.Step("gateway", "Reloading shared gateway proxy")
+				}
 				plan.Finish()
 				return nil
 			}
 			if err := labUp(ctx, state, ref, os.Stderr); err != nil {
 				return err
 			}
+			id := idName(ref.Lab)
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-			return markPhase(state, stateDir, idName(ref.Lab), phases.PhaseCreate)
+			if err := markPhase(state, stateDir, id, phases.PhaseCreate); err != nil {
+				return err
+			}
+			if !phases.Done(stateDir, id, phases.PhaseGateway) {
+				return nil
+			}
+			// `taxiway down` stopped the gateway with the lab.
+			saved, err := loadLabRef(ctx, state, id)
+			if err != nil {
+				return err
+			}
+			return ensureLabLiteLLMSidecarForUp(ctx, state, saved)
 		},
 	}
 	addTypeFlag(cmd, state, &orchType)
@@ -291,6 +307,15 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 			ref, err := loadLabRef(ctx, state, id)
 			if err != nil {
 				return err
+			}
+			pending := ref
+			if repo != "" {
+				pending.Workspace = &config.Workspace{Repo: repo, Ref: repoRef, Path: repoPath}
+			}
+			if !state.Flags.DryRun && workspaceConfigured(pending) {
+				if err := validateWorkspaceCloneWorkingDirectory(state, pending); err != nil {
+					return err
+				}
 			}
 			if _, err := applySettingsFromFlags(ctx, state, id, &ref, setValues, clearSet); err != nil {
 				return err
@@ -558,7 +583,7 @@ func newResetCmd(state *RootState) *cobra.Command {
 				return nil
 			}
 			if hasStop {
-				if err := execScriptWithRef(ctx, state, ref, stopScript, nil); err != nil {
+				if err := execScriptWithRef(ctx, state, ref, stopScript, map[string]string{"TAXIWAY_LAB": ref.Lab}); err != nil {
 					return err
 				}
 			}

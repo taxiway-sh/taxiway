@@ -14,7 +14,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 
 | Command | Description |
 |---|---|
-| `taxiway create <lab> [--type <orch>]` | Create the lab |
+| `taxiway create <lab> [--type <orch>]` | Create the lab, or start an existing one with its gateway |
 | `taxiway bootstrap <lab>` | Install system dependencies |
 | `taxiway install <lab>` | Install the orchestrator and agents |
 | `taxiway verify <lab>` | Verify the orchestrator and agents |
@@ -38,9 +38,15 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway shell <lab>` | Attach to the lab shell or orchestrator session |
 | `taxiway shell <lab> --check` | Verify that the lab session target is ready without attaching |
 | `taxiway doctor <lab>` | Diagnose the lab environment |
-| `taxiway down <lab>` | Stop a lab and preserve its state |
+| `taxiway down <lab>` | Stop a lab and its gateway, and preserve their state; `taxiway up <lab>` starts them again |
 | `taxiway rm <lab>` | Delete a lab |
-| `taxiway reset <lab> --yes` | Reset a lab and clear phase markers after success |
+| `taxiway reset <lab> --yes` | Stop the agent or orchestrator, reset a lab and clear phase markers after success; `taxiway up` starts it again |
+
+A lab that cannot be inspected is listed with the status `unknown`.
+`taxiway list` and `taxiway status` still show every other lab, then print the
+error and exit with a nonzero status. `taxiway list` itself needs the program
+of the selected driver, `docker` or `limactl`. States such as `paused`, `dead`
+or `broken` are shown under their own name instead of `stopped`.
 
 ## Runtime
 
