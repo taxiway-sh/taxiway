@@ -229,7 +229,7 @@ esac
 			out, _, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes", "--dry-run")
 			require.NoError(t, err)
 			require.NotContains(t, out, "Langfuse project")
-			require.Contains(t, out, "Deleting the lab's local repository and recordings")
+			require.Contains(t, out, "Deleting the lab's directories, with its local repository and recordings")
 			require.NoFileExists(t, filepath.Join(tmp, "searched"))
 
 			state.Driver = mock // the dry run left its wrapper
