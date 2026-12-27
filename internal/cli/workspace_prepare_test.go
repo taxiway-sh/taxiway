@@ -300,8 +300,10 @@ func TestWorkspaceLabAnswers(t *testing.T) {
 	}
 	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "unexpected answer")
 
-	var output labOutput
-	_, err := output.Write(make([]byte, 17<<20))
+	output := labOutput{limit: labOutputLimit}
+	_, err := output.Write(make([]byte, 15<<20))
+	require.NoError(t, err)
+	_, err = output.Write(make([]byte, 2<<20))
 	require.Error(t, err)
 }
 
