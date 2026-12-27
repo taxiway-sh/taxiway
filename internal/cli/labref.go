@@ -173,7 +173,7 @@ func readableLabRefs(stateDir string) []config.LabRef {
 		if !entry.IsDir() || config.LabDirOf(entry.Name()) != entry.Name() {
 			continue
 		}
-		if ref, ok, err := config.ReadLabRef(stateDir, entry.Name()); err == nil && ok && ref.Lab != "" {
+		if ref, ok, err := config.ReadLabRef(stateDir, entry.Name()); err == nil && ok && config.ValidateLabName(ref.Lab) == nil {
 			refs = append(refs, ref)
 		}
 	}
@@ -197,6 +197,13 @@ func loadLabRef(ctx context.Context, state *RootState, id string) (config.LabRef
 		return config.LabRef{}, fmt.Errorf("read lab ref for %s: %w", id, err)
 	}
 	if ok {
+		// Every path of the lab is built from this name: a wrong one leads to the
+		// files of another lab.
+		if config.ValidateLabName(ref.Lab) != nil {
+			dir := config.LabDirOf(id)
+			path := filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), dir, "ref.json")
+			return config.LabRef{}, fmt.Errorf("the lab name in %s is missing or not valid: set \"lab\" to %q there", path, dir)
+		}
 		if ref.Driver == "" {
 			return config.LabRef{}, fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
 		}

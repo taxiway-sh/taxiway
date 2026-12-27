@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/spf13/cobra"
@@ -209,6 +211,9 @@ func planRemove(state *RootState, id string, ref config.LabRef, plan *dryRunPlan
 	plan.Step("rm", "Deleting the lab's directories, with its local repository and recordings")
 	for _, dir := range dirs {
 		plan.Detail(dir)
+	}
+	if !slices.Contains(dirs, filepath.Join(stateDir, config.DefaultPrefix+config.LabDirOf(id))) {
+		warnKeptFullNameDir(plan.out, stateDir, id)
 	}
 	plan.Step("rm", "Clearing lifecycle phase markers")
 	return nil

@@ -1369,9 +1369,6 @@ func planDestroy(labStateDir string, otherDirs ...string) (destroyScope, error) 
 // isLabStateDir reports whether a directory belongs to one of the labs, or to a
 // lab that lost its ref.json: created_at is written after it.
 func isLabStateDir(labStateDir, name string, labs []config.LabRef) bool {
-	if config.ValidateLabName(name) != nil {
-		return false
-	}
 	short := config.LabDirOf(name)
 	_, err := os.Lstat(filepath.Join(labStateDir, name, "ref.json"))
 	hasRef := !os.IsNotExist(err)
@@ -1382,7 +1379,7 @@ func isLabStateDir(labStateDir, name string, labs []config.LabRef) bool {
 			return name == short || !hasRef && (name == ref.Lab || holdsOnlyLabFiles(filepath.Join(labStateDir, name)))
 		}
 	}
-	if short != name || hasRef {
+	if short != name || hasRef || config.ValidateLabName(name) != nil {
 		return false
 	}
 	_, ok := config.ReadCreatedAt(labStateDir, name)
@@ -1404,11 +1401,17 @@ func (scope destroyScope) print(w io.Writer) {
 		names = append(names, ref.Lab)
 	}
 	fmt.Fprintf(w, "Labs to delete: %s\n", cmp.Or(strings.Join(names, ", "), "none"))
-	if len(scope.labs) > 0 || len(scope.labDirs) > 0 {
+	if len(scope.labs) > 0 {
 		fmt.Fprintln(w, "  "+labDeletionScope)
 	}
 	for _, ref := range scope.renamed {
 		fmt.Fprintf(w, "  Except for %s: its state directory has another name. It is kept, and so is the lab's gateway. Only the container or VM is deleted, with the workspace and its unpushed work.\n", ref.Lab)
+	}
+	for _, dir := range scope.labDirs {
+		name := config.LabDirOf(filepath.Base(dir))
+		if !slices.ContainsFunc(scope.labs, func(ref config.LabRef) bool { return config.LabDirOf(ref.Lab) == name }) {
+			fmt.Fprintf(w, "  Except for %s: it has lost its ref.json. Only its directory is deleted, with its local repository and recordings. Its container or VM and its gateway stay.\n", name)
+		}
 	}
 	fmt.Fprintln(w, "Directories to delete:")
 	for _, dir := range scope.labDirs {
