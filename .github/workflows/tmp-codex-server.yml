@@ -31,7 +31,12 @@ jobs:
           go build -o "$RUNNER_TEMP/taxiway" ./cmd/taxiway
           sudo install -m 755 "$RUNNER_TEMP/taxiway" /usr/local/bin/taxiway
       - name: Script tests, with real processes on Linux
-        run: bash tests/scripts/agents/test_codex_server.sh
+        run: |
+          bash tests/scripts/agents/test_codex_server.sh
+          bash tests/scripts/infra/agents/test_tmux_session.sh
+          bash tests/scripts/orchestrators/codex/test_start.sh
+          bash tests/scripts/agents/test_version_pinning.sh
+          bash tests/scripts/test_dry_run_plans.sh
       - name: Check the server in a lab
         env:
           TAXIWAY_RUNTIME_DIR: ${{ github.workspace }}
