@@ -110,6 +110,48 @@ import time
 
 hook, root = sys.argv[1], Path(sys.argv[2])
 started = []
+# Runs the hook's program, but another session takes the lock at the moment when
+# the hook takes over an abandoned one, and again if the hook has moved it away.
+INTERRUPTED_PYTHON = f"""#!{sys.executable}
+import os
+import sys
+
+lock = os.environ["HOME"] + "/.claude.json.lock"
+utime, rename, rmdir = os.utime, os.rename, os.rmdir
+
+
+def another_session():
+    if os.path.exists(lock):
+        rmdir(lock)
+    os.mkdir(lock)
+    status = os.stat(lock)
+    with open(os.environ["HOME"] + "/theirs", "w") as output:
+        output.write(f"{{status.st_ino}} {{status.st_mtime_ns}}")
+
+
+def interrupted_utime(*args, **options):
+    another_session()
+    utime(*args, **options)
+
+
+def interrupted_rename(source, target):
+    if source != lock:
+        return rename(source, target)
+    another_session()
+    rename(source, target)
+    another_session()
+
+
+def interrupted_rmdir(path):
+    if path == lock:
+        another_session()
+    rmdir(path)
+
+
+os.utime, os.rename, os.rmdir = interrupted_utime, interrupted_rename, interrupted_rmdir
+sys.argv = sys.argv[1:]
+exec(compile(sys.stdin.read(), "hook", "exec"), {{"__name__": "__main__"}})
+"""
 
 
 class Home:
@@ -122,8 +164,8 @@ class Home:
         else:
             self.config.write_text('{"theme": "dark"}')
 
-    def start(self, workspace="/lab/work"):
-        env = dict(os.environ, HOME=str(self.path), TAXIWAY_WORKSPACE_TRUST_PATH=workspace)
+    def start(self, workspace="/lab/work", **variables):
+        env = dict(os.environ, HOME=str(self.path), TAXIWAY_WORKSPACE_TRUST_PATH=workspace, **variables)
         process = subprocess.Popen(["bash", hook], env=env, text=True, start_new_session=True,
                                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         started.append(process)
@@ -233,6 +275,29 @@ def leaves_a_lock_that_another_takes_over():
     assert not home.trusts(), "wrote without the lock"
 
 
+def leaves_a_lock_taken_during_the_takeover():
+    home = Home("taken-over")
+    home.lock.mkdir()
+    commands = home.path / "bin"
+    commands.mkdir()
+    (commands / "python3").write_text(INTERRUPTED_PYTHON)
+    (commands / "python3").chmod(0o755)
+    process = home.start(PATH=f"{commands}:{os.environ['PATH']}")
+    message = finish(process)
+    theirs = home.path / "theirs"
+    assert theirs.exists(), f"no takeover: this case proves nothing: {message}"
+    assert home.held() == tuple(map(int, theirs.read_text().split())), "touched the lock of another"
+    assert process.returncode != 0 and not home.trusts(), "wrote without the lock"
+
+
+def names_a_lock_that_is_not_a_folder():
+    home = Home("file")
+    home.lock.write_text("")
+    message = finish(home.start())
+    assert str(home.lock) in message and "Traceback" not in message, "no clear message"
+    assert home.lock.exists() and not home.trusts()
+
+
 def stops_while_waiting():
     home = Home("stop-waiting")
     home.lock.mkdir()
@@ -276,6 +341,8 @@ cases = {
     "fails when another run of the script never ends": gives_up_on_another_script,
     "takes over an abandoned lock once": takes_over_an_abandoned_lock,
     "leaves a lock that another session takes over": leaves_a_lock_that_another_takes_over,
+    "leaves a lock that another session takes during the takeover": leaves_a_lock_taken_during_the_takeover,
+    "names a lock that is not a folder": names_a_lock_that_is_not_a_folder,
     "leaves the lock of another when stopped": stops_while_waiting,
     "releases its lock when stopped": releases_the_lock_when_stopped,
     "reads the file again after holding the lock too long": starts_again_after_a_long_hold,

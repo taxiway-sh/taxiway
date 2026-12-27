@@ -68,12 +68,28 @@ def identity(path):
     return status.st_ino, status.st_mtime_ns
 
 
+def open_folder(path):
+    try:
+        return os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:  # gone, or not a folder
+        return None
+
+
+def is_lock(folder):
+    """Whether this open folder is still the lock. While it is open, no other
+    folder can get its number."""
+    try:
+        return os.path.samestat(os.fstat(folder), os.stat(claude_lock, follow_symlinks=False))
+    except FileNotFoundError:
+        return False
+
+
 def take_claude_lock():
-    """Returns the identity of the lock once it is ours, None while it is not."""
+    """Returns the lock's open folder once it is ours, None while it is not."""
     global watched, watched_since
     try:
         os.mkdir(claude_lock)
-        return identity(claude_lock)
+        return open_folder(claude_lock)
     except FileExistsError:
         pass
     current = identity(claude_lock)
@@ -85,18 +101,15 @@ def take_claude_lock():
         return None
     # Renew the abandoned lock instead of removing it: Claude Code may take it over
     # at the same moment, and its new folder must stay untouched.
-    try:
-        folder = os.open(claude_lock, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except FileNotFoundError:
+    folder = open_folder(claude_lock)
+    if folder is None:
         return None
-    try:
-        if identity(folder) != watched:
-            return None
+    if identity(folder) == watched:
         os.utime(folder)
-        renewed = identity(folder)
-    finally:
-        os.close(folder)
-    return renewed if identity(claude_lock) == renewed else None
+        if is_lock(folder):
+            return folder
+    os.close(folder)
+    return None
 
 
 def add_entry():
@@ -105,14 +118,15 @@ def add_entry():
     signal.pthread_sigmask(signal.SIG_BLOCK, STOP_SIGNALS)
     try:
         taken = time.monotonic()
-        ours = take_claude_lock()
-        if ours is None:
+        folder = take_claude_lock()
+        if folder is None:
             return False
         try:
-            return save_entry(lambda: time.monotonic() - taken < LONGEST_HOLD and identity(claude_lock) == ours)
+            return save_entry(lambda: time.monotonic() - taken < LONGEST_HOLD and is_lock(folder))
         finally:
-            if identity(claude_lock) == ours:
+            if is_lock(folder):
                 os.rmdir(claude_lock)
+            os.close(folder)
     finally:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, STOP_SIGNALS)
 
