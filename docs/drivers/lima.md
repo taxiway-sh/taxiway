@@ -10,10 +10,14 @@ local driver when `limactl` is available.
 
 Use Lima 2.3 or later. With earlier versions, the first boot of a lab more often
 leaves the guest's login service, `systemd-logind`, in a busy loop: it uses a
-whole CPU and each new login waits two minutes
+whole CPU, each new login waits two minutes, and user services may stop with the
+last session
 ([Lima issue 5570](https://github.com/lima-vm/lima/issues/5570)). The template
 checks this service at each start and restarts it when it does not answer. A lab
 created before this check gets it only when you recreate the lab.
+
+If a lab still shows this fault, or if `systemctl --user` fails in it, stop it
+with `taxiway down <lab>` and start it again with `taxiway up <lab>`.
 
 Taxiway auto-selects Lima before Docker when both are available.
 

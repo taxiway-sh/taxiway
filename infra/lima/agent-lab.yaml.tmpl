@@ -42,17 +42,19 @@ mounts:
 provision:
   # Lima's first boot can leave the logind of systemd 255 in a busy loop, where it
   # answers nobody and ignores SIGTERM: https://github.com/lima-vm/lima/issues/5570
-  # Lima's own enable-linger has then failed too. A failed recovery only warns: the
-  # lab is slow, but it works.
+  # Lima's own enable-linger has then failed too. A failed recovery only warns, so
+  # that it never makes the boot worse.
   - mode: system
     script: |
       #!/bin/bash
       set -ux
       if ! timeout 10 loginctl list-sessions >/dev/null 2>&1; then
         systemctl kill --signal=SIGKILL systemd-logind.service
-        systemctl start systemd-logind.service &&
-          loginctl enable-linger "$LIMA_CIDATA_USER" ||
-          echo "WARNING: systemd-logind could not be recovered; logins may be slow" >&2
+        if ! systemctl start systemd-logind.service; then
+          echo "WARNING: systemd-logind could not be restarted; logins may be slow" >&2
+        elif ! loginctl enable-linger "$LIMA_CIDATA_USER"; then
+          echo "WARNING: lingering is off; user services may stop with the last session" >&2
+        fi
       fi
   - mode: system
     script: |

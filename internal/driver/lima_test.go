@@ -3,6 +3,7 @@ package driver
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -252,34 +253,41 @@ func TestRealLimaTemplateRecoversAStuckLogind(t *testing.T) {
 	// Checked before the script runs here: any other one could install packages.
 	require.Contains(t, first.Script, "systemd-logind")
 
-	for name, tc := range map[string]struct{ timeout, systemctl, want, warning string }{
-		"stuck": {"exit 124", "", "systemctl kill --signal=SIGKILL systemd-logind.service\n" +
-			"systemctl start systemd-logind.service\n" +
-			"loginctl enable-linger labuser", ""},
-		"cannot recover": {"exit 124", "exit 1", "systemctl kill --signal=SIGKILL systemd-logind.service\n" +
-			"systemctl start systemd-logind.service", "WARNING: systemd-logind could not be recovered"},
-		"healthy": {"exit 0", "", "", ""},
+	const (
+		probe   = "timeout 10 loginctl list-sessions\n"
+		restart = "systemctl kill --signal=SIGKILL systemd-logind.service\nsystemctl start systemd-logind.service\n"
+		linger  = "loginctl enable-linger labuser\n"
+	)
+	for name, tc := range map[string]struct {
+		timeout, systemctl, loginctl int // exit codes
+		want, warning                string
+	}{
+		"healthy":           {want: probe},
+		"stuck":             {timeout: 124, want: probe + restart + linger},
+		"cannot restart":    {timeout: 124, systemctl: 1, want: probe + restart, warning: "WARNING: systemd-logind could not be restarted"},
+		"cannot set linger": {timeout: 124, loginctl: 1, want: probe + restart + linger, warning: "WARNING: lingering is off"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			log := filepath.Join(dir, "log")
 			require.NoError(t, os.WriteFile(log, nil, 0o600))
-			for command, body := range map[string]string{
-				"timeout":   tc.timeout,
-				"systemctl": `echo "systemctl $*" >> "$FAKE_LOG"` + "\n" + tc.systemctl,
-				"loginctl":  `echo "loginctl $*" >> "$FAKE_LOG"`,
-			} {
-				require.NoError(t, os.WriteFile(filepath.Join(dir, command), []byte("#!/bin/sh\n"+body+"\n"), 0o755))
+			for command, code := range map[string]int{"timeout": tc.timeout, "systemctl": tc.systemctl, "loginctl": tc.loginctl} {
+				fake := fmt.Sprintf("#!/bin/sh\necho \"%s $*\" >> \"$FAKE_LOG\"\nexit %d\n", command, code)
+				require.NoError(t, os.WriteFile(filepath.Join(dir, command), []byte(fake), 0o755))
 			}
 			cmd := exec.Command("bash", "-c", first.Script)
 			// Only the fakes are on PATH.
 			cmd.Env = []string{"PATH=" + dir, "FAKE_LOG=" + log, "LIMA_CIDATA_USER=labuser"}
 			out, err := cmd.CombinedOutput()
 			require.NoError(t, err, string(out))
-			require.Contains(t, string(out), tc.warning)
+			if tc.warning == "" {
+				require.NotContains(t, string(out), "WARNING")
+			} else {
+				require.Contains(t, string(out), tc.warning)
+			}
 			calls, err := os.ReadFile(log)
 			require.NoError(t, err)
-			require.Equal(t, tc.want, strings.TrimSpace(string(calls)))
+			require.Equal(t, tc.want, string(calls))
 		})
 	}
 }
