@@ -110,7 +110,8 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceTrustedBeforeStart: true, assertSessions: assertE2EGascitySessions,
 			checkHandoff: runE2EGascityHandoff, readinessActions: runE2EGascityReadinessActions,
 			upSettings: []string{"effort=high"}, settingsFile: true,
-			resetStopLabel:        "Stopping the Gas City city, supervisor and nudge pollers when present",
+			resetStopLabel:        "Stopping the Gas City session, city, supervisor and nudge pollers when present",
+			assertServicesRunning: assertE2EProcessInWorkspace,
 			assertServicesStopped: assertE2EGascityStopped,
 		}
 	default:
@@ -2690,17 +2691,18 @@ func assertE2ENoProcessInDeletedDirectory(t *testing.T, state *RootState, id str
 	require.Zero(t, res.ExitCode, "processes still running in a deleted directory after reset: %s%s", stdout.String(), stderr.String())
 }
 
-// After reset, the stop hook left no Gas City supervisor or deferred-nudge
-// poller running in the guest.
+// After reset, the stop hook left no Gas City supervisor, deferred-nudge poller,
+// tmux server of the city or process in the deleted workspace.
 func assertE2EGascityStopped(t *testing.T, state *RootState, id string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c",
-		`pgrep -f '^[^ ]*gc (supervisor run|nudge poll)' && exit 1 || exit 0`}, Stdout: &stdout, Stderr: &stderr})
+		`! pgrep -lf '^[^ ]*gc (supervisor run|nudge poll)' && ! { tmux -L ` + e2eGascitySocket + ` list-sessions 2>/dev/null && echo "the city's tmux server"; }`}, Stdout: &stdout, Stderr: &stderr})
 	require.NoError(t, err)
 	require.Zero(t, res.ExitCode, "Gas City processes still running after reset: %s", stdout.String())
+	assertE2ENoProcessInDeletedDirectory(t, state, id)
 }
 
 // Gas City names its tmux socket after the city directory (/lab/work/gc).
