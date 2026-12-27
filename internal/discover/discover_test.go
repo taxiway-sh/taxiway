@@ -29,6 +29,21 @@ func TestActiveLabs(t *testing.T) {
 	require.Equal(t, []string{"codex", "gastown"}, names)
 }
 
+func TestActiveLabsKeepsLabWithUnreadableRef(t *testing.T) {
+	tmp := t.TempDir()
+	for _, name := range []string{"broken", "codex", "nameless"} {
+		require.NoError(t, config.EnsureCreatedAt(tmp, name))
+		require.NoError(t, config.WriteLabRef(tmp, name, config.LabRef{Lab: name, Orch: "codex", Driver: "mock"}))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "broken", "ref.json"), []byte("{"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "nameless", "ref.json"), []byte("{}"), 0o644))
+
+	labs, err := ActiveLabs(tmp)
+
+	require.NoError(t, err)
+	require.Equal(t, []config.LabRef{{Lab: "broken"}, {Lab: "codex", Orch: "codex", Driver: "mock"}, {Lab: "nameless"}}, labs)
+}
+
 func TestActiveLabsIgnoresNonCanonicalRuntimeContextDirs(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("TAXIWAY_CONTEXT", "dev")

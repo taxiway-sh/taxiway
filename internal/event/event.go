@@ -4,7 +4,8 @@
 //
 //	^LAB_AGENT_EVENT\s+(.+)$
 //
-// The captured group is a single-line JSON object.
+// The captured group is a single-line JSON object. SplitOutput takes a line over
+// 1 MiB, newline included, as normal output.
 package event
 
 import (

@@ -66,6 +66,27 @@ func TestDiscoverPublicTextCandidatesAndScopedRetirement(t *testing.T) {
 	}
 }
 
+func TestDiscoverRecordsNoReplacementWhenTheSourceOffersAChoice(t *testing.T) {
+	const row = "| November 30, 2026 | `claude-sonnet-4-5-20250929` | `claude-sonnet-5-5` |"
+	const choice = "| November 30, 2026 | `claude-sonnet-4-5-20250929` | `claude-sonnet-5-6` or `claude-sonnet-5-5` |"
+	s := fixtureSources()
+	if !strings.Contains(string(s.Deprecations), row) {
+		t.Fatal("fixture row missing")
+	}
+	s.Deprecations = []byte(strings.Replace(string(s.Deprecations), row, choice, 1))
+	d, err := Discover(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := d.Retirements["claude-sonnet-4-5-20250929"]
+	if got.Replacement != "" || got.Date != "2026-11-30" {
+		t.Fatalf("retirement = %#v, want its date and no replacement", got)
+	}
+	if notes := strings.Join(d.Notes, "\n"); !strings.Contains(notes, "claude-sonnet-5-6 or claude-sonnet-5-5") {
+		t.Fatalf("choice not reported:\n%s", notes)
+	}
+}
+
 func TestDiscoverFailsClosedOnEveryMissingSource(t *testing.T) {
 	for _, name := range []string{"codex", "chatgpt", "anthropic", "deprecations", "litellm", "releases"} {
 		t.Run(name, func(t *testing.T) {

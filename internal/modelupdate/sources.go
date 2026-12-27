@@ -154,6 +154,7 @@ func subscriptionNote(id string) string {
 }
 
 var chatVersionID = regexp.MustCompile(`^gpt-[0-9.]+$`)
+var anthropicID = regexp.MustCompile(`^claude-[a-z0-9-]+$`)
 
 func clean(s string) string { return strings.Trim(strings.TrimSpace(s), "`") }
 func table(line string) []string {
@@ -356,6 +357,11 @@ func Discover(s Sources) (Discovery, error) {
 			}
 			if !strings.HasPrefix(p[2], "claude-") {
 				return d, fmt.Errorf("invalid replacement")
+			}
+			// "A or B" is a choice for the reviewer, not a replacement ID.
+			if !anthropicID.MatchString(p[2]) {
+				d.Notes = append(d.Notes, "Replacement of "+p[1]+" not updated: the source names no single model ("+quoted(p[2])+").")
+				continue
 			}
 			r.Replacement = p[2]
 			d.Retirements[p[1]] = r
