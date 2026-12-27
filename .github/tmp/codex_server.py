@@ -131,6 +131,10 @@ def reset(when, slowest=30):
     judge(f"{when}: reset takes less than {slowest} s", took < slowest)
     left = processes()
     codex = [line for line in left.splitlines() if "codex" in line and "my-codex-app-server-notes" not in line]
+    # Codex 0.160.0 downloads its plugins in the background; this has its own line.
+    plugins = [line for line in codex if "openai/plugins.git" in line]
+    codex = [line for line in codex if line not in plugins]
+    show(f"SEEN  {when}: {len(plugins)} processes left of a download of Codex's plugins")
     judge(f"{when}: no Codex process is left", not codex, left)
     judge(f"{when}: no process is left in a deleted directory", "(deleted)" not in left, left)
     judge(f"{when}: the user's own process is left", "my-codex-app-server-notes" in left, left)
@@ -168,6 +172,21 @@ def features():
     keys("Escape")
 
 
+def reset_during_a_command():
+    """A command typed in the agent, still running in the workspace: one in front, one behind."""
+    lab("tmux send-keys -t codex -l '!sleep 612 & sleep 611; echo done'; sleep 1; tmux send-keys -t codex Enter; sleep 5")
+    before = processes()
+    show("--- while the command runs\n" + before)
+    if "sleep 611" not in before or "sleep 612" not in before:
+        show(screen())
+        not_checked("the command does not run")
+    reset("reset during a command", 45)
+    left = processes()
+    for number, where in (("611", "in front"), ("612", "in the background")):
+        judge(f"reset during a command: the one {where} is ended", f"sleep {number}" not in left, left)
+    lab("pkill -f '^sleep 61[12]' || true", check=False)
+
+
 def server_release():
     said = lab("codex app-server daemon version", check=False)
     show(f"SEEN  codex --version: {lab('codex --version').strip()}; server: {said.strip()}")
@@ -180,6 +199,9 @@ def main():
     without_provider()
     up()
     works("after up")
+    reset_during_a_command()
+    up()
+    works("after a reset during a command, and up")
     judge("after up: the server is there if this release starts it", bool(server()) == automatic, processes())
     if automatic:
         judge("after up: the updater runs only without a pin", bool(updater()) != pinned, processes())
