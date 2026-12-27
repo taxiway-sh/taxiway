@@ -555,6 +555,12 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	}
 
 	resumedStoppedLab := false
+	if startIdx > 0 && (!opts.dryRun || inspectionAvailable) {
+		var err error
+		if resumedStoppedLab, err = resumeStoppedLab(ctx, state, ref, id, stateDir, opts, startIdx, plan); err != nil {
+			return err
+		}
+	}
 	for i, phase := range phases.Order {
 		if i < startIdx {
 			continue
@@ -699,6 +705,63 @@ func preflightResumePrerequisites(ctx context.Context, state *RootState, id, sta
 		)
 	}
 	return nil
+}
+
+// resumeStoppedLab starts a stopped lab, or finishes an interrupted creation,
+// before phases that skip creation. When the gateway phase is skipped too, it
+// reconciles a gateway that is already set up: `taxiway down` stops it with the
+// lab, and an earlier resume may have failed before bringing it back. It reports
+// whether the lab was stopped.
+func resumeStoppedLab(ctx context.Context, state *RootState, ref config.LabRef, id, stateDir string, opts runUpOpts, startIdx int, plan *dryRunPlan) (bool, error) {
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return false, err
+	}
+	running, err := d.Running(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("check lab state: %w", err)
+	}
+	ready := running && phases.Done(stateDir, id, phases.PhaseCreate)
+	reconcileSkippedGateway := opts.from != phases.PhaseGateway && isRunPhase(phases.Order[startIdx]) &&
+		!opts.prepareOnly && !opts.skipGateway && phases.Done(stateDir, id, phases.PhaseGateway)
+	if opts.dryRun {
+		if !ready {
+			plan.Step("create", fmt.Sprintf("Starting existing %s lab runtime", driverDisplayName(d.Name())))
+		}
+		if reconcileSkippedGateway {
+			plan.Step("gateway", "Reconciling LiteLLM sidecar")
+			plan.Step("gateway", "Reloading shared gateway proxy")
+		}
+		return !running, nil
+	}
+	if !ready {
+		if running {
+			fmt.Fprintf(opts.out, "Lab %q is already running — checking its setup\n", ref.Lab)
+		} else {
+			fmt.Fprintf(opts.out, "Lab %q is stopped — starting it\n", ref.Lab)
+			if err := clearStoppedLabMarkers(state, stateDir, id); err != nil {
+				return false, err
+			}
+		}
+		// The lab mounts both directories, so they must exist before it starts.
+		for _, name := range []string{"git", "recordings"} {
+			if err := os.MkdirAll(filepath.Join(stateDir, ref.Lab, name), 0o755); err != nil {
+				return false, fmt.Errorf("create %s dir for %s: %w", name, id, err)
+			}
+		}
+		if err := d.Start(ctx, id); err != nil {
+			return false, err
+		}
+		if err := phases.Mark(stateDir, id, phases.PhaseCreate); err != nil {
+			return false, fmt.Errorf("phase %s: failed to write marker: %w", phases.PhaseCreate, err)
+		}
+	}
+	if reconcileSkippedGateway {
+		if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref); err != nil {
+			return false, fmt.Errorf("reconcile lab gateway: %w", err)
+		}
+	}
+	return !running, nil
 }
 
 func prepareCommand(ref config.LabRef) string {
@@ -1049,7 +1112,7 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 func newDownCmd(state *RootState) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "down <lab>",
-		Short:             "Stop a lab (preserves its state)",
+		Short:             "Stop a lab and its gateway (preserves their state)",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -1073,13 +1136,24 @@ func newDownCmd(state *RootState) *cobra.Command {
 				plan.Finish()
 				return nil
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Stopping lab %q\n", args[0])
 			d, err := driverForRef(state, ref)
 			if err != nil {
 				return err
 			}
-			if err := d.Stop(ctx, id); err != nil {
+			exists, err := d.Exists(ctx, id)
+			if err != nil {
 				return err
+			}
+			if exists {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Stopping lab %q\n", args[0])
+				if err := d.Stop(ctx, id); err != nil {
+					return err
+				}
+			} else {
+				fmt.Fprintf(cmd.ErrOrStderr(),
+					"Lab %q has no container or VM left; stopping its gateway\n"+
+						"  Delete what is left with: taxiway rm %s\n",
+					args[0], args[0])
 			}
 			return stopLabLiteLLMSidecarForDown(ctx, state, ref)
 		},
