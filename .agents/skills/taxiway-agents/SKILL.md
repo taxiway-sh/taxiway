@@ -107,7 +107,9 @@ Each run then:
    or an earlier run, and acts at those levels ([Autonomy](#autonomy));
 3. records in `approvals` the maintainer's answers to its previous proposals,
    and every revert or correction of one of its `auto` actions as
-   `corrected`; each answer is recorded once, by the first run that sees it;
+   `corrected`; each answer is recorded once, by the first run that sees it.
+   The first run after a replacement also takes over the
+   [pending items](#pending-items-of-a-replaced-agent) of the old session;
 4. does the job in its prompt file, and records each friction it met in
    `frictions` ([State repository](#state-repository)): a rule that was
    missing, ambiguous or contradictory, a workaround it used, a check it could
@@ -396,6 +398,20 @@ model change replace both:
 
 The new scheduled task's run history starts empty.
 
+#### Pending items of a replaced agent
+
+The new session does not know what the old one proposed. A run is the first one
+after a replacement when the agent's `deployed.json` entry has `replaced` and
+`status/<id>.json` is dated before it. That run reads the `waiting` items of
+that heartbeat before it writes its own, and checks each one on GitHub:
+
+- an item that still needs the maintainer is proposed again in the report, with
+  a new id. The old id is superseded: an answer to it no longer counts;
+- an item that is settled is left out, and the report says so in one line.
+
+Its heartbeat lists in `waiting` the items it proposed again, whatever its
+`result`, so that a run that fails does not lose them.
+
 ### Verification
 
 Verification applies to a new session, a prompt change (the agent's prompt
@@ -449,6 +465,12 @@ has more than one session or scheduled task, then report:
   failed or late agent;
 - the scheduled task: present, enabled, last run;
 - the session: present and not failed;
+- the session's context size, `context_usage.used_tokens` in `get_session`: a
+  standing session keeps its whole history and every tool call reads it again,
+  so the same run costs more each day. Above 250,000 tokens it is a finding,
+  whose repair is a [`reinstall`](#install) of that agent. A size that
+  `get_session` does not return is reported as unknown, never as below the
+  threshold;
 - a session or scheduled task whose name is not the declared `title`;
 - a `promptVersion` behind `main`, which shows the run read older
   instructions;

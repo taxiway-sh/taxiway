@@ -79,14 +79,18 @@ unless a single session has it.
    mentions before reporting them.
 4. When the Check finds something [Install](../taxiway-agents/SKILL.md#install)
    repairs, prepare Install's [Plan](../taxiway-agents/SKILL.md#plan) in its
-   default mode; the maintainer's OK on it is the approval. A machine agent
+   default mode; the maintainer's OK on it is the approval. For the agents whose
+   context size the Check flags, prepare it in `reinstall` mode, for those
+   agents only, and name the `add_repo` call that the maintainer will have to
+   approve in each new session. A machine agent
    with no heartbeat yet waits for a maintainer's
    [Machine setup](../taxiway-agents/SKILL.md#machine-setup); an
    [offline](../taxiway-agents/SKILL.md#heartbeat-offline-machine-and-metrics)
    one waits for a maintainer to bring it back.
 5. Report in one short message what is in service, what is abnormal and what
    waits for the maintainer. Ask the pending decisions together, each with a
-   recommendation: among them the Install Plan; the open PRs whose current
+   recommendation: among them the Install Plan, with each flagged agent, its
+   context size and its `reinstall`; the open PRs whose current
    head has an approving [independent review](../taxiway-review/SKILL.md) and
    green CI, listed with any missing [Merge](../taxiway-issue/SKILL.md#8-merge)
    criterion as a blocker, of which the maintainer names those to merge, as
