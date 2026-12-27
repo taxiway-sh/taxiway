@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
+	"github.com/taxiway-sh/taxiway/internal/driver"
 )
 
 // TestCreate_PassesStateMountDirs verifies that labUp calls Create with
@@ -48,26 +50,47 @@ func TestCreate_PassesStateMountDirs(t *testing.T) {
 }
 
 func TestStart_RecreatesMissingStateMountDirs(t *testing.T) {
-	root, state, mock, stdout, stderr := buildUpTestRoot(t)
-	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	id := config.IDOf("gastown")
-	gitDir := filepath.Join(stateDir, "gastown", "git")
-	recordingsDir := filepath.Join(stateDir, "gastown", "recordings")
+	for _, command := range [][]string{{"up", "gastown", "--type", "gastown"}, {"run", "gastown"}} {
+		t.Run(command[0], func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			id := config.IDOf("gastown")
+			gitDir := filepath.Join(stateDir, "gastown", "git")
+			recordingsDir := filepath.Join(stateDir, "gastown", "recordings")
 
-	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
-	require.NoError(t, err)
-	require.NoError(t, mock.Stop(context.Background(), id))
-	require.NoError(t, os.RemoveAll(gitDir))
-	require.NoError(t, os.RemoveAll(recordingsDir))
+			_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+			require.NoError(t, err)
+			require.NoError(t, mock.Stop(context.Background(), id))
+			require.NoError(t, os.RemoveAll(gitDir))
+			require.NoError(t, os.RemoveAll(recordingsDir))
+			lab := &mountCheckingDriver{MockDriver: mock, dirs: []string{gitDir, recordingsDir}}
+			state.Driver = lab
 
-	_, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
-	require.NoError(t, err)
-	require.NoDirExists(t, filepath.Join(stateDir, "gastown", "work"),
-		"host-side work directory should not be recreated")
-	require.DirExists(t, gitDir,
-		"GitDir must be recreated before starting an existing lab so /lab/git remains mountable")
-	require.DirExists(t, recordingsDir,
-		"RecordingsDir must be recreated before starting an existing lab so /lab/recordings remains mountable")
+			_, _, err = execUpRoot(t, root, stdout, stderr, command...)
+			require.NoError(t, err)
+			require.Equal(t, 1, lab.starts)
+			require.NoDirExists(t, filepath.Join(stateDir, "gastown", "work"),
+				"host-side work directory should not be recreated")
+		})
+	}
+}
+
+// mountCheckingDriver refuses to start a lab whose mounted directories are
+// missing, as Docker and Lima can do.
+type mountCheckingDriver struct {
+	*driver.MockDriver
+	dirs   []string
+	starts int
+}
+
+func (d *mountCheckingDriver) Start(ctx context.Context, id string) error {
+	for _, dir := range d.dirs {
+		if _, err := os.Stat(dir); err != nil {
+			return fmt.Errorf("mount source: %w", err)
+		}
+	}
+	d.starts++
+	return d.MockDriver.Start(ctx, id)
 }
 
 // TestExecScript_PassesLabPath verifies that execScriptWithRef translates the host
