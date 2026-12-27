@@ -74,7 +74,12 @@ func ensureLabRunning(ctx context.Context, d driver.Driver, ref config.LabRef, s
 	case "running":
 		return nil
 	case "absent":
-		return fmt.Errorf("the container or VM of lab %q no longer exists; create it again with: %s", ref.Lab, resumeFromBeginningCommand(ref))
+		warning := ""
+		if ref.Workspace != nil && ref.Workspace.Repo != "" {
+			// This up updates the repository on the host from its source.
+			warning = "\n\nFirst fetch the work that was pushed only to the lab's local repository: this command may replace it."
+		}
+		return fmt.Errorf("the container or VM of lab %q no longer exists; create it again with: %s%s", ref.Lab, resumeFromBeginningCommand(ref), warning)
 	default:
 		return fmt.Errorf("lab %q is not running; start it with: %s", ref.Lab, startCommand)
 	}

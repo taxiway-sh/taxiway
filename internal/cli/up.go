@@ -1137,8 +1137,9 @@ func openLabShell(ctx context.Context, state *RootState, ref config.LabRef) erro
 	if err != nil {
 		return err
 	}
-	// A full up would run start again, which may be what failed.
-	if err := ensureLabRunning(ctx, d, ref, "taxiway up "+ref.Lab+" --prepare-only"); err != nil {
+	// A full up would run start again, which may be what failed. Taxiway stops the
+	// gateway with the lab, and --prepare-only does not start it.
+	if err := ensureLabRunning(ctx, d, ref, "taxiway up "+ref.Lab+" --prepare-only, then its gateway with: taxiway gateway "+ref.Lab); err != nil {
 		return err
 	}
 	return d.InteractiveExec(ctx, idName(ref.Lab), driver.InteractiveExecRequest{

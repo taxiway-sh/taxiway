@@ -88,7 +88,7 @@ func TestShellTargetOfALabThatIsNotRunning(t *testing.T) {
 	for _, tc := range []struct{ flag, start string }{
 		{"", "taxiway up gastown"},
 		{"--check", "taxiway up gastown"},
-		{"--no-session", "taxiway up gastown --prepare-only"},
+		{"--no-session", "taxiway up gastown --prepare-only, then its gateway with: taxiway gateway gastown"},
 	} {
 		t.Run("shell "+tc.flag, func(t *testing.T) {
 			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
@@ -99,10 +99,16 @@ func TestShellTargetOfALabThatIsNotRunning(t *testing.T) {
 			}
 
 			require.NoError(t, mock.Stop(context.Background(), id))
+			mock.ExecResponder = failedWithoutError
 			_, _, err := execAlias(t, root, stdout, stderr, args...)
 			require.EqualError(t, err, `lab "gastown" is not running; start it with: `+tc.start)
 		})
 	}
+}
+
+// failedWithoutError is what a driver returns when only the command failed.
+func failedWithoutError(string, driver.ExecRequest) driver.MockExecResponse {
+	return driver.MockExecResponse{ExitCode: 1}
 }
 
 // goneLabDriver acts as if the container or VM was removed outside Taxiway.
@@ -116,10 +122,19 @@ func TestShellOfALabWhoseContainerIsGone(t *testing.T) {
 	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 	createAliasLab(t, state, "gastown")
 	state.Driver = goneLabDriver{mock}
+	mock.ExecResponder = failedWithoutError
+	message := `the container or VM of lab "gastown" no longer exists; create it again with: taxiway up gastown --type gastown --force`
 
-	_, _, err := execAlias(t, root, stdout, stderr, "shell", "gastown", "--no-session")
+	for _, args := range [][]string{{"shell", "gastown"}, {"shell", "gastown", "--no-session"}} {
+		_, _, err := execAlias(t, root, stdout, stderr, args...)
+		require.EqualError(t, err, message)
+	}
 
-	require.EqualError(t, err, `the container or VM of lab "gastown" no longer exists; create it again with: taxiway up gastown --type gastown --force`)
+	require.NoError(t, mock.WriteLabRef(t.Context(), idName("gastown"), config.LabRef{
+		Lab: "gastown", Orch: "gastown", Driver: "mock", Workspace: &config.Workspace{Repo: "https://github.com/acme/demo.git"},
+	}))
+	_, _, err := execAlias(t, root, stdout, stderr, "shell", "gastown")
+	require.ErrorContains(t, err, message+"\n\nFirst fetch the work that was pushed only to the lab's local repository")
 }
 
 func TestShellTargetReportsADriverError(t *testing.T) {
