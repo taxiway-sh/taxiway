@@ -20,6 +20,8 @@ die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 export PATH="$HOME/.local/bin:$PATH"
 
 GASCITY_VERSION="${TAXIWAY_SET_VERSION:-1.5.0}"
+CITY_DIR="${TAXIWAY_CITY_DIR:-/lab/work/gc}"
+LAB_WORK_DIR="$(dirname "$CITY_DIR")"
 SEMVER='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
 
 # Releases are exact so a lab is reproducible: Gas City has no "latest" mode.
@@ -30,7 +32,7 @@ resolve_versions() {
   # Gas City's own CI pins (deps.env) for each supported release.
   local mapped_beads="" mapped_dolt=""
   case "$GASCITY_VERSION" in
-    1.5.0) mapped_beads=1.3.1 mapped_dolt=2.2.0 ;;
+    1.5.0) mapped_beads=1.3.1 mapped_dolt=2.1.7 ;;
   esac
 
   BEADS_VERSION="${TAXIWAY_SET_BEADS_VERSION:-$mapped_beads}"
@@ -62,7 +64,60 @@ installed_version() {
     }'
 }
 
+# lab_may_hold_data succeeds unless the lab's work directory, home of the city
+# and its rigs, is missing or known to hold nothing that Dolt may have written.
+# Phase markers are not data. Without a dolt binary, only the city itself or a
+# database counts: a plain clone was never opened by Dolt.
+lab_may_hold_data() {
+  local found
+  [[ -e "$LAB_WORK_DIR" ]] || return 1
+  if command -v dolt >/dev/null 2>&1; then
+    found="$(find "$LAB_WORK_DIR" -mindepth 1 -maxdepth 1 ! -name '.gitkeep' ! -name '.taxiway-*' 2>/dev/null)" || return 0
+  else
+    [[ ! -e "$CITY_DIR/city.toml" ]] || return 0
+    found="$(find "$LAB_WORK_DIR" -name .dolt 2>/dev/null)" || return 0
+  fi
+  [[ -n "$found" ]]
+}
+
+# keep_installed_set keeps the installed releases when the install phase would
+# move Dolt under existing data: another Dolt release may change that data for
+# good, or fail to read it. Only an explicit dolt-version moves it. An explicit
+# beads-version still applies. The default version cannot be told from an
+# explicit one, so it is only reported as not applied.
+keep_installed_set() {
+  local installed_dolt installed_beads installed_gascity kept="" skipped=""
+  local wanted_dolt="$DOLT_VERSION"
+  [[ -z "${TAXIWAY_SET_DOLT_VERSION:-}" ]] || return 0
+  installed_dolt="$(installed_version dolt)" || installed_dolt=""
+  [[ "$installed_dolt" != "$wanted_dolt" ]] || return 0
+  lab_may_hold_data || return 0
+  [[ -n "$installed_dolt" ]] || die "this lab holds data in $LAB_WORK_DIR, but its Dolt release is unknown; name the release that wrote it: taxiway up ${TAXIWAY_LAB:-<lab>} --set dolt-version=<version>"
+
+  installed_gascity="$(installed_version gc)" || installed_gascity=""
+  if [[ -n "$installed_gascity" ]]; then
+    kept="Gas City $installed_gascity, "
+    [[ "$installed_gascity" == "$GASCITY_VERSION" ]] || skipped="Gas City $GASCITY_VERSION, "
+    GASCITY_VERSION="$installed_gascity"
+  fi
+  if [[ -z "${TAXIWAY_SET_BEADS_VERSION:-}" ]]; then
+    installed_beads="$(installed_version bd)" || installed_beads=""
+    if [[ -n "$installed_beads" ]]; then
+      kept="${kept}Beads $installed_beads, "
+      [[ "$installed_beads" == "$BEADS_VERSION" ]] || skipped="${skipped}Beads $BEADS_VERSION, "
+      BEADS_VERSION="$installed_beads"
+    fi
+  fi
+  DOLT_VERSION="$installed_dolt"
+  log "Keeping ${kept}Dolt $DOLT_VERSION: this lab already holds data"
+  printf '  Not applied: %sDolt %s\n' "$skipped" "$wanted_dolt"
+  printf '  Another Dolt release may change that data for good: use a new lab for it.\n'
+}
+
 resolve_versions
+if ! taxiway_is_plan || taxiway_can_inspect; then
+  keep_installed_set
+fi
 
 if taxiway_is_plan; then
   if taxiway_can_inspect && command -v lsof >/dev/null 2>&1 && command -v pgrep >/dev/null 2>&1 \
@@ -145,8 +200,8 @@ install_dolt() {
   download "https://github.com/dolthub/dolt/releases/download/v${DOLT_VERSION}/dolt-linux-${ARCH}.tar.gz" "$archive"
   # Dolt publishes no checksum file; the default release digest is pinned here.
   case "${DOLT_VERSION}/${ARCH}" in
-    2.2.0/amd64) expected=1f7ad8c2622995789420a3fb0f2d16b4aa7430000a825dd91d5938f36480cbf6 ;;
-    2.2.0/arm64) expected=a49a566d7c1ee9fdff553644855737f9d87047557c1ce1951aa7e7053277f4af ;;
+    2.1.7/amd64) expected=15983e811341ed94e5d47fbfc41d2f57d8c7aa65eee511d25a3c3fd5477e28e7 ;;
+    2.1.7/arm64) expected=3edb3e5d05889f654dca548a8b6eb367551d4418ee0be5a79d94ea1c0f40ae8d ;;
   esac
   if [[ -n "$expected" ]]; then
     verify_sha256 "$archive" "$expected"
