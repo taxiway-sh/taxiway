@@ -13,7 +13,7 @@ import (
 // fakeProxyStart fakes the Docker commands of a proxy start. The first
 // collisions runs fail with failure, where PORT stands for the requested port.
 // Like Docker, it keeps the container of a failed run, whose name then stays
-// taken. It returns a function that lists the ports requested so far.
+// taken; FAKE_PROXY_STATE changes the state it reports. It returns a function that lists the ports requested so far.
 func fakeProxyStart(t *testing.T, collisions int, failure string) func() []string {
 	t.Helper()
 	tmp := t.TempDir()
@@ -25,7 +25,7 @@ printf '%%s\n' "$*" >> "$log"
 case "$1" in
   network) exit 0 ;;
   container) [ -f "$container" ] ;;
-  inspect) [ -f "$container" ] && echo created ;;
+  inspect) [ -f "$container" ] && echo "${FAKE_PROXY_STATE:-created}" ;;
   rm) rm -f "$container" ;;
   port) echo "0.0.0.0:$(cat "$container")" ;;
   run)
@@ -62,7 +62,10 @@ func TestProxyTakesAnotherPortWhenItsPortIsStolen(t *testing.T) {
 			_, err := state.ensureProxyRuntime()
 			require.NoError(t, err)
 
-			started, restarted, err := ensureProxyRunning(state, state.Proxy.StateDir)
+			var started, restarted bool
+			printed := captureProxyNetworkWarnings(t, func() {
+				started, restarted, err = ensureProxyRunning(state, state.Proxy.StateDir)
+			})
 			require.NoError(t, err)
 			require.True(t, started)
 			require.False(t, restarted, "removing the container of a failed run is not a restart")
@@ -71,6 +74,9 @@ func TestProxyTakesAnotherPortWhenItsPortIsStolen(t *testing.T) {
 			require.Len(t, ports, 3)
 			require.NotEqual(t, ports[0], ports[1])
 			require.NotEqual(t, ports[1], ports[2])
+			for i := range 2 {
+				require.Contains(t, printed, fmt.Sprintf("Another process took port %s before the proxy started: trying port %s.\n", ports[i], ports[i+1]))
+			}
 			saved, ok, err := readDevProxyRuntimeState(state.Proxy.StateDir)
 			require.NoError(t, err)
 			require.True(t, ok)
@@ -78,6 +84,33 @@ func TestProxyTakesAnotherPortWhenItsPortIsStolen(t *testing.T) {
 			require.Equal(t, saved.Port, state.proxyRuntime().Port)
 		})
 	}
+}
+
+func TestProxyStartAfterAStolenPortSaysItReplacedAContainer(t *testing.T) {
+	requested := fakeProxyStart(t, 2, "Bind for 0.0.0.0:PORT failed: port is already allocated")
+	state := &RootState{Proxy: proxyRuntime{Context: "e2e", ContextID: "a1b2c3d4", StateDir: t.TempDir()}}
+	runtime, err := state.ensureProxyRuntime()
+	require.NoError(t, err)
+	// This run fails too, and leaves the container that the start then replaces.
+	require.Error(t, proxyRunCmd(state, runtime.StateDir).Run())
+
+	_, restarted, err := ensureProxyRunning(state, runtime.StateDir)
+	require.NoError(t, err)
+	require.True(t, restarted)
+	require.Len(t, requested(), 3)
+}
+
+func TestProxyStartKeepsAProxyStartedByAnotherCommand(t *testing.T) {
+	requested := fakeProxyStart(t, 1, "Bind for 0.0.0.0:PORT failed: port is already allocated")
+	t.Setenv("FAKE_PROXY_STATE", "running")
+	state := &RootState{Proxy: proxyRuntime{Context: "e2e", ContextID: "a1b2c3d4", StateDir: t.TempDir()}}
+	runtime, err := state.ensureProxyRuntime()
+	require.NoError(t, err)
+
+	_, _, err = ensureProxyRunning(state, runtime.StateDir)
+	require.ErrorContains(t, err, "port is already allocated")
+	require.Len(t, requested(), 1)
+	require.Equal(t, "running", containerState(runtime.Container), "the running proxy is not removed")
 }
 
 func TestProxyStartRetriesOnlyAPortItChose(t *testing.T) {
@@ -90,6 +123,7 @@ func TestProxyStartRetriesOnlyAPortItChose(t *testing.T) {
 	}{
 		"gives up after three ports":      {"dev", 0, stolen, 3},
 		"another failure":                 {"dev", 0, "no such image", 1},
+		"another port in use":             {"dev", 0, "listen tcp 0.0.0.0:1: bind: address already in use", 1},
 		"another address in use":          {"dev", 0, "failed to set up container networking: Address already in use", 1},
 		"a port that labs already use":    {"dev", 55124, stolen, 1},
 		"the port of the installed proxy": {"host", 0, stolen, 1},

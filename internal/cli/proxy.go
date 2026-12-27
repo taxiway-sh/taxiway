@@ -787,18 +787,30 @@ func ensureProxyRunning(state *RootState, stateDir string) (bool, bool, error) {
 // of the context already have it in their gateway address.
 func startProxyOnFreePort(state *RootState, stateDir string) (bool, error) {
 	runtime := state.proxyRuntime()
-	chosen := false
+	chosen, existed := false, false
 	if runtime.Context == "dev" || runtime.Context == "e2e" {
 		recorded, _, err := readDevProxyRuntimeState(runtime.StateDir)
 		if err != nil {
 			return false, err
 		}
-		chosen = recorded.Port == 0
+		if chosen = recorded.Port == 0; chosen {
+			if existed, err = dockerContainerExists(runtime.Container); err != nil {
+				return false, err
+			}
+		}
 	}
 	for attempt := 1; ; attempt++ {
 		restarted, err := startProxy(state, stateDir)
-		if err == nil || !chosen || !proxyPortTaken(err, state.proxyRuntime().Port) {
-			return restarted, err
+		if err == nil {
+			// After a retry, startProxy no longer sees the container it replaced first.
+			return restarted || existed, nil
+		}
+		if !chosen || !proxyPortTaken(err, state.proxyRuntime().Port) {
+			return false, err
+		}
+		// Another command may have started the proxy since.
+		if containerState(runtime.Container) == "running" {
+			return false, err
 		}
 		// Docker keeps the container that it could not start.
 		if _, removeErr := dockerRemoveContainerIfExists(runtime.Container); removeErr != nil {
