@@ -103,9 +103,13 @@ mail. Without `--yes`, the command lists the Git work it would delete and stops.
 `taxiway up --force` keeps the HQ.
 
 The command stops the services of the HQ first. If something still works in the HQ
-or its database port stays in use, it fails and deletes nothing; `taxiway up <lab>
---from start --force` then starts the services again. If the new HQ cannot be
-created, run the command again: it removes what the failed creation left.
+or its database port stays in use, it fails, deletes nothing and prints the commands
+to go on: restart the lab and try again, or start the services of the HQ again. If
+the new HQ cannot be created, run the command again: it removes what the failed
+creation left.
+
+Once confirmed, the deletion is not cancelled by Ctrl-C: the command may go on in
+the lab.
 
 The new HQ has no rig. With a repository, add it back and start its crew:
 
@@ -149,7 +153,14 @@ post-sanitization collision.
 `taxiway reset` stops the services of the HQ, its agents and the lab's tmux
 sessions, then waits for every process that works in the HQ before it clears
 `/lab/work`. An open `taxiway shell` is closed, and a recording ends. If a process
-does not stop, reset names it and deletes nothing.
+does not stop, reset names it and deletes nothing, but the other services are
+stopped. To keep the HQ and start them again:
+
+```bash
+taxiway up <lab> --from start --force
+```
+
+If you restarted the lab in between, run `taxiway gateway <lab>` first.
 
 ## Inspect the Adapter
 

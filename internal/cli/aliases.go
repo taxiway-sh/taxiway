@@ -563,10 +563,11 @@ func newResetCmd(state *RootState) *cobra.Command {
 			}
 			// The adapter stops its own services; reset.sh only clears the workspace.
 			stopScript, hasStop := config.StopScript(state.RepoDir, ref.Orch)
+			stopEnv := map[string]string{"TAXIWAY_LAB": ref.Lab}
 			if state.Flags.DryRun {
 				plan := newDryRunPlan(cmd.OutOrStdout(), "operation", "reset", ref.Lab)
 				if hasStop {
-					if err := execPlannableScriptToWithRef(ctx, state, ref, stopScript, cmd.OutOrStdout(), cmd.ErrOrStderr(), nil); err != nil {
+					if err := execPlannableScriptToWithRef(ctx, state, ref, stopScript, cmd.OutOrStdout(), cmd.ErrOrStderr(), stopEnv); err != nil {
 						return err
 					}
 				}
@@ -578,7 +579,7 @@ func newResetCmd(state *RootState) *cobra.Command {
 				return nil
 			}
 			if hasStop {
-				if err := execScriptWithRef(ctx, state, ref, stopScript, nil); err != nil {
+				if err := execScriptWithRef(ctx, state, ref, stopScript, stopEnv); err != nil {
 					return err
 				}
 			}

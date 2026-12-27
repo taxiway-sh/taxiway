@@ -58,8 +58,8 @@ print_add_repository() {
 gastown_rig_known() {
     local rigs
     rigs="$(gt rig list 2>/dev/null)" || return 0
-    # The name follows a status sign.
-    awk -v name="$TAXIWAY_RIG_NAME" '{ for (i = 1; i <= NF; i++) if ($i == name) found = 1 } END { exit !found }' <<<"$rigs"
+    # A rig's line holds a status sign and the name, and nothing else.
+    awk -v name="$TAXIWAY_RIG_NAME" 'NF == 2 && $2 == name { found = 1 } END { exit !found }' <<<"$rigs"
 }
 
 if taxiway_is_plan; then
@@ -69,13 +69,13 @@ if taxiway_is_plan; then
     log "Configuring Gas Town for the Taxiway LiteLLM gateway"
     taxiway_plan_detail "model: $GASTOWN_MODEL"
     if [[ "$FORCE" == "true" ]]; then
+        log "Stopping the services of the Gas Town HQ when there is one"
         log "Removing the Gas Town HQ at $HQ_DIR when there is one"
         if taxiway_can_inspect; then
             confirm_reinitialize
             if taxiway_reinitialize_refused "$HQ_DIR"; then
                 exit 0
             fi
-            log "Stopping the services of the Gas Town HQ first when there is one"
         else
             taxiway_plan_detail "an existing HQ is deleted only with --yes"
             [[ -z "${TAXIWAY_RIG_NAME:-}" ]] || taxiway_plan_detail "$PUSHED_WORK_NOTICE"
@@ -93,7 +93,7 @@ if taxiway_is_plan; then
         log "Starting no crew: the new HQ has no rig until the repository is added again"
         print_add_repository
     elif [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
-        log "Starting crew workspace for rig '$TAXIWAY_RIG_NAME'"
+        log "Starting crew workspace for rig '$TAXIWAY_RIG_NAME' when the HQ has it"
     else
         log "Starting crew workspace when a rig is configured"
     fi
@@ -349,7 +349,8 @@ wait_for_gastown_daemon_heartbeat() {
 # stop_hq_before_deletion fails while something of the HQ still runs: it would
 # keep working in a deleted directory, and gt install refuses a port in use.
 stop_hq_before_deletion() {
-    echo "Stopping the services of the existing HQ at $HQ_DIR"
+    echo "Stopping the services of the existing HQ at $HQ_DIR, then deleting it."
+    echo "Interrupting the command does not cancel this: it may go on in the lab."
     tmux kill-session -t "=gastown" 2>/dev/null || true
     if ! gastown_stop_hq "$HQ_DIR"; then
         echo "ERROR: could not stop the Gas Town services" >&2
@@ -357,10 +358,14 @@ stop_hq_before_deletion() {
         return 0
     fi
     printf '       The HQ at %s was not deleted, but some of its services may be stopped.\n' "$HQ_DIR" >&2
-    echo "       Stop what is named above, then run this command again." >&2
+    # The shell session is closed, so the advice must work from the host. The lab's
+    # gateway stops with the lab, and --prepare-only does not start it.
+    local lab="${TAXIWAY_LAB:-<lab>}"
+    printf '       To delete it all the same, restart the lab, which stops everything, then try again:\n' >&2
+    printf '         taxiway down %s\n         taxiway up %s --prepare-only\n         taxiway gateway %s\n         taxiway start %s --force --yes\n' "$lab" "$lab" "$lab" "$lab" >&2
     # Without its marker, the start phase would create an HQ over this one.
     [[ ! -f "$MARKER" ]] ||
-        printf '       To keep the HQ and start its services again: taxiway up %s --from start --force\n' "${TAXIWAY_LAB:-<lab>}" >&2
+        printf '       To keep it and start its services again: taxiway up %s --from start --force\n' "$lab" >&2
     return 1
 }
 
