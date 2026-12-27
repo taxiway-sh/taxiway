@@ -5,15 +5,26 @@ export PATH="$HOME/.local/bin:$PATH"
 
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
+# shellcheck source=../../infra/workspace/reinitialize.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/workspace/reinitialize.sh"
+# shellcheck source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 log() { printf '\n\033[1;34m[gastown-start]\033[0m %s\n' "$*"; }
 
+# Only the current command may ask for a deletion and confirm it. Its values are
+# read before the lab's env file, which cannot change them.
+readonly _TAXIWAY_COMMAND_FORCE="${TAXIWAY_FORCE:-false}"
+readonly _TAXIWAY_COMMAND_FORCE_CONFIRMED="${TAXIWAY_FORCE_CONFIRMED:-false}"
+
+taxiway_save_command_mode
 if [ -f "${HOME}/.config/taxiway/env" ]; then
     set -a
     # shellcheck disable=SC1091
     . "${HOME}/.config/taxiway/env"
     set +a
 fi
+taxiway_restore_command_mode
 
 if ! taxiway_is_plan; then
     # shellcheck source=../../agents/claude-code/env.sh
@@ -22,11 +33,36 @@ if ! taxiway_is_plan; then
 fi
 
 HQ_DIR="${TAXIWAY_HQ_DIR:-/lab/work/gt}"
-FORCE="${TAXIWAY_FORCE:-false}"
+HQ_DIR="${HQ_DIR%/}"
+FORCE="$_TAXIWAY_COMMAND_FORCE"
+TAXIWAY_FORCE_CONFIRMED="$_TAXIWAY_COMMAND_FORCE_CONFIRMED"
 MARKER="$HQ_DIR/.taxiway-hq-initialized"
 GASTOWN_LITELLM_AGENT="claude-code-litellm"
 GASTOWN_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
 TAXIWAY_LITELLM_BASE_URL="${TAXIWAY_LITELLM_BASE_URL:-http://${TAXIWAY_LAB:-lab}.litellm.internal:4000}"
+
+PUSHED_WORK_NOTICE="The workspace phase drops work that was pushed only to the lab's repository. Read it before that phase runs again: https://github.com/taxiway-sh/taxiway/blob/main/docs/reference/concepts.md#read-what-a-lab-pushed"
+
+confirm_reinitialize() {
+    if [[ -n "${TAXIWAY_RIG_NAME:-}" && -d "$HQ_DIR" && -n "$(ls -A "$HQ_DIR")" ]]; then
+        # Git counts this work as pushed, so the list of lost work leaves it out.
+        printf '\n%s\n' "$PUSHED_WORK_NOTICE"
+    fi
+    taxiway_confirm_reinitialize "Gas Town HQ" "$HQ_DIR" \
+        "every rig with its clones, crews and worktrees, and all tasks and mail"
+}
+
+print_add_repository() {
+    printf 'To add it and start its crew:\n  taxiway workspace %s\n  taxiway start %s\n' "${TAXIWAY_LAB:-<lab>}" "${TAXIWAY_LAB:-<lab>}"
+}
+
+# gastown_rig_known also returns true when Gas Town cannot tell: starting the crew
+# then fails and says why.
+gastown_rig_known() {
+    local rigs
+    rigs="$(gastown_list_names gt rig list 2>/dev/null)" || return 0
+    grep -Fxq "$TAXIWAY_RIG_NAME" <<<"$rigs"
+}
 
 if taxiway_is_plan; then
     log "Configuring Claude Code tool search and MCP settings"
@@ -34,6 +70,19 @@ if taxiway_is_plan; then
     taxiway_plan_detail "Claude AI MCP servers: ${TAXIWAY_SET_CLAUDEAI_MCP_SERVERS:-false}"
     log "Configuring Gas Town for the Taxiway LiteLLM gateway"
     taxiway_plan_detail "model: $GASTOWN_MODEL"
+    if [[ "$FORCE" == "true" ]]; then
+        if taxiway_can_inspect; then
+            confirm_reinitialize
+            if taxiway_reinitialize_refused "$HQ_DIR"; then
+                exit 0
+            fi
+        else
+            taxiway_plan_detail "an existing HQ is deleted only with --yes"
+            [[ -z "${TAXIWAY_RIG_NAME:-}" ]] || taxiway_plan_detail "$PUSHED_WORK_NOTICE"
+        fi
+        log "Stopping the services of the Gas Town HQ when there is one"
+        log "Removing the Gas Town HQ at $HQ_DIR when there is one"
+    fi
     if taxiway_can_inspect && [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
         log "Gas Town HQ already initialized at $HQ_DIR"
     else
@@ -42,8 +91,11 @@ if taxiway_is_plan; then
     log "Checking Gas Town runtime health"
     log "Starting Gas Town daemon if required"
     log "Starting Gas Town services"
-    if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
-        log "Starting crew workspace for rig '$TAXIWAY_RIG_NAME'"
+    if [[ -n "${TAXIWAY_RIG_NAME:-}" && "$FORCE" == "true" ]]; then
+        log "Starting no crew: the new HQ has no rig until the repository is added again"
+        print_add_repository
+    elif [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
+        log "Starting crew workspace for rig '$TAXIWAY_RIG_NAME' when the HQ has it"
     else
         log "Starting crew workspace when a rig is configured"
     fi
@@ -296,6 +348,33 @@ wait_for_gastown_daemon_heartbeat() {
     return 1
 }
 
+# stop_hq_before_deletion fails while something of the HQ still runs: it would
+# keep working in a deleted directory, and gt install refuses a port in use.
+stop_hq_before_deletion() {
+    echo "Stopping the services of the existing HQ at $HQ_DIR, then deleting it."
+    echo "Interrupting the command may not cancel this: it may go on in the lab, or stop halfway."
+    tmux kill-session -t "=gastown" 2>/dev/null || true
+    if ! gastown_stop_hq "$HQ_DIR"; then
+        echo "ERROR: could not stop the Gas Town services" >&2
+    elif gastown_wait_for_hq_processes "$HQ_DIR" && gastown_wait_for_free_port; then
+        return 0
+    fi
+    printf '       The HQ at %s was not deleted, but some of its services may be stopped.\n' "$HQ_DIR" >&2
+    # The shell session is closed, so the advice must work from the host. The lab's
+    # gateway stops with the lab, and --prepare-only does not start it.
+    local lab="${TAXIWAY_LAB:-<lab>}"
+    printf '       To delete it all the same, restart the lab, which stops everything, then try again:\n' >&2
+    printf '         taxiway down %s\n         taxiway up %s --prepare-only\n         taxiway gateway %s\n         taxiway start %s --force --yes\n' "$lab" "$lab" "$lab" "$lab" >&2
+    # Without its marker, the start phase would create an HQ over this one.
+    [[ ! -f "$MARKER" ]] ||
+        printf '       To keep it and start its services again: taxiway up %s --from start --force\n' "$lab" >&2
+    return 1
+}
+
+if [[ "$FORCE" == "true" ]]; then
+    confirm_reinitialize
+fi
+
 source "$(dirname "$0")/../../infra/trace/events.sh" 2>/dev/null || true
 lab_emit_event phase start
 
@@ -303,10 +382,11 @@ require_litellm_env
 
 # Idempotence check
 if [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
-    echo "HQ already initialized at $HQ_DIR (use --force to reinitialize)"
+    echo "HQ already initialized at $HQ_DIR"
 else
     # Force: remove existing HQ
     if [[ "$FORCE" == "true" ]] && [[ -d "$HQ_DIR" ]]; then
+        stop_hq_before_deletion
         echo "Removing existing HQ at $HQ_DIR"
         rm -rf "$HQ_DIR"
     fi
@@ -327,8 +407,18 @@ configure_litellm_town_settings
 cd "$HQ_DIR"
 rm -f "$HQ_DIR/.claude/settings.json"
 start_gastown
+rig_missing=false
 if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
-    gt crew start --rig "$TAXIWAY_RIG_NAME"
+    if [[ -d "$HQ_DIR/$TAXIWAY_RIG_NAME" ]] || gastown_rig_known; then
+        gt crew start --rig "$TAXIWAY_RIG_NAME"
+    else
+        # A new HQ, for example after start --force: only workspace.sh adds the rig.
+        rig_missing=true
+        {
+            echo "WARN: the repository is not a rig of this HQ, so no crew was started. $PUSHED_WORK_NOTICE"
+            print_add_repository
+        } >&2
+    fi
 fi
 gt enable
 gt shell install
@@ -350,5 +440,9 @@ fi
 
 tmux new-session -d -s "$SESSION" -c "$start_dir" "${SHELL:-/bin/bash}" -l
 echo "tmux session '$SESSION' created (cwd: $start_dir)"
+if [[ "$rig_missing" == "true" ]]; then
+    printf '\nWARN: no crew was started, because the repository is not a rig of this HQ.\n' >&2
+    print_add_repository >&2
+fi
 
 lab_emit_event phase done

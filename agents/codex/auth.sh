@@ -6,12 +6,14 @@ set -euo pipefail
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 
+taxiway_save_command_mode
 if [ -f "${HOME}/.config/taxiway/env" ]; then
     set -a
     # shellcheck disable=SC1091
     . "${HOME}/.config/taxiway/env"
     set +a
 fi
+taxiway_restore_command_mode
 
 log()  { printf '\n\033[1;34m[codex-auth]\033[0m %s\n' "$*"; }
 pass() { printf '  \033[1;32mOK\033[0m   %s\n' "$*"; }

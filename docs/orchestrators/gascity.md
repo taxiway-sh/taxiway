@@ -201,8 +201,122 @@ cd /lab/work/gc && gc resume
 `gc suspend` stops the agent sessions, and the city stays suspended until
 `gc resume`, even when the lab is stopped and started again. Resume it before
 you stop the lab: Taxiway's start phase waits for active agent sessions, so
-restarting a suspended city times out. If that happens, `taxiway start --force`
-recreates the city, without its state; `taxiway reset` also deletes the city.
+restarting a suspended city times out. If that happens, open a shell in the lab
+with its driver, because `taxiway shell` needs the missing session.
+
+On Docker:
+
+```bash
+docker exec -it -u taxiway -e HOME=/home/taxiway taxiway-<lab> bash -l
+```
+
+On Lima:
+
+```bash
+limactl shell --workdir=/lab taxiway-<lab>
+```
+
+Resume the city there, then run the start phase again from the host:
+
+```bash
+cd /lab/work/gc && ~/.local/bin/gc resume
+```
+
+```bash
+taxiway up <lab> --from start --force
+```
+
+## Recreate the City
+
+In a lab made without `--repo`, `taxiway start <lab> --force --yes` deletes
+`/lab/work/gc` and creates a new city: agent worktrees, sessions, tasks and city
+configuration are lost. Tasks of repositories that you added by hand may be in
+the city too, and a repository with a task store may have to be added again by
+hand. Without `--yes`, the command lists the work it would delete and stops.
+
+In a lab made with `--repo`, `taxiway start --force` refuses to delete the city,
+even with `--yes`: depending on the Gas City release, the tasks of the repository
+are in the city, or a new city does not take them back. A plain
+`taxiway start <lab>` keeps a city that has its `city.toml`. Try it first when
+the first `taxiway up` stopped before it added the repository.
+
+The start and workspace phases replace a `/lab/work/gc` directory that has no
+`city.toml`, without asking. First save what you need in it.
+
+`taxiway up --force` keeps the city, but its workspace phase drops
+[work pushed only to the lab's repository](../reference/concepts.md#read-what-a-lab-pushed).
+`taxiway reset` deletes the city along with the repository clone.
+
+### Start Again with a Repository
+
+Save the tasks and your work, then create a new lab.
+
+> `taxiway rm` and `taxiway reset` delete the tasks, the repository clone, the
+> agent worktrees and the city's configuration, with your changes to `city.toml`
+> and its packs. Do not run them before you have saved what you need.
+
+1. Save the work of the repository and of the agent worktrees. The command does not
+   list it: look in `/lab/work/<repository>`, and in the worktrees that
+   `git worktree list` shows there. Push it to a remote outside the lab. The lab has
+   no Git credentials of the host, so this can fail for a private repository: then
+   push to `origin`, which is the lab's own repository, and
+   [read what the lab pushed](../reference/concepts.md#read-what-a-lab-pushed)
+   before you remove the lab. A push saves neither stashes nor files that Git
+   ignores.
+2. Open a shell in the lab with its driver (see [Pause the City](#pause-the-city))
+   and export the tasks to readable files. Those of the repository:
+
+   ```bash
+   export PATH="$HOME/.local/bin:$PATH"
+   ```
+
+   ```bash
+   cd /lab/work/<repository> && bd export -o ~/repository-tasks.jsonl
+   ```
+
+   With Gas City 1.5.0, the tasks are in the `.beads` directory of the
+   repository, and this also works when the city is gone, for example after an
+   earlier `taxiway start --force` that failed. In a city made by Gas City 1.4.2,
+   the tasks are in the city: while it runs, export them with this command
+   instead:
+
+   ```bash
+   cd /lab/work/gc && gc bd --rig <repository> export -o ~/repository-tasks.jsonl
+   ```
+
+   The city has tasks of its own. When the city is gone, they are gone with it.
+   Otherwise, while it runs:
+
+   ```bash
+   gc bd --city /lab/work/gc export -o ~/city-tasks.jsonl
+   ```
+
+   These files leave out messages, agents, templates, memories and temporary
+   records, which may include the workflow steps that Gas City attaches to a task.
+   Add `--all` to an export to include them, and keep such a file private: memories
+   can hold sensitive context of the agents.
+3. Copy the files out of the lab, from the host. On Docker:
+
+   ```bash
+   docker cp taxiway-<lab>:/home/taxiway/repository-tasks.jsonl .
+   ```
+
+   ```bash
+   docker cp taxiway-<lab>:/home/taxiway/city-tasks.jsonl .
+   ```
+
+   On Lima, where these paths start in the home directory of the lab user:
+
+   ```bash
+   limactl copy taxiway-<lab>:repository-tasks.jsonl .
+   ```
+
+   ```bash
+   limactl copy taxiway-<lab>:city-tasks.jsonl .
+   ```
+
+4. Check that the files hold your tasks, then create a new lab. It starts without
+   them: Taxiway does not put them back.
 
 ## Reset
 

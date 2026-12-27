@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"sort"
+	"strconv"
 
 	"github.com/spf13/cobra"
 
@@ -17,6 +18,9 @@ import (
 type phasePlanOptions struct {
 	InspectionAvailable bool
 	ClearProfile        bool
+	// Force and ForceConfirmed are the --force and --yes of "taxiway start".
+	Force          bool
+	ForceConfirmed bool
 }
 
 type dryRunPlan struct {
@@ -69,7 +73,7 @@ func execOfflinePlanScript(ctx context.Context, scriptPath string, stdout, stder
 	return cmd.Run()
 }
 
-func planSinglePhase(ctx context.Context, cmd *cobra.Command, state *RootState, ref config.LabRef, phase phases.Phase) error {
+func planSinglePhase(ctx context.Context, cmd *cobra.Command, state *RootState, ref config.LabRef, phase phases.Phase, opts phasePlanOptions) error {
 	d, err := driverForRef(state, ref)
 	if err != nil {
 		return err
@@ -79,10 +83,10 @@ func planSinglePhase(ctx context.Context, cmd *cobra.Command, state *RootState, 
 		return err
 	}
 
+	opts.InspectionAvailable = exists
+
 	plan := newDryRunPlan(cmd.OutOrStdout(), "phase", string(phase), ref.Lab)
-	if err := planPhase(ctx, state, ref, phase, cmd.OutOrStdout(), cmd.ErrOrStderr(), phasePlanOptions{
-		InspectionAvailable: exists,
-	}); err != nil {
+	if err := planPhase(ctx, state, ref, phase, cmd.OutOrStdout(), cmd.ErrOrStderr(), opts); err != nil {
 		return err
 	}
 	plan.Finish()
@@ -137,6 +141,10 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 		script, err := config.StartScript(state.RepoDir, ref.Orch)
 		if err != nil {
 			return err
+		}
+		if opts.Force {
+			baseEnv["TAXIWAY_FORCE"] = "true"
+			baseEnv["TAXIWAY_FORCE_CONFIRMED"] = strconv.FormatBool(opts.ForceConfirmed)
 		}
 		return planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts)
 	case phases.PhaseGateway:

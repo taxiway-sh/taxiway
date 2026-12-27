@@ -22,6 +22,8 @@ export PATH="$HOME/.local/bin:$PATH"
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || true
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
+# shellcheck source=lib.sh
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 log() { printf '\n\033[1;34m[gastown-workspace]\033[0m %s\n' "$*"; }
 
@@ -115,16 +117,37 @@ install_town_settings
 cd "$HQ_DIR"  # toutes les commandes gt ci-dessous héritent du cwd
 
 # 1) Add the rig (idempotent: skip if already present).
-if gt rig list 2>/dev/null | awk '{print $1}' | grep -Fxq "$TAXIWAY_RIG_NAME"; then
-    # Collision check: verify the existing rig points to the same repo URL
-    existing_url=$(git -C "$HQ_DIR/$TAXIWAY_RIG_NAME/refinery/rig" remote get-url origin 2>/dev/null || true)
-    if [[ -n "$existing_url" && "$existing_url" != "$TAXIWAY_REPO_URL" ]]; then
-        echo "ERROR: rig '$TAXIWAY_RIG_NAME' already exists but points to '$existing_url', not '$TAXIWAY_REPO_URL' — rig name collision after sanitisation" >&2
+rig_dir="$HQ_DIR/$TAXIWAY_RIG_NAME"
+rig_source="${TAXIWAY_RIG_SOURCE_URL:-$TAXIWAY_REPO_URL}"
+rigs="$(gastown_list_names gt rig list)" || {
+    echo "ERROR: cannot list the rigs of $HQ_DIR. Check $HQ_DIR/mayor/rigs.json." >&2
+    exit 1
+}
+if grep -Fxq "$TAXIWAY_RIG_NAME" <<<"$rigs"; then
+    if [[ ! -e "$rig_dir" ]]; then
+        echo "ERROR: Gas Town lists rig '$TAXIWAY_RIG_NAME', but $rig_dir is missing. To add it again, run 'cd $HQ_DIR && gt rig remove $TAXIWAY_RIG_NAME --force' in the lab, then the workspace phase." >&2
+        exit 1
+    fi
+    # Collision check: the existing rig must come from the URL it would be added from
+    existing_url=$(git -C "$rig_dir/refinery/rig" remote get-url origin 2>/dev/null || true)
+    if [[ -z "$existing_url" ]]; then
+        echo "WARN: cannot read which repository rig '$TAXIWAY_RIG_NAME' comes from: check the clone $rig_dir/refinery/rig. The rig is kept." >&2
+    elif [[ "$existing_url" != "$rig_source" ]]; then
+        echo "ERROR: the origin of rig '$TAXIWAY_RIG_NAME' is not the repository of lab '${TAXIWAY_LAB:-<lab>}'. The rig was kept." >&2
+        echo "To see it, run in the lab: git -C $rig_dir/refinery/rig remote -v" >&2
+        echo "If origin was changed, set it back to the lab's repository, in /lab/git. If the rig was added from another repository, save its work, run 'cd $HQ_DIR && gt rig shutdown $TAXIWAY_RIG_NAME && gt rig remove $TAXIWAY_RIG_NAME', and move $rig_dir away. Then run the workspace phase again." >&2
         exit 1
     fi
     echo "Rig '$TAXIWAY_RIG_NAME' already registered — skipping 'gt rig add'"
+elif [[ -e "$rig_dir" ]]; then
+    case "$TAXIWAY_RIG_NAME" in
+        mayor|deacon|plugins|settings|daemon|logs)
+            echo "ERROR: Gas Town keeps its own files in $rig_dir: a repository of this name cannot be a rig. Use one with another name." >&2 ;;
+        *)
+            echo "ERROR: $rig_dir exists, but Gas Town does not list it as a rig. The directory was kept. Check $HQ_DIR/mayor/rigs.json, and move the directory away if it holds nothing you need." >&2 ;;
+    esac
+    exit 1
 else
-    rig_source="${TAXIWAY_RIG_SOURCE_URL:-$TAXIWAY_REPO_URL}"
     echo "Adding rig '$TAXIWAY_RIG_NAME' from $rig_source"
     # Configure git identity if not set (required by gt rig add internal commits)
     if [[ -z "$(git config --global user.email 2>/dev/null)" ]]; then
@@ -152,15 +175,30 @@ fi
 # `gt crew add` creates the crew directory under ~/gt/<rig>/crew/<name>/.
 # `gt crew start` launches an interactive Claude agent and must NOT be called
 # here — that is the responsibility of start.sh (tmux session launch).
-if gt crew list --rig "$TAXIWAY_RIG_NAME" 2>/dev/null | awk '{print $1}' | grep -Fxq "$TAXIWAY_CREW_NAME"; then
+crew_dir="$rig_dir/crew/$TAXIWAY_CREW_NAME"
+crews="$(gastown_list_names gt crew list --rig "$TAXIWAY_RIG_NAME")" || {
+    echo "ERROR: cannot list the crew of rig '$TAXIWAY_RIG_NAME'" >&2
+    exit 1
+}
+if grep -Fxq "$TAXIWAY_CREW_NAME" <<<"$crews"; then
+    # Gas Town lists any directory of crew/; gt crew add writes this file last.
+    if [[ ! -e "$crew_dir/state.json" ]]; then
+        echo "ERROR: The creation of crew '$TAXIWAY_CREW_NAME' may not have finished: $crew_dir/state.json is missing. The directory was kept." >&2
+        echo "If the clone is complete, for example after a git clean, run in the lab: echo '{}' > $crew_dir/state.json" >&2
+        echo "Otherwise save its work and move $crew_dir away. Then run the workspace phase again." >&2
+        exit 1
+    fi
     echo "Crew '$TAXIWAY_CREW_NAME' already exists — skipping 'gt crew add'"
+elif [[ -e "$crew_dir" ]]; then
+    echo "ERROR: $crew_dir exists, but Gas Town does not list it as a crew. The directory was kept. Move the directory away if it holds nothing you need." >&2
+    exit 1
 else
     echo "Adding crew workspace '$TAXIWAY_CREW_NAME' for rig '$TAXIWAY_RIG_NAME'"
     gt crew add "$TAXIWAY_CREW_NAME" --rig "$TAXIWAY_RIG_NAME"
 fi
 
 # 4) Export TAXIWAY_WORKSPACE_DIR using HQ_DIR (resolved above from TAXIWAY_HQ_DIR or auto-detected default).
-export TAXIWAY_WORKSPACE_DIR="$HQ_DIR/$TAXIWAY_RIG_NAME/crew/$TAXIWAY_CREW_NAME"
+export TAXIWAY_WORKSPACE_DIR="$crew_dir"
 echo "TAXIWAY_WORKSPACE_DIR=$TAXIWAY_WORKSPACE_DIR"
 
 lab_emit_event phase done

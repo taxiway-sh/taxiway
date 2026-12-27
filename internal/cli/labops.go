@@ -500,9 +500,13 @@ func execScriptToWithRefMode(ctx context.Context, state *RootState, ref config.L
 	}
 	var argv []string
 	execEnv := withGuestKind(d, env)
+	// Always sent: on Lima, the login shell loads the lab's env file first, and
+	// values left there would otherwise turn a real run into a plan, or make
+	// bootstrap install again what the lab already has.
+	execEnv["TAXIWAY_EXECUTION_MODE"] = "apply"
+	execEnv["TAXIWAY_PLAN_INSPECTION"] = "available"
 	if state.Flags.DryRun && plannable {
 		execEnv["TAXIWAY_EXECUTION_MODE"] = "plan"
-		execEnv["TAXIWAY_PLAN_INSPECTION"] = "available"
 	}
 	if len(execEnv) > 0 {
 		argv = append(argv, "env")

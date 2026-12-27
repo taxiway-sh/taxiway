@@ -62,6 +62,19 @@ type e2eOrchestratorExpectations struct {
 	assertServicesRunning func(*testing.T, *RootState, string)
 	// assertServicesStopped observes that reset stopped the adapter's services.
 	assertServicesStopped func(*testing.T, *RootState, string)
+	// reinitializeDir is the directory start --force asks to delete; empty when
+	// the orchestrator ignores --force.
+	reinitializeDir string
+	// reinitializeMarker is a file of that directory once it is initialized.
+	reinitializeMarker string
+	// assertReinitialized observes that nothing of the former directory still runs.
+	assertReinitialized func(*testing.T, *RootState, string)
+	// assertWorkspaceStarted observes that start runs an agent on the repository
+	// that was added again.
+	assertWorkspaceStarted func(*testing.T, *RootState, string)
+	// refusesForce means that start --force never deletes that directory in a lab
+	// with a repository, even with --yes.
+	refusesForce bool
 }
 
 type e2eFixtureWorkspace struct {
@@ -99,7 +112,11 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			// Gastown approves each working directory when its agent launches.
 			workspaceTrustedBeforeStart: false, assertSessions: assertE2EGastownSessions,
 			checkHandoff: runE2EGastownHandoff, readinessActions: runE2EGastownReadinessActions,
-			resetStopLabel: "Stopping Gas Town services when present",
+			resetStopLabel:        "Stopping Gas Town services when present",
+			assertServicesStopped: assertE2EGastownStopped,
+			reinitializeDir:       "/lab/work/gt", reinitializeMarker: ".taxiway-hq-initialized",
+			assertReinitialized:    assertE2EGastownReinitialized,
+			assertWorkspaceStarted: assertE2EGastownCrewStarted,
 		}
 	case "gascity":
 		return e2eOrchestratorExpectations{
@@ -111,6 +128,8 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			upSettings: []string{"effort=high"}, settingsFile: true,
 			resetStopLabel:        "Stopping the Gas City city, supervisor and nudge pollers when present",
 			assertServicesStopped: assertE2EGascityStopped,
+			reinitializeDir:       e2eGascityCityDir,
+			refusesForce:          true,
 		}
 	default:
 		t.Fatalf("unsupported E2E orchestrator %q", orch)
@@ -263,6 +282,10 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 		runE2ECommand(t, root, tb, "doctor", lab)
 	})
 
+	if expectations.reinitializeDir != "" {
+		runE2EStartForceActions(t, root, tb, state, id, lab, orch)
+	}
+
 	runE2EStep(t, "taxiway:rm[--yes]", func(t *testing.T) {
 		runE2ECommand(t, root, tb, "rm", "--yes", lab)
 		runE2EAssert(t, "assert:lab-removed", func(t *testing.T) {
@@ -277,6 +300,89 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 		runE2EAssert(t, "assert:runtime-destroyed", func(t *testing.T) {
 			assertE2ERuntimeDestroyed(t, state)
 		})
+	})
+}
+
+// runE2EStartForceActions checks that start --force keeps the HQ or city without
+// --yes, and the Gas City city with it too. With --yes, Gas Town gets a new HQ, to
+// which the workspace phase adds the repository again.
+func runE2EStartForceActions(t *testing.T, root *cobra.Command, tb *dockerTestBuf, state *RootState, id, lab, orch string) {
+	t.Helper()
+	expectations := e2eExpectations(t, orch)
+	unpushed := expectations.reinitializeDir + "/e2e-unpushed"
+	runScript := func(t *testing.T, script string) {
+		t.Helper()
+		var stderr bytes.Buffer
+		res, err := state.Driver.Exec(context.Background(), id, driver.ExecRequest{Argv: []string{"bash", "-lc", script}, Stderr: &stderr})
+		require.NoError(t, err)
+		require.Zero(t, res.ExitCode, "%s\nstderr:\n%s", script, redactE2EDiagnosticSecrets(stderr.String()))
+	}
+	assertKept := func(t *testing.T) {
+		t.Helper()
+		runScript(t, "test -f '"+unpushed+"/draft.txt' && git -C '"+unpushed+"' rev-parse --verify --quiet HEAD >/dev/null")
+		assertE2EFixtureWorkspace(t, state, id, orch)
+	}
+
+	runE2EStep(t, "fixture:add-unpushed-repository", func(t *testing.T) {
+		runScript(t, "git init -q '"+unpushed+"' && cd '"+unpushed+"' && "+
+			"git -c user.name=e2e -c user.email=e2e@example.invalid commit -q --allow-empty -m unpushed && echo draft > draft.txt")
+	})
+
+	runE2EStep(t, "taxiway:start[--force,--dry-run]", func(t *testing.T) {
+		output := runE2EDryRunCommand(t, root, tb, state, false, "start", lab, "--force")
+		runE2EAssert(t, "assert:loss-listed", func(t *testing.T) {
+			if expectations.refusesForce {
+				require.Contains(t, output, "--force is refused here, even with --yes")
+				return
+			}
+			require.Contains(t, output, "--force deletes the ")
+			require.Contains(t, output, " at "+expectations.reinitializeDir+": ")
+			require.Contains(t, output, unpushed+": uncommitted files: 1, commits not pushed: 1, stashes: 0")
+			require.Contains(t, output, "Without --yes, nothing is deleted and the command stops.")
+		})
+	})
+
+	assertRefused := func(t *testing.T, args ...string) {
+		t.Helper()
+		_, _, err := execDockerRoot(t, root, tb, append([]string{"start", lab}, args...)...)
+		require.ErrorContains(t, err, "script exited with code 1")
+		runE2EAssert(t, "assert:workspace-preserved", func(t *testing.T) { assertKept(t) })
+		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) { assertE2EShellCheck(t, root, tb, lab, orch) })
+		assertE2EStartedAgents(t, state, id, orch)
+	}
+	runE2EStep(t, "taxiway:start[--force][refused]", func(t *testing.T) { assertRefused(t, "--force") })
+	if expectations.refusesForce {
+		runE2EStep(t, "taxiway:start[--force,--yes][refused]", func(t *testing.T) { assertRefused(t, "--force", "--yes") })
+		return
+	}
+
+	runE2EStep(t, "taxiway:start[--force,--yes]", func(t *testing.T) {
+		runE2ECommand(t, root, tb, "start", lab, "--force", "--yes")
+		runE2EAssert(t, "assert:directory-created-again", func(t *testing.T) {
+			dir := expectations.reinitializeDir
+			runScript(t, "test -f '"+dir+"/"+expectations.reinitializeMarker+"' && test ! -e '"+unpushed+"'")
+		})
+		runE2EAssert(t, "assert:former-services-stopped", func(t *testing.T) { expectations.assertReinitialized(t, state, id) })
+		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) { assertE2EShellCheck(t, root, tb, lab, orch) })
+	})
+	runE2EStep(t, e2eCommandStepAt("after-start-force", "workspace"), func(t *testing.T) {
+		runE2ECommand(t, root, tb, "workspace", lab)
+		runE2EAssert(t, expectations.workspaceAssertion, func(t *testing.T) { assertE2EFixtureWorkspace(t, state, id, orch) })
+	})
+	runE2EStep(t, e2eCommandStepAt("after-start-force", "start"), func(t *testing.T) {
+		runE2ECommand(t, root, tb, "start", lab)
+		runE2EAssert(t, expectations.workspaceAssertion, func(t *testing.T) { assertE2EFixtureWorkspace(t, state, id, orch) })
+		assertE2EStartedAgents(t, state, id, orch)
+		runE2EAssert(t, "assert:workspace-agent-started", func(t *testing.T) { expectations.assertWorkspaceStarted(t, state, id) })
+	})
+	draft := expectations.workspace(t).repository + "/e2e-draft.txt"
+	runE2EStep(t, "fixture:add-draft-to-workspace", func(t *testing.T) { runScript(t, "echo draft > '"+draft+"'") })
+	t.Cleanup(func() {
+		_, _ = state.Driver.Exec(context.Background(), id, driver.ExecRequest{Argv: []string{"rm", "-f", draft}})
+	})
+	runE2EStep(t, e2eCommandStepAt("existing-rig", "workspace"), func(t *testing.T) {
+		runE2ECommand(t, root, tb, "workspace", lab)
+		runE2EAssert(t, "assert:workspace-draft-preserved", func(t *testing.T) { runScript(t, "test -f '"+draft+"'") })
 	})
 }
 
@@ -2554,6 +2660,86 @@ while True:
     assert time.monotonic() < deadline, 'the init left orphan zombies: %s' % orphans
     time.sleep(0.5)
 `)
+}
+
+// assertE2EGastownStopped requires Taxiway's sessions to be closed and no process to
+// work in the HQ, deleted or not. gt down keeps the town's tmux server on purpose.
+func assertE2EGastownStopped(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c", `
+left=0
+for session in feed dashboard gastown; do
+  if tmux has-session -t "=$session" 2>/dev/null; then echo "session $session"; left=1; fi
+done
+for proc in /proc/[0-9]*; do
+  cwd="$(readlink "$proc/cwd" 2>/dev/null)" || continue
+  case "$cwd" in
+    /lab/work/gt|"/lab/work/gt (deleted)"|/lab/work/gt/*) ;;
+    *) continue ;;
+  esac
+  name="$(cat "$proc/comm" 2>/dev/null)" || continue
+  case "$name" in tmux*) continue ;; esac
+  echo "process ${proc##*/} $name ($cwd)"; left=1
+done
+exit "$left"`}, Stdout: &stdout, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "Gas Town still runs:\n%s%s", stdout.String(), stderr.String())
+}
+
+// assertE2EGastownReinitialized requires that no process of the deleted HQ is left.
+// The town's tmux server, which gt down keeps on purpose, does not count.
+func assertE2EGastownReinitialized(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c", `
+left=0
+for proc in /proc/[0-9]*; do
+  cwd="$(readlink "$proc/cwd" 2>/dev/null)" || continue
+  case "$cwd" in /lab/work/gt*" (deleted)") ;; *) continue ;; esac
+  name="$(cat "$proc/comm" 2>/dev/null)" || continue
+  case "$name" in tmux*) continue ;; esac
+  echo "process ${proc##*/} $name ($cwd)"; left=1
+done
+exit "$left"`}, Stdout: &stdout, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "The deleted HQ still runs:\n%s%s", stdout.String(), stderr.String())
+}
+
+// assertE2EGastownCrewStarted requires a running crew agent in the rig.
+func assertE2EGastownCrewStarted(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{
+		Workdir: "/lab/work/gt",
+		Argv:    []string{"bash", "-c", `export PATH="$HOME/.local/bin:$PATH"; exec gt status --json`},
+		Stdout:  &stdout, Stderr: &stderr,
+	})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "gt status: %s", redactE2EDiagnosticSecrets(stderr.String()))
+	var status struct {
+		Rigs []struct {
+			Agents []struct {
+				Role    string `json:"role"`
+				Running bool   `json:"running"`
+			} `json:"agents"`
+		} `json:"rigs"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &status))
+	for _, rig := range status.Rigs {
+		for _, agent := range rig.Agents {
+			if agent.Role == "crew" && agent.Running {
+				return
+			}
+		}
+	}
+	require.Fail(t, "No crew agent runs in the rig")
 }
 
 // Without it, a client that ended before reset would pass for one that reset stopped.

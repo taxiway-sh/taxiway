@@ -56,6 +56,8 @@ func TestFlatVerbs_AuthRunsInteractiveScript(t *testing.T) {
 	require.Contains(t, authArgv, "auth.sh")
 	require.Contains(t, authArgv, "TAXIWAY_ORCH=gastown")
 	require.Contains(t, authArgv, "TAXIWAY_AGENT=claude-code")
+	require.Contains(t, authArgv, "TAXIWAY_EXECUTION_MODE=apply")
+	require.Contains(t, authArgv, "TAXIWAY_PLAN_INSPECTION=available")
 	require.Equal(t, LabWorkRoot, mock.InteractiveExecLog[0].Workdir)
 }
 

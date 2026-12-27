@@ -11,7 +11,9 @@ trap 'rm -rf "$tmp_dir"' EXIT
 home="$tmp_dir/home"
 fake_bin="$tmp_dir/bin"
 workspace="$tmp_dir/workspace"
-mkdir -p "$home/.codex" "$fake_bin" "$workspace"
+mkdir -p "$home/.codex" "$home/.config/taxiway" "$fake_bin" "$workspace"
+# A line left in the lab's env file must not turn a real start into a plan.
+echo "TAXIWAY_EXECUTION_MODE=plan" > "$home/.config/taxiway/env"
 
 cat > "$home/.codex/config.toml" <<EOF
 [projects."$workspace"]
