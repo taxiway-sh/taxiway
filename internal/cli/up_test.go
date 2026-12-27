@@ -2414,6 +2414,46 @@ func TestAnotherRepositoryIsRefused(t *testing.T) {
 	}
 }
 
+func TestRefusedWorkspaceCommandSavesNothing(t *testing.T) {
+	first := &config.Workspace{Repo: "https://github.com/org/repo1"}
+	for _, tc := range []struct {
+		name, refusal string
+		workspace     *config.Workspace
+		args          []string
+	}{
+		{"another repository", "refusing to switch workspace repo", first,
+			[]string{"--repo", "https://github.com/org/repo2", "--set", "claude-code-version=2.0.0"}},
+		{"not a repository", "is not a valid git URL", nil,
+			[]string{"--repo", "not-a-url", "--set", "claude-code-version=2.0.0"}},
+		{"invalid setting", "must use key=value", nil,
+			[]string{"--repo", "https://github.com/org/repo1", "--set", "claude-code-version"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildWorkspaceTestRoot(t)
+			id := idName("claude-code")
+			require.NoError(t, state.Driver.Create(testCtx(t), id, driver.CreateOptions{}))
+			require.NoError(t, state.Driver.WriteLabRef(testCtx(t), id, config.LabRef{
+				Lab: "claude-code", Orch: "claude-code", Driver: "mock", Workspace: tc.workspace,
+				Settings: map[string]string{"claude-code-version": "1.0.0"},
+			}))
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			require.NoError(t, phases.Mark(stateDir, id, phases.PhaseInstall))
+			before, _, err := state.Driver.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+
+			_, _, err = execUpRoot(t, root, stdout, stderr, append([]string{"workspace", "claude-code"}, tc.args...)...)
+
+			require.ErrorContains(t, err, tc.refusal)
+			after, ok, err := state.Driver.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, before, after)
+			require.True(t, phases.Done(stateDir, id, phases.PhaseInstall), "the installed agent is still the saved one")
+			require.Empty(t, mock.ExecLog)
+		})
+	}
+}
+
 func TestUp_ExistingLabDryRunLeavesRefUnchanged(t *testing.T) {
 	root, state, _, stdout, stderr := buildWorkspaceTestRoot(t)
 	installFakeDockerForStoppedLab(t)
