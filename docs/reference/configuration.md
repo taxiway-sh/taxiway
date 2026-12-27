@@ -83,11 +83,12 @@ instance with the suggested `limactl list` command before retrying or removing i
 `Running` alone does not prove the guest is ready: an interrupted `taxiway up` or
 `taxiway create` can leave a VM that is still booting. The next one waits until
 SSH answers and Lima's native boot-completion marker exists, within the same time
-limit, before marking creation complete. At the limit, it reports the unfinished
-stage with its last failure and keeps the lab. If the boot is only slow, run
-`taxiway up <lab>` again, or set a longer `TAXIWAY_LIMA_START_TIMEOUT`. Otherwise
-restart the lab with `taxiway down <lab>`, then `taxiway up <lab>`, or remove it
-with `taxiway rm <lab> --yes`.
+limit, before marking creation complete. It stops sooner, with the cause, when
+the VM refuses the SSH login for a minute without a break. At the limit, it
+reports the unfinished stage with its last failure and keeps the lab. If the
+boot is only slow, run `taxiway up <lab>` again, or set a longer
+`TAXIWAY_LIMA_START_TIMEOUT`. Otherwise restart the lab with `taxiway down
+<lab>`, then `taxiway up <lab>`, or remove it with `taxiway rm <lab> --yes`.
 
 ## Gateway
 

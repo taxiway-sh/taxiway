@@ -154,6 +154,9 @@ func (l *LimaDriver) startInstance(ctx context.Context, id string, args ...strin
 func (l *LimaDriver) waitForGuest(ctx context.Context, id string, timeout time.Duration) error {
 	stage, lastFailure := limaSSHPending, "none"
 	reported := map[string]bool{}
+	var refusedSince time.Time
+	lab := config.LabDirOf(id)
+	recovery := fmt.Sprintf("Restart the lab with: taxiway down %s, then taxiway up %s\nOr remove it with: taxiway rm %s --yes", lab, lab, lab)
 	for {
 		err := l.prepareInternalDirs(ctx, id)
 		if err == nil {
@@ -174,6 +177,13 @@ func (l *LimaDriver) waitForGuest(ctx context.Context, id string, timeout time.D
 				fmt.Fprintln(os.Stderr, line)
 				reported[line] = true
 			}
+			if !limaRefused(err) {
+				refusedSince = time.Time{}
+			} else if refusedSince.IsZero() {
+				refusedSince = time.Now()
+			} else if time.Since(refusedSince) >= limaRefusalLimit {
+				return fmt.Errorf("lima: %s is running but still refuses the SSH login after %s: %s\n%s", id, limaRefusalLimit, lastFailure, recovery)
+			}
 			select {
 			case <-ctx.Done():
 			case <-time.After(time.Second):
@@ -183,13 +193,11 @@ func (l *LimaDriver) waitForGuest(ctx context.Context, id string, timeout time.D
 		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return fmt.Errorf("lima: wait for %s: %w", id, ctx.Err())
 		}
-		lab := config.LabDirOf(id)
 		return fmt.Errorf(`lima: %s is running but not ready (timeout %s): %s: %w
 Last failure: %s
 The VM is kept. If it is only slow, wait again with: taxiway up %s
 TAXIWAY_LIMA_START_TIMEOUT sets a longer limit.
-Otherwise restart it with: taxiway down %s, then taxiway up %s
-Or remove the lab with: taxiway rm %s --yes`, id, timeout, stage, ctx.Err(), lastFailure, lab, lab, lab, lab)
+%s`, id, timeout, stage, ctx.Err(), lastFailure, lab, recovery)
 	}
 }
 
@@ -209,6 +217,18 @@ func limaBootStage(err error) string {
 		return limaBootPending
 	}
 	return ""
+}
+
+// limaRefusalLimit is how long ssh may refuse the login without a break. A
+// guest can answer before its user and key are in place, so the first refusal
+// is not final.
+var limaRefusalLimit = time.Minute
+
+// limaRefused tells a refused login from a connection that is refused, reset or
+// closed, which is normal while the guest boots.
+func limaRefused(err error) bool {
+	return limaBootStage(err) == limaSSHPending &&
+		(strings.Contains(err.Error(), "Permission denied (") || strings.Contains(err.Error(), "Host key verification failed"))
 }
 
 // limaLastLine returns the end of a failure, where ssh and the guest command

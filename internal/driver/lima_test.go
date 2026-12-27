@@ -455,27 +455,74 @@ exit 1
 	require.ErrorContains(t, err, "taxiway rm demo --yes")
 }
 
-func TestLimaStartKeepsTheCauseOfAnSSHFailureThatNeverClears(t *testing.T) {
-	installFakeLimactl(t, `#!/bin/sh
+func setLimaRefusalLimit(t *testing.T, limit time.Duration) {
+	t.Helper()
+	previous := limaRefusalLimit
+	limaRefusalLimit = limit
+	t.Cleanup(func() { limaRefusalLimit = previous })
+}
+
+func TestLimaStartStopsWhenTheSSHLoginStaysRefused(t *testing.T) {
+	for _, refusal := range []string{
+		"lab@127.0.0.1: Permission denied (publickey).",
+		"Host key verification failed.",
+	} {
+		t.Run(refusal, func(t *testing.T) {
+			installFakeLimactl(t, `#!/bin/sh
 [ "$1" = shell ] || exit 0
+printf '`+refusal+`\n' >&2
+exit 255
+`)
+			setLimaRefusalLimit(t, 2*time.Second)
+			sink, err := os.CreateTemp(t.TempDir(), "progress")
+			require.NoError(t, err)
+			previous := os.Stderr
+			os.Stderr = sink
+			t.Cleanup(func() { os.Stderr = previous; _ = sink.Close() })
+			started := time.Now()
+
+			err = NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
+
+			require.ErrorContains(t, err, refusal)
+			require.ErrorContains(t, err, "taxiway down demo, then taxiway up demo")
+			require.NotErrorIs(t, err, context.DeadlineExceeded)
+			require.Less(t, time.Since(started), time.Minute, "well before the start limit of 15 minutes")
+			progress, err := os.ReadFile(sink.Name())
+			require.NoError(t, err)
+			require.Equal(t, 1, strings.Count(string(progress), refusal), "said once, at the first try")
+		})
+	}
+}
+
+func TestLimaStartGoesOnWhenARefusedSSHLoginClears(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" = shell ] || exit 0
+[ ! -f "$TAXIWAY_TEST_BOOT/refused" ] || exit 0
+: > "$TAXIWAY_TEST_BOOT/refused"
 printf 'lab@127.0.0.1: Permission denied (publickey).\n' >&2
 exit 255
 `)
-	t.Setenv("TAXIWAY_LIMA_START_TIMEOUT", "3s")
-	sink, err := os.CreateTemp(t.TempDir(), "progress")
-	require.NoError(t, err)
-	previous := os.Stderr
-	os.Stderr = sink
-	t.Cleanup(func() { os.Stderr = previous; _ = sink.Close() })
+	t.Setenv("TAXIWAY_TEST_BOOT", t.TempDir())
 
-	err = NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
+	require.NoError(t, NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo"))
+	require.Len(t, readCommandLog(t, logPath), 3)
+}
+
+func TestLimaStartWaitsForAResetConnectionUntilTheLimit(t *testing.T) {
+	installFakeLimactl(t, `#!/bin/sh
+[ "$1" = shell ] || exit 0
+printf 'kex_exchange_identification: read: Connection reset by peer\n' >&2
+exit 255
+`)
+	setLimaRefusalLimit(t, 0)
+	t.Setenv("TAXIWAY_LIMA_START_TIMEOUT", "4s")
+
+	err := NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
 
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.ErrorContains(t, err, "SSH does not answer yet")
-	require.ErrorContains(t, err, "Permission denied (publickey)")
-	progress, err := os.ReadFile(sink.Name())
-	require.NoError(t, err)
-	require.Equal(t, 1, strings.Count(string(progress), "Permission denied (publickey)"), "said once, at the first try")
+	require.ErrorContains(t, err, "Connection reset by peer")
 }
 
 func TestLimaStartStopsWaitingWhenCancelled(t *testing.T) {
