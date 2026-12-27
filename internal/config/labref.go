@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 // Workspace holds the optional workspace configuration for a lab.
@@ -70,10 +71,13 @@ func WriteLabRef(stateDir, id string, ref LabRef) error {
 	return nil
 }
 
-// LabStateDirs returns the directories of stateDir that hold the lab id: its own
-// and, for a lab named "taxiway-<name>", the one that has its Git repositories and
-// recordings under the full name. A symbolic link is not one: what it leads to is
-// not Taxiway's to delete.
+// fullNameEntries is what Taxiway keeps under a lab's full name; everything else
+// is under the short one.
+var fullNameEntries = []string{"git", "recordings", "source", "record-player.port"}
+
+// LabStateDirs returns the directories of stateDir that hold the lab id: its own,
+// and the one of its full name, "taxiway-<name>". A symbolic link is not one: what
+// it leads to is not Taxiway's to delete.
 func LabStateDirs(stateDir, id string) ([]string, error) {
 	key := LabDirOf(id)
 	if key == "" {
@@ -88,16 +92,47 @@ func LabStateDirs(stateDir, id string) ([]string, error) {
 	if info, err := os.Lstat(dir); err == nil && info.IsDir() {
 		dirs = append(dirs, dir)
 	}
+	recorded := ""
 	if ok && ref.Lab != key && ValidateLabName(ref.Lab) == nil && LabDirOf(ref.Lab) == key {
-		fullNameDir := filepath.Join(stateDir, ref.Lab)
-		info, err := os.Lstat(fullNameDir)
-		// With a ref.json of its own, it is another lab's directory.
-		_, refErr := os.Lstat(filepath.Join(fullNameDir, "ref.json"))
-		if err == nil && info.IsDir() && os.IsNotExist(refErr) {
-			dirs = append(dirs, fullNameDir)
+		recorded = ref.Lab
+		if isRealDirWithoutRef(filepath.Join(stateDir, recorded)) {
+			dirs = append(dirs, filepath.Join(stateDir, recorded))
 		}
 	}
+	// A lab created by its full name may have been used by the short one since.
+	if name := DefaultPrefix + key; name != recorded && IsFullNameDir(stateDir, name) {
+		dirs = append(dirs, filepath.Join(stateDir, name))
+	}
 	return dirs, nil
+}
+
+// IsFullNameDir reports whether the directory name of stateDir holds only what
+// Taxiway keeps under a lab's full name.
+func IsFullNameDir(stateDir, name string) bool {
+	dir := filepath.Join(stateDir, name)
+	if LabDirOf(name) == name || !isRealDirWithoutRef(dir) {
+		return false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if !slices.Contains(fullNameEntries, entry.Name()) {
+			return false
+		}
+	}
+	return true
+}
+
+// isRealDirWithoutRef: with a ref.json of its own, it is another lab's directory.
+func isRealDirWithoutRef(dir string) bool {
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() {
+		return false
+	}
+	_, err = os.Lstat(filepath.Join(dir, "ref.json"))
+	return os.IsNotExist(err)
 }
 
 // RemoveLabState deletes what stateDir holds for id, in each of its directories.
@@ -115,7 +150,7 @@ func RemoveLabState(stateDir, id string) error {
 		if fullNameDir == dir {
 			continue
 		}
-		for _, name := range []string{"git", "recordings", "source"} {
+		for _, name := range fullNameEntries {
 			errs = append(errs, os.RemoveAll(filepath.Join(fullNameDir, name)))
 		}
 		if err := os.Remove(fullNameDir); err != nil && !errors.Is(err, os.ErrExist) {
@@ -124,7 +159,10 @@ func RemoveLabState(stateDir, id string) error {
 	}
 	if info, err := os.Lstat(dir); err == nil && !info.IsDir() {
 		// A symbolic link: what it leads to is not Taxiway's to delete.
-		return errors.Join(append(errs, os.Remove(dir))...)
+		if err := errors.Join(errs...); err != nil {
+			return err
+		}
+		return os.Remove(dir)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil && !os.IsNotExist(err) {

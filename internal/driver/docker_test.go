@@ -350,8 +350,8 @@ printf '%s\n' "$*" >> "$TAXIWAY_FAKE_DOCKER_LOG"
 	require.Equal(t, []string{
 		"rm -f taxiway-demo",
 		"volume rm taxiway-taxiway-demo-lab",
-		"run --rm --network none -v " + fullNameDir + "/git:/shared/full-name/git -v " + fullNameDir + "/recordings:/shared/full-name/recordings " +
-			DefaultDockerImage + " find /shared/full-name/git /shared/full-name/recordings -mindepth 1 -delete",
+		"run --rm --network none -v " + fullNameDir + "/git:/shared/taxiway-demo/git -v " + fullNameDir + "/recordings:/shared/taxiway-demo/recordings " +
+			DefaultDockerImage + " find /shared/taxiway-demo/git /shared/taxiway-demo/recordings -mindepth 1 -delete",
 	}, readCommandLog(t, logPath))
 }
 

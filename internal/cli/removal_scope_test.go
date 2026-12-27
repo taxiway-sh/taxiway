@@ -51,7 +51,7 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 	require.DirExists(t, filepath.Join(labStateDir, "demo"))
 	for _, text := range []string{"Labs to delete: taxiway-demo", labDeletionScope, filepath.Join(labStateDir, "demo") + "\n", filepath.Join(labStateDir, "taxiway-demo") + "\n",
 		filepath.Join(labStateDir, "unfinished") + "\n", proxyDir, observabilityDir,
-		"Kept in " + labStateDir + ", because they are not labs: \"api\", \"not a lab\", \"notes\", \"project\", \"report.pdf\", \"site\"\n",
+		"Kept in " + labStateDir + ", because Taxiway does not recognize them as a lab's: \"api\", \"not a lab\", \"notes\", \"project\", \"report.pdf\", \"site\"\n",
 	} {
 		require.Contains(t, stdout.String(), text)
 	}
@@ -90,6 +90,14 @@ func TestDestroyScopeDoesNotKeepWhatItDeletes(t *testing.T) {
 	var labs bytes.Buffer
 	scope.print(&labs)
 	require.Contains(t, labs.String(), "Labs to delete: demo\n")
+
+	inside := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(inside, "proxy"), 0o755))
+	scope, err = planDestroy(inside, filepath.Join(inside, "proxy"))
+	require.NoError(t, err)
+	var stays bytes.Buffer
+	scope.print(&stays)
+	require.NotContains(t, stays.String(), "if it is then empty")
 
 	empty := t.TempDir()
 	scope, err = planDestroy(empty, proxyDir)
@@ -159,6 +167,8 @@ func TestRmDeletesTheDirectoryOfTheFullName(t *testing.T) {
 	for _, dir := range []string{"git", "recordings", "source"} {
 		require.NoError(t, os.MkdirAll(filepath.Join(stateDir, "taxiway-gastown", dir), 0o755))
 	}
+	// "record play" writes it.
+	require.NoError(t, os.WriteFile(filepath.Join(stateDir, "taxiway-gastown", recordPlayerPortFile), []byte("8000\n"), 0o644))
 	require.NoError(t, os.MkdirAll(filepath.Join(stateDir, "taxiway-other"), 0o755))
 
 	_, _, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes")
@@ -166,6 +176,67 @@ func TestRmDeletesTheDirectoryOfTheFullName(t *testing.T) {
 	require.NoError(t, err)
 	require.NoDirExists(t, filepath.Join(stateDir, "taxiway-gastown"))
 	require.DirExists(t, filepath.Join(stateDir, "taxiway-other"))
+}
+
+// ref.json has the short name, but the lab was created by the full one.
+func TestRemovalFindsTheFullNameOfARenamedLab(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file string
+		kept bool
+	}{
+		"only Taxiway's files": {filepath.Join("git", "pushed"), false},
+		"another file":         {"notes.txt", true},
+		"another lab":          {"ref.json", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			stateDir := t.TempDir()
+			ref := config.LabRef{Lab: "demo", Orch: "codex", Driver: "docker"}
+			require.NoError(t, config.WriteLabRef(stateDir, "demo", ref))
+			fullNameDir := filepath.Join(stateDir, "taxiway-demo")
+			require.NoError(t, os.MkdirAll(filepath.Join(fullNameDir, "recordings"), 0o755))
+			require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(fullNameDir, tc.file)), 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(fullNameDir, tc.file), []byte("x"), 0o644))
+
+			require.Equal(t, !tc.kept, isLabStateDir(stateDir, "taxiway-demo", []config.LabRef{ref}))
+			require.NoError(t, config.RemoveLabState(stateDir, "demo"))
+
+			require.NoDirExists(t, filepath.Join(stateDir, "demo"))
+			if tc.kept {
+				require.FileExists(t, filepath.Join(fullNameDir, tc.file))
+				require.DirExists(t, filepath.Join(fullNameDir, "recordings"))
+			} else {
+				require.NoDirExists(t, fullNameDir)
+			}
+		})
+	}
+}
+
+// Lima relies on this order alone; Docker empties the shared directories before.
+func TestRemoveLabStateDeletesTheIdentityLast(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can delete any file")
+	}
+	for _, lab := range []string{"demo", "taxiway-demo"} {
+		t.Run(lab, func(t *testing.T) {
+			stateDir := t.TempDir()
+			require.NoError(t, config.WriteLabRef(stateDir, "demo", config.LabRef{Lab: lab, Orch: "codex", Driver: "lima"}))
+			require.NoError(t, config.EnsureCreatedAt(stateDir, "demo"))
+			locked := filepath.Join(stateDir, lab, "recordings", "locked")
+			require.NoError(t, os.MkdirAll(locked, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(locked, "work"), []byte("x"), 0o644))
+			require.NoError(t, os.Chmod(locked, 0o555))
+			t.Cleanup(func() { _ = os.Chmod(locked, 0o755) })
+
+			require.Error(t, config.RemoveLabState(stateDir, "demo"))
+			require.FileExists(t, filepath.Join(stateDir, "demo", "ref.json"))
+			require.FileExists(t, config.CreatedAtPath(stateDir, "demo"))
+
+			require.NoError(t, os.Chmod(locked, 0o755))
+			require.NoError(t, config.RemoveLabState(stateDir, "demo"))
+			require.NoDirExists(t, filepath.Join(stateDir, "demo"))
+			require.NoDirExists(t, filepath.Join(stateDir, lab))
+		})
+	}
 }
 
 func TestRmKeepsForeignFilesNextToTheLab(t *testing.T) {

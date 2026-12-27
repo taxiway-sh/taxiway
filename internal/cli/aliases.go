@@ -88,7 +88,7 @@ func newListCmd(state *RootState) *cobra.Command {
 }
 
 // labDeletionScope says what goes with a lab. rm and destroy print it.
-const labDeletionScope = "This deletes the workspace with its unpushed work, the work pushed to the lab's local repository, the recordings, and the lab's Langfuse project."
+const labDeletionScope = "This deletes the workspace with its unpushed work, the work pushed to the lab's local repository, the host's copy of the source, the recordings, and the lab's Langfuse project."
 
 // newRmCmd: taxiway rm <lab> — delete lab runtime state + clear phase markers
 func newRmCmd(state *RootState) *cobra.Command {
@@ -151,7 +151,7 @@ func newRmCmd(state *RootState) *cobra.Command {
 					return err
 				}
 			}
-			// The gateway's files may be gone while the traces are still there.
+			// The gateway's files may be gone while the traces are still there: say so.
 			if hasGateway || fileExists(observabilityEnvPath(state)) {
 				fmt.Fprintf(cmd.ErrOrStderr(), "\nRemoving Langfuse project for lab %q\n", lab)
 				if err := removeLabLangfuseProjectForRm(state, stateDir, ref); err != nil {

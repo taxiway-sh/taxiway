@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -56,17 +55,15 @@ func TestLangfuseProjectSQLRejectsMissingRequiredValues(t *testing.T) {
 	assert.Contains(t, err.Error(), "project id")
 }
 
-func TestLangfuseProjectRemovalSQLHardDeletesProject(t *testing.T) {
-	sql, err := langfuseProjectRemovalSQL("test-codex", "")
+func TestLangfuseProjectLookupNeedsEveryProof(t *testing.T) {
+	sql, err := langfuseProjectLookupSQL("taxiway-demo", "project-1", "pk-lf-lab")
 
 	require.NoError(t, err)
-	assert.Contains(t, sql, `with target_project as (`)
-	assert.Contains(t, sql, `metadata->>'taxiway_lab' = 'test-codex'`)
-	assert.NotContains(t, sql, `deleted_at is null`)
-	assert.NotContains(t, sql, `name = 'test-codex'`)
-	assert.Contains(t, sql, `delete from projects`)
-	assert.Contains(t, sql, `returning id`)
-	assert.NotContains(t, sql, `set deleted_at = now()`)
+	names := `coalesce(metadata->>'taxiway_lab' in ('taxiway-demo', 'demo', 'taxiway-demo'), false)`
+	assert.Contains(t, sql, `json_build_object('id', id, 'name', name, 'owned', id = 'project-1' and `+names+` and not exists (`)
+	assert.Contains(t, sql, `api_keys.project_id = projects.id and api_keys.public_key <> 'pk-lf-lab' and api_keys.note like 'Taxiway lab %'`)
+	assert.Contains(t, sql, `where id = 'project-1' or `+names)
+	assert.Equal(t, "delete from projects where id = 'project-1';\n", langfuseProjectRemovalSQL("project-1"))
 }
 
 func TestLangfuseClickHouseRemovalSQLDeletesKnownProjectTables(t *testing.T) {
@@ -81,45 +78,41 @@ func TestLangfuseClickHouseRemovalSQLDeletesKnownProjectTables(t *testing.T) {
 
 // ClickHouse fails once: the second removal must still find the traces.
 func TestLabTracesAreDeletedByTheNextRemovalAfterAFailure(t *testing.T) {
-	for _, gatewayFiles := range []bool{true, false} {
-		t.Run(fmt.Sprintf("gateway files %v", gatewayFiles), func(t *testing.T) {
-			tmp := t.TempDir()
-			t.Setenv("TAXIWAY_CONTEXT", "dev")
-			t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
-			t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
-			t.Setenv("FAKE_DIR", tmp)
-			// Shell builtins only: the fake is alone in PATH.
-			writeFakeDocker(t, `#!/bin/sh
+	tmp := t.TempDir()
+	t.Setenv("TAXIWAY_CONTEXT", "dev")
+	t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
+	t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
+	t.Setenv("FAKE_DIR", tmp)
+	// Shell builtins only: the fake is alone in PATH.
+	writeFakeDocker(t, `#!/bin/sh
 case "$*" in
   inspect*) echo running ;;
   *psql*)
     sql=
     while IFS= read -r line; do sql="$sql$line"; done
-    [ -e "$FAKE_DIR/project-deleted" ] || echo project-1
-    case "$sql" in *"delete from projects"*) : > "$FAKE_DIR/project-deleted" ;; esac ;;
+    case "$sql" in
+      *"delete from projects"*) : > "$FAKE_DIR/project-deleted" ;;
+      *) [ -e "$FAKE_DIR/project-deleted" ] || echo '{"id": "project-1", "name": "demo", "owned": true}' ;;
+    esac ;;
   *clickhouse-client*)
     while read -r _; do :; done
     [ -e "$FAKE_DIR/clickhouse-up" ] || exit 1
     : > "$FAKE_DIR/traces-deleted" ;;
 esac
 `)
-			state := &RootState{RepoDir: tmp}
-			require.NoError(t, writeEnvValues(observabilityEnvPath(state), map[string]string{"LANGFUSE_SALT": "salt"}))
-			ref := config.LabRef{Lab: "demo", Orch: "codex", Driver: "docker"}
-			stateDir := filepath.Join(tmp, "labs")
-			if gatewayFiles {
-				require.NoError(t, writeLabGatewayEnv(stateDir, ref, map[string]string{labLangfuseProjectIDEnv: "project-1"}))
-			}
+	state := &RootState{RepoDir: tmp}
+	require.NoError(t, writeEnvValues(observabilityEnvPath(state), map[string]string{"LANGFUSE_SALT": "salt"}))
+	ref := config.LabRef{Lab: "demo", Orch: "codex", Driver: "docker"}
+	stateDir := filepath.Join(tmp, "labs")
+	require.NoError(t, writeLabGatewayEnv(stateDir, ref, map[string]string{labLangfuseProjectIDEnv: "project-1"}))
 
-			require.ErrorContains(t, removeLabLangfuseProject(state, stateDir, ref), "ClickHouse")
-			require.NoFileExists(t, filepath.Join(tmp, "project-deleted"))
+	require.ErrorContains(t, removeLabLangfuseProject(state, stateDir, ref), "ClickHouse")
+	require.NoFileExists(t, filepath.Join(tmp, "project-deleted"))
 
-			require.NoError(t, os.WriteFile(filepath.Join(tmp, "clickhouse-up"), nil, 0o644))
-			require.NoError(t, removeLabLangfuseProject(state, stateDir, ref))
-			require.FileExists(t, filepath.Join(tmp, "traces-deleted"))
-			require.FileExists(t, filepath.Join(tmp, "project-deleted"))
-		})
-	}
+	require.NoError(t, os.WriteFile(filepath.Join(tmp, "clickhouse-up"), nil, 0o644))
+	require.NoError(t, removeLabLangfuseProject(state, stateDir, ref))
+	require.FileExists(t, filepath.Join(tmp, "traces-deleted"))
+	require.FileExists(t, filepath.Join(tmp, "project-deleted"))
 }
 
 func TestLabWithoutTracesNeedsNoLangfuse(t *testing.T) {
@@ -140,31 +133,30 @@ func TestLabWithoutTracesNeedsNoLangfuse(t *testing.T) {
 	require.Contains(t, warnings, "Langfuse is not running")
 }
 
-// A renamed lab has a project under its first name.
-func TestLangfuseProjectIsFoundByTheIDInTheGatewayFiles(t *testing.T) {
-	for project, deleted := range map[string]bool{"renamed": true, "of the user": false, "none": false} {
-		t.Run(project, func(t *testing.T) {
+// The query tells which project is the lab's own; every other one stays.
+func TestRmKeepsALangfuseProjectThatIsNotProvedToBeTheLabs(t *testing.T) {
+	for _, tc := range []struct {
+		name, answer    string
+		deleted, warned string
+	}{
+		{"own", `{"id": "project-1", "name": "demo", "owned": true}`, "project-1", ""},
+		{"another lab's, or shared", `{"id": "project-1", "name": "it's \"beta\"", "owned": false}`, "", `Langfuse project "it's \"beta\"" (ID project-1) is kept`},
+		{"own, and one that only has the lab's name", `{"id": "project-1", "name": "demo", "owned": true}` + "\n" + `{"id": "project-2", "name": "old", "owned": false}`, "project-1", `Langfuse project "old" (ID project-2) is kept`},
+		{"none", "", "", "no Langfuse project was found"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			tmp := t.TempDir()
 			t.Setenv("TAXIWAY_CONTEXT", "dev")
 			t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
 			t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
 			t.Setenv("FAKE_DIR", tmp)
-			t.Setenv("PROJECT", project)
+			t.Setenv("ANSWER", tc.answer)
 			writeFakeDocker(t, `#!/bin/sh
-case "$*" in
-  *psql*)
-    sql=
-    while IFS= read -r line; do sql="$sql$line"; done
-    found=
-    case "$PROJECT $sql" in
-      # Only a project that Taxiway created has taxiway_lab.
-      "renamed "*"or (id = 'project-1' and metadata->>'taxiway_lab' is not null)"*) found=1 ;;
-      "of the user "*"is not null"*) ;;
-      "of the user "*"id = 'project-1'"*) found=1 ;;
-    esac
-    [ -z "$found" ] || echo project-1
-    case "$found$sql" in 1*"delete from projects"*) : > "$FAKE_DIR/project-deleted" ;; esac ;;
-  *clickhouse-client*) while read -r _; do :; done ;;
+sql=
+while IFS= read -r line; do sql="$sql$line"; done
+case "$*$sql" in
+  *psql*"delete from projects"*|*clickhouse-client*) printf '%s\n' "$sql" >> "$FAKE_DIR/deletions" ;;
+  *psql*) printf '%s\n' "$ANSWER" ;;
 esac
 `)
 			state := &RootState{RepoDir: tmp}
@@ -175,8 +167,20 @@ esac
 				require.NoError(t, removeLabLangfuseProject(state, tmp, ref))
 			})
 
-			require.Equal(t, deleted, fileExists(filepath.Join(tmp, "project-deleted")))
-			require.Equal(t, !deleted, strings.Contains(warnings, "no Langfuse project was found"), warnings)
+			deletions, err := os.ReadFile(filepath.Join(tmp, "deletions"))
+			if tc.deleted == "" {
+				require.ErrorIs(t, err, os.ErrNotExist)
+			} else {
+				require.NoError(t, err)
+				require.Contains(t, string(deletions), "delete from projects where id = '"+tc.deleted+"'")
+				require.Contains(t, string(deletions), "ALTER TABLE traces DELETE WHERE project_id IN ('"+tc.deleted+"')")
+				require.NotContains(t, string(deletions), "project-2")
+			}
+			if tc.warned == "" {
+				require.Empty(t, warnings)
+			} else {
+				require.Contains(t, warnings, tc.warned)
+			}
 		})
 	}
 }
@@ -210,7 +214,7 @@ esac
 
 			out, _, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes", "--dry-run")
 			require.NoError(t, err)
-			require.Contains(t, out, "Removing the lab's Langfuse project")
+			require.NotContains(t, out, "Langfuse project")
 			require.Contains(t, out, "Deleting the lab's local repository and recordings")
 			require.NoFileExists(t, filepath.Join(tmp, "searched"))
 
@@ -225,8 +229,8 @@ esac
 	}
 }
 
-func TestLangfuseProjectRemovalSQLRejectsMissingLabName(t *testing.T) {
-	_, err := langfuseProjectRemovalSQL("", "project-1")
+func TestLangfuseProjectLookupSQLRejectsMissingLabName(t *testing.T) {
+	_, err := langfuseProjectLookupSQL("", "project-1", "pk-lf-lab")
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "lab name")

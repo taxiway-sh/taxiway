@@ -352,7 +352,7 @@ func (d *DockerDriver) removeSharedDirs(id string) error {
 				}
 				mount := "/shared/" + name
 				if labDir != d.idDir(id) {
-					mount = "/shared/full-name/" + name
+					mount = "/shared/" + filepath.Base(labDir) + "/" + name
 				}
 				refused = append(refused, dir)
 				mounted = append(mounted, mount)

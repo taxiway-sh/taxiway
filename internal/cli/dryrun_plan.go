@@ -199,12 +199,7 @@ func planRemove(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	if labGatewayStateExists(stateDir, ref) {
 		plan.Step("rm", "Removing LiteLLM sidecar")
-	}
-	if labGatewayStateExists(stateDir, ref) || fileExists(observabilityEnvPath(state)) {
 		plan.Step("rm", "Removing the lab's Langfuse project")
-		if !labGatewayStateExists(stateDir, ref) {
-			plan.Detail("only when Langfuse is running and has one")
-		}
 	}
 	plan.Step("rm", "Deleting lab runtime and storage")
 	plan.Step("rm", "Deleting the lab's local repository and recordings")

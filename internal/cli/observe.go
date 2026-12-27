@@ -1372,6 +1372,10 @@ func isLabStateDir(labStateDir, name string, labs []config.LabRef) bool {
 		if name == ref.Lab || name == config.LabDirOf(ref.Lab) {
 			return true
 		}
+		// A lab created by its full name may have been used by the short one since.
+		if config.LabDirOf(name) == config.LabDirOf(ref.Lab) && config.IsFullNameDir(labStateDir, name) {
+			return true
+		}
 	}
 	if config.LabDirOf(name) != name || config.ValidateLabName(name) != nil {
 		return false
@@ -1396,7 +1400,7 @@ func (scope destroyScope) print(w io.Writer) {
 		labs = strings.Join(names, ", ")
 	}
 	fmt.Fprintf(w, "Labs to delete: %s\n", labs)
-	if len(scope.labDirs) > 0 {
+	if len(scope.labs) > 0 || len(scope.labDirs) > 0 {
 		fmt.Fprintln(w, "  "+labDeletionScope)
 	}
 	fmt.Fprintln(w, "Directories to delete:")
@@ -1406,7 +1410,11 @@ func (scope destroyScope) print(w io.Writer) {
 	for _, dir := range scope.otherDirs {
 		fmt.Fprintf(w, "  %s\n", dir)
 	}
-	if _, err := os.Stat(scope.labStateDir); err == nil && len(scope.kept) == 0 {
+	// The proxy and Langfuse go after the labs: with one of them inside, it stays.
+	holdsOther := slices.ContainsFunc(scope.otherDirs, func(dir string) bool {
+		return strings.HasPrefix(dir, scope.labStateDir+string(os.PathSeparator))
+	})
+	if _, err := os.Stat(scope.labStateDir); err == nil && len(scope.kept) == 0 && !holdsOther {
 		fmt.Fprintf(w, "  %s, if it is then empty\n", scope.labStateDir)
 	}
 	if len(scope.kept) > 0 {
@@ -1414,7 +1422,7 @@ func (scope destroyScope) print(w io.Writer) {
 		for i, name := range scope.kept {
 			kept[i] = fmt.Sprintf("%q", name)
 		}
-		fmt.Fprintf(w, "Kept in %s, because they are not labs: %s\n", scope.labStateDir, strings.Join(kept, ", "))
+		fmt.Fprintf(w, "Kept in %s, because Taxiway does not recognize them as a lab's: %s\n", scope.labStateDir, strings.Join(kept, ", "))
 	}
 	fmt.Fprintln(w)
 }
