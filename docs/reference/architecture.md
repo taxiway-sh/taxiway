@@ -205,6 +205,77 @@ flowchart LR
 Langfuse traces come from LiteLLM model traffic, not from Taxiway's internal
 phase events.
 
+## Design Choices
+
+### Proxy lifecycle
+
+One proxy serves every lab gateway and Langfuse. `taxiway init` is the explicit
+first step: it starts the proxy together with Langfuse. The commands that need
+the proxy later also start it when it is stopped, so a lab works without
+`taxiway init` and without Langfuse. `taxiway down`, `taxiway rm`,
+`taxiway observe down` and `taxiway observe rm` start it too when it is stopped,
+and so can `taxiway repair`.
+
+Nothing stops the proxy automatically, even when no route is left. This is a
+choice, which keeps the lab commands simple. The price is an idle proxy after
+the last lab is removed. `taxiway destroy` removes it, but only together with
+every lab, every gateway and all Langfuse data.
+
+### `.localhost` on the host, `.internal` in labs
+
+Each lab gateway has two names on the same proxy:
+
+| Name | Used by |
+|---|---|
+| `<lab>.litellm.localhost` | People and tools on the host |
+| `<lab>.litellm.internal` | Agents in the lab |
+
+Inside a lab, loopback is the lab itself, not the host that runs the proxy. Some
+clients, such as the native Claude Code binary, resolve every `*.localhost` name
+to loopback before they read the address that the driver configured, and never
+reach the gateway
+([#72](https://github.com/taxiway-sh/taxiway/issues/72)). The `.internal` name
+has no such special meaning: Docker maps it to the host with `--add-host`, and
+Lima with a line in the guest's `/etc/hosts`.
+
+### `127.0.0.1` for host-side calls
+
+Proxy URLs shown to users keep `localhost` and `*.localhost`. When the CLI itself
+calls the proxy, it connects to `127.0.0.1` and names the route in the `Host`
+header, so the call does not depend on how the platform resolves `localhost`,
+which can be the IPv6 address `::1` first. Health probes that run inside a
+gateway container use `127.0.0.1` too.
+[#4](https://github.com/taxiway-sh/taxiway/issues/4) tracks the open question of
+using one form everywhere.
+
+### Resource names
+
+Names start with `taxiway-`. A source checkout (`dev`) and an end-to-end run
+(`e2e`) add their context and its ID, so that several checkouts and test runs
+share one Docker or Lima installation without touching each other's resources:
+
+| Resource | Installed release | `dev` and `e2e` |
+|---|---|---|
+| Lab container or VM | `taxiway-<lab>` | `taxiway-<context>-<id>-<lab>` |
+| Lab gateway Compose project | `taxiway-<lab>-gateway` | `taxiway-<context>-<id>-<lab>-gateway` |
+| Proxy container | `taxiway-proxy` | `taxiway-<context>-<id>-proxy` |
+| Observability Compose project | `taxiway-observability` | `taxiway-<context>-<id>-observability` |
+
+Each Compose project has one network, named after it with `_default` at the end,
+such as `taxiway-<lab>-gateway_default`. The proxy has its own network,
+`taxiway-proxy_default`, and joins the networks of the gateways and of Langfuse.
+
+Gateway names use the lab name in lowercase, with dashes instead of underscores.
+The volume of a Docker lab is an exception: it repeats the prefix, as in
+`taxiway-taxiway-<lab>-lab`
+([#68](https://github.com/taxiway-sh/taxiway/issues/68)).
+
+### Documentation layout
+
+`docs/reference/` describes Taxiway as a whole and `docs/how-to/` explains tasks.
+`docs/drivers/` and `docs/orchestrators/` stay beside them, so that readers find
+these pages directly and existing links keep working.
+
 ## Extension Points
 
 | Extension | Files to add or change |
