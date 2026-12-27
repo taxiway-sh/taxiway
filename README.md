@@ -153,7 +153,7 @@ includes a versioned `.envrc` for source-checkout development:
 
 ```bash
 source .envrc
-go build -o ./taxiway ./cmd/taxiway
+make build
 ./taxiway version
 ```
 
