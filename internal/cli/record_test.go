@@ -484,6 +484,58 @@ func TestRecordRecovery(t *testing.T) {
 	}
 }
 
+func TestRecordingWhoseRecorderIsGoneIsShownAsEnded(t *testing.T) {
+	present := driver.MockExecResponse{}
+	gone := driver.MockExecResponse{ExitCode: 1, Stderr: "can't find session: recorder"}
+	for name, tc := range map[string]struct {
+		probe      driver.MockExecResponse
+		stoppedLab bool
+		want       string
+	}{
+		"recorder running":      {probe: present, want: "recording"},
+		"recorder gone":         {probe: gone, want: "ended"},
+		"lab stopped":           {probe: present, stoppedLab: true, want: "ended"},
+		"inspection impossible": {probe: driver.MockExecResponse{Err: fmt.Errorf("transport unavailable")}, want: "recording"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildRecordTestRoot(t)
+			createRecordLab(t, state, mock, "demo", "sampleorch")
+			mock.ExecResponder = func(_ string, _ driver.ExecRequest) driver.MockExecResponse { return present }
+			_, _, err := execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "evidence")
+			require.NoError(t, err)
+			// The agent was restarted: its session is there, the recorder's is not.
+			mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+				if strings.Contains(strings.Join(req.Argv, " "), "taxiway-record-") {
+					return tc.probe
+				}
+				return present
+			}
+			if tc.stoppedLab {
+				require.NoError(t, mock.Stop(context.Background(), config.IDOf("demo")))
+			}
+
+			for _, args := range [][]string{{"record", "list", "demo"}, {"record", "list"}} {
+				out, _, err := execRoot(t, root, stdout, stderr, args...)
+				require.NoError(t, err)
+				require.Regexp(t, `evidence\s+`+tc.want+`\s`, out)
+			}
+			idx, err := recording.NewStore(config.StateDir(state.Flags.StateDir, state.RepoDir), "demo").Load()
+			require.NoError(t, err)
+			require.Equal(t, recording.StateRecording, idx.Sessions[0].State, "listing changes nothing")
+			if tc.want != "ended" {
+				return
+			}
+			if !tc.stoppedLab {
+				_, _, err = execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "next")
+				require.ErrorContains(t, err, "ended without record stop")
+			}
+			_, warning, err := execRoot(t, root, stdout, stderr, "record", "stop", "demo")
+			require.NoError(t, err)
+			require.Contains(t, warning, `recording "evidence" had already ended`)
+		})
+	}
+}
+
 func TestRecordStartPersistsBeforeLaunch(t *testing.T) {
 	root, state, mock, stdout, stderr := buildRecordTestRoot(t)
 	createRecordLab(t, state, mock, "demo", "sampleorch")

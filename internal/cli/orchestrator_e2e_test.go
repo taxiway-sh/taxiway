@@ -199,6 +199,9 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 		runE2EAssert(t, "assert:phase-verified", func(t *testing.T) {
 			assertE2EPhase(t, stateDir, id, phases.PhaseVerify)
 		})
+		runE2EAssert(t, "assert:node-toolchain-ready", func(t *testing.T) {
+			assertE2ENodeToolchain(t, state, id)
+		})
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "degraded", "verified")
 		})
@@ -470,6 +473,9 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2EAssert(t, "assert:phase-bootstrapped", func(t *testing.T) {
 			assertE2EPhase(t, stateDir, id, phases.PhaseBootstrap)
 		})
+		runE2EAssert(t, "assert:node-toolchain-ready", func(t *testing.T) {
+			assertE2ENodeToolchain(t, state, id)
+		})
 	})
 
 	runE2EScriptDryRunStep(t, "taxiway:install[--dry-run]", root, tb, state, stateDir, id, false, dryRunLabels.Install, "install", lab)
@@ -658,12 +664,52 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2EStep(t, "fixture:resume-owned-agent-after-down-preview", func(t *testing.T) { downResume(t) })
 	}
 
+	scenarioT := t
+	var restoreRemovedPeerRoute func()
+	runE2EStep(t, "fixture:remove-owned-peer-network-before-down", func(t *testing.T) {
+		proxy := state.proxyRuntime()
+		network := proxy.ComposeProject + "-removed-peer"
+		routeID := "lab:" + lab + "-removed-peer"
+		out, err := exec.Command("docker", "network", "create", network).CombinedOutput()
+		require.NoError(t, err, string(out))
+		restored := false
+		restoreRemovedPeerRoute = func() {
+			if restored {
+				return
+			}
+			_, err := removeProxyRoute(proxy.StateDir, routeID)
+			require.NoError(scenarioT, err)
+			if e2eDockerNetworkExists(scenarioT, network) {
+				out, err := exec.Command("docker", "network", "rm", network).CombinedOutput()
+				require.NoError(scenarioT, err, string(out))
+			}
+			// Set last, so that the cleanup retries a restore that failed.
+			restored = true
+		}
+		scenarioT.Cleanup(restoreRemovedPeerRoute)
+		_, err = upsertProxyRoute(proxy.StateDir, proxyRoute{
+			ID: routeID, Kind: "lab", Host: lab + "-removed-peer.litellm.localhost",
+			Upstream: "removed-peer:4000", Network: network,
+		})
+		require.NoError(t, err)
+		out, err = exec.Command("docker", "network", "rm", network).CombinedOutput()
+		require.NoError(t, err, string(out))
+		// Down must reconnect this route, which comes after the missing one.
+		out, err = exec.Command("docker", "network", "disconnect", state.observabilityRuntime().DockerNetwork(), proxy.Container).CombinedOutput()
+		require.NoError(t, err, string(out))
+	})
+
 	runE2EStep(t, "taxiway:down", func(t *testing.T) {
 		runE2ECommand(t, root, tb, "down", lab)
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "stopped", "started")
 		})
+		runE2EAssert(t, "assert:observability-preserved-with-missing-peer-network", func(t *testing.T) {
+			assertE2EObservabilityRunning(t, state)
+			require.True(t, waitForLangfuseViaProxy(state.proxyRuntime(), 30*time.Second), "proxy must still serve the unaffected observability route")
+		})
 	})
+	runE2EStep(t, "fixture:restore-owned-peer-route", func(t *testing.T) { restoreRemovedPeerRoute() })
 
 	runE2EStep(t, e2eCommandStepAt("after-down", "up", "--type="+orch, "--skip-auth-check", "--dry-run"), func(t *testing.T) {
 		runningBefore, err := state.Driver.Running(context.Background(), id)
@@ -871,6 +917,9 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 		runE2ECommand(t, root, tb, args...)
 		runE2EAssert(t, "assert:phase-started", func(t *testing.T) {
 			assertE2EPhase(t, stateDir, id, phases.PhaseStart)
+		})
+		runE2EAssert(t, "assert:node-toolchain-ready", func(t *testing.T) {
+			assertE2ENodeToolchain(t, state, id)
 		})
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "running", "started")
@@ -3426,6 +3475,23 @@ func configureE2ELiteLLMModelCatalog(t *testing.T, state *RootState, fakeUpstrea
 		require.NoError(t, err)
 		require.Equal(t, want, info.Mode().Perm(), "ChatGPT token cache must stay private: %s", path)
 	}
+}
+
+func assertE2ENodeToolchain(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	result, err := state.Driver.Exec(ctx, id, driver.ExecRequest{
+		Argv:   []string{"bash", "-lc", "set -e; node --version; npm --version"},
+		Stdout: &stdout, Stderr: &stderr,
+	})
+	require.NoError(t, err)
+	require.Zero(t, result.ExitCode, "Node.js/npm toolchain: %s", stderr.String())
+	versions := strings.Fields(stdout.String())
+	require.Len(t, versions, 2)
+	require.Regexp(t, `^v22\.[0-9]+\.[0-9]+$`, versions[0])
+	require.Regexp(t, `^[0-9]+\.[0-9]+\.[0-9]+`, versions[1])
 }
 
 func assertE2EGatewayModels(t *testing.T, state *RootState, id, orch string) {

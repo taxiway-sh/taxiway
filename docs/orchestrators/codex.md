@@ -6,9 +6,14 @@ Taxiway lab.
 ## Quick Start
 
 ```bash
+codex login
+taxiway credentials codex
 taxiway up mylab --type codex --repo https://github.com/org/repo
 taxiway shell mylab
 ```
+
+The first two commands are needed once per host: without prepared credentials,
+`taxiway up` stops at the `gateway` phase.
 
 `taxiway shell mylab` attaches to the Codex tmux session. Send prompts directly
 in that session.
@@ -20,13 +25,8 @@ local config during `start`. Run `taxiway observe up` separately when you also
 want Langfuse traces.
 
 Subscription authentication with Codex Pro uses host Codex OAuth converted for
-LiteLLM. Run the host login once, then let Taxiway prepare the LiteLLM auth
-file:
-
-```bash
-codex login
-taxiway credentials codex
-```
+LiteLLM: `codex login` signs in on the host, and `taxiway credentials codex`
+prepares the LiteLLM auth file.
 
 The host `~/.codex/auth.json` file is not copied into labs. Codex labs only
 receive `TAXIWAY_LITELLM_API_KEY` and talk to LiteLLM.
