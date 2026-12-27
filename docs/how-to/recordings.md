@@ -85,7 +85,11 @@ taxiway record list
 ```
 
 The output shows the recording name, state, start time, stop time, cast file,
-and ID. Global listing warns by lab name when an index cannot be read and
+and ID. The state `ended` means that the recorder is gone although nobody ran
+`record stop`: it ends with the session it records, for example when
+`taxiway start` or `taxiway up --from start --force` restarts the agent, or when
+the lab stops. What followed is not in the cast. Run `record stop` to close the
+entry, then start a new recording. Global listing warns by lab name when an index cannot be read and
 continues with the healthy labs.
 
 ## Replay Recordings
@@ -126,6 +130,9 @@ Analyze one named recording:
 ```bash
 taxiway record analyze mylab --record delivery-run
 ```
+
+When several recordings have that name, pass the ID shown by `record list`
+instead.
 
 Taxiway generates an analysis prompt and runs it with the configured local
 runner.

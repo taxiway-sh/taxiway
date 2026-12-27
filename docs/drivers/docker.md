@@ -49,7 +49,8 @@ The driver:
 - bind-mounts runtime assets read-only at `/lab/infra`, `/lab/agents`, and
   `/lab/orchestrators/<type>`;
 - keeps `/lab/work` as internal writable lab state inside the Docker volume;
-- bind-mounts the host bare Git remotes directory at `/lab/git`;
+- bind-mounts the per-lab directory for bare Git remotes at `/lab/git`; only the
+  lab runs Git there ([Workspace Repositories](../reference/concepts.md#workspace-repositories));
 - bind-mounts the host recordings directory at `/lab/recordings`.
 
 This matches the Lima driver contract: runtime assets are read-only, while
@@ -67,6 +68,11 @@ Phase scripts receive `TAXIWAY_GUEST_KIND=container` in Docker labs; see
 
 The default image is `ubuntu:24.04`. It follows the tag so lab containers pick
 up upstream image patch updates when Docker pulls the image.
+
+`taxiway rm` may also start a short-lived container of this image, without
+network access: on native Linux, it deletes what the lab wrote in `/lab/git` and
+`/lab/recordings` when those files belong to another user ID than yours. If the
+image is no longer there, Docker pulls it again.
 
 Manual pull:
 
