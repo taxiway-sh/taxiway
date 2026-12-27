@@ -287,6 +287,30 @@ _assert_contains "names the include to add" "$out" 'include is not a single-line
 printf 'include = ["other.toml", "taxiway.toml"]\n%s\n' "$(sed '1,3d' "$city/city.toml")" > "$city/city.toml"
 
 echo ""
+echo "=== gascity start keeps a clone that is where the city goes ==="
+taken="$tmp/taken/gc"
+mkdir -p "$taken/.git" "$taken/sub"
+echo work > "$taken/sub/unsaved.txt"
+keeps_taken() { # keeps_taken <name> <variables...>
+  local name="$1" status=0
+  shift
+  : > "$tmp/gc.log"
+  out="$(run_start env GC_RIG_PATH= TAXIWAY_CITY_DIR="$taken" "$@")" || status=$?
+  if [[ "$status" != 0 && -d "$taken/.git" && -f "$taken/sub/unsaved.txt" ]]; then
+    _pass "$name: keeps the clone and its files"
+  else
+    _fail "$name: keeps the clone and its files" "status $status" "$out"
+  fi
+  _assert_not_contains "$name: creates no city over the clone" "$(cat "$tmp/gc.log")" "gc init"
+  _assert_contains "$name: names the clone" "$out" "the Git repository at $taken is where the Gas City city goes. It was not deleted."
+}
+keeps_taken "plain" TAXIWAY_WORKSPACE_DIR="$taken"
+keeps_taken "after a changed path" TAXIWAY_WORKSPACE_DIR="$taken/sub" TAXIWAY_REPO_PATH=sub/
+keeps_taken "with the repository elsewhere" TAXIWAY_WORKSPACE_DIR="$rig"
+_assert_contains "says to restore the city or move the directory" "$out" "restore its city.toml. If not, move the directory away."
+_assert_not_contains "gives no advice about the lab's repository" "$out" "git push"
+
+echo ""
 echo "=== gascity start validates template and effort ==="
 for setting in TAXIWAY_SET_TEMPLATE=custom TAXIWAY_SET_EFFORT=extreme; do
   set +e

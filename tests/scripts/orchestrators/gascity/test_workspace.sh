@@ -147,6 +147,30 @@ _assert_contains "initializes the city non-interactively with the template" "$gc
 _assert_contains "adds the repository as a rig from the city" "$gc_calls" "cwd=$tmp/work/gc gc rig add $tmp/work/demo-repo --name demo-repo"
 
 echo ""
+echo "=== gascity workspace repository path ==="
+# <path as typed>|<the same path in the workspace directory, cleaned by Taxiway>
+for typed in 'sub|/sub' 'sub/|/sub' './sub|/sub' '/sub|/sub' 'sub//deeper/|/sub/deeper' \
+  'other/../sub|/sub' './|' '|'; do
+  root="$(TAXIWAY_REPO_PATH="${typed%|*}" TAXIWAY_WORKSPACE_DIR="/lab/work/app${typed#*|}" \
+    bash -c 'set -euo pipefail; . "$1"; gascity_rig_root' - "$(dirname "$WORKSPACE_SH")/lib.sh")"
+  if [[ "$root" == /lab/work/app ]]; then
+    _pass "'${typed%|*}' does not move the rig"
+  else
+    _fail "'${typed%|*}' does not move the rig" "$root"
+  fi
+done
+# A path that leaves the repository has nothing to remove.
+for typed in '..|/lab/work' '../x|/lab/work/x' 'a/../../x|/lab/work/x'; do
+  root="$(TAXIWAY_REPO_PATH="${typed%|*}" TAXIWAY_WORKSPACE_DIR="${typed#*|}" \
+    bash -c 'set -euo pipefail; . "$1"; gascity_rig_root' - "$(dirname "$WORKSPACE_SH")/lib.sh")"
+  if [[ "$root" == "${typed#*|}" ]]; then
+    _pass "'${typed%|*}' leaves the directory unchanged"
+  else
+    _fail "'${typed%|*}' leaves the directory unchanged" "$root"
+  fi
+done
+
+echo ""
 echo "=== gascity workspace idempotency ==="
 : > "$tmp/gc.log"
 out="$(run_workspace env \
@@ -171,6 +195,72 @@ _assert_fails "invalid rig name fails" \
     TAXIWAY_CITY_DIR="$tmp/work/gc" TAXIWAY_REPO_URL=https://github.com/example/123.git \
     TAXIWAY_WORKSPACE_DIR="$tmp/work/123" bash "$WORKSPACE_SH"
 
+echo ""
+echo "=== gascity workspace keeps a clone that is where the city goes ==="
+taken="$tmp/taken/gc"
+run_taken() { # run_taken <workspace directory> <variables...>
+  local dir="$1"
+  shift
+  : > "$tmp/gc.log"
+  status=0
+  out="$(run_workspace env TAXIWAY_CITY_DIR="$taken" TAXIWAY_WORKSPACE_DIR="$dir" \
+    TAXIWAY_REPO_URL=https://github.com/example/gc.git "$@")" || status=$?
+}
+refuses_taken() { # refuses_taken <name> <workspace directory> <variables...>
+  local name="$1"
+  shift
+  run_taken "$@"
+  if [[ "$status" != 0 && -d "$taken/.git" && ! -e "$taken/sub/.git" && ! -s "$tmp/gc.log" ]]; then
+    _pass "$name: keeps the clone and creates no city"
+  else
+    _fail "$name: keeps the clone and creates no city" "status $status" "$(cat "$tmp/gc.log")" "$out"
+  fi
+  _assert_contains "$name: names the clone" "$out" "the Git repository at $taken is where the Gas City city goes. It was not deleted."
+  _assert_contains "$name: says how to save the work" "$out" "concepts.md#read-what-a-lab-pushed"
+}
+rm -rf "$tmp/taken"
+refuses_taken "plain" "$taken"
+mkdir -p "$taken/sub"
+echo work > "$taken/sub/unsaved.txt"
+refuses_taken "a second time" "$taken"
+refuses_taken "then with a repository path" "$taken/sub" TAXIWAY_REPO_PATH=sub
+refuses_taken "then with a trailing slash" "$taken/sub" TAXIWAY_REPO_PATH=sub/
+if [[ -f "$taken/sub/unsaved.txt" ]]; then
+  _pass "keeps the work after every refusal"
+else
+  _fail "keeps the work after every refusal"
+fi
+rm -rf "$tmp/taken"
+refuses_taken "a first run with a repository path" "$taken/sub" TAXIWAY_REPO_PATH=./sub
+
+rm -rf "$tmp/taken"
+: > "$tmp/git.log"
+run_taken "$taken" TAXIWAY_EXECUTION_MODE=plan
+if [[ "$status" == 0 && ! -e "$tmp/taken" && ! -s "$tmp/git.log" ]]; then
+  _pass "the plan changes nothing"
+else
+  _fail "the plan changes nothing" "status $status" "$out"
+fi
+_assert_contains "the plan says what the command may do" "$out" "Stopping there unless the repository has its own city.toml"
+_assert_not_contains "the plan announces no city" "$out" "Initializing Gas City city"
+
+mkdir -p "$taken/.git"
+run_taken "$tmp/work/demo-repo" TAXIWAY_EXECUTION_MODE=plan
+_assert_contains "the plan says that another repository is in the way" "$out" "Stopping there: a Git repository is where the Gas City city goes"
+_assert_not_contains "the plan announces no city there either" "$out" "Initializing Gas City city"
+
+printf '[workspace]\nprovider = "claude"\n' > "$taken/city.toml"
+echo keep > "$taken/kept.txt"
+run_taken "$taken"
+if [[ "$status" == 0 && -f "$taken/kept.txt" ]]; then
+  _pass "a repository that is a city is used as before"
+else
+  _fail "a repository that is a city is used as before" "status $status" "$out"
+fi
+_assert_not_contains "creates no city over it" "$(cat "$tmp/gc.log")" "gc init"
+
+echo ""
+echo "=== gascity workspace template ==="
 _assert_fails "unsupported template fails before gc calls" \
   env PATH="$fake_bin:$PATH" HOME="$tmp/home" GC_LOG="$tmp/gc.log" GC_RIGS="$tmp/rigs" GIT_LOG="$tmp/git.log" \
     TAXIWAY_CITY_DIR="$tmp/work/gc-custom" TAXIWAY_REPO_URL=https://github.com/example/demo-repo.git \
