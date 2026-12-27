@@ -4,7 +4,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-STOP_SH="$SCRIPT_DIR/../../../../orchestrators/gascity/stop.sh"
+ROOT_DIR="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
 
 pass=0
 fail=0
@@ -30,15 +30,29 @@ fake_bin="$tmp/bin"
 city="$tmp/work/gc"
 mkdir -p "$home" "$fake_bin" "$city"
 touch "$city/city.toml"
+mkdir -p "$tmp/proc"
+# The hook closes Taxiway's session only in a lab: run a copy whose lab is this directory.
+lab="$tmp/lab"
+mkdir -p "$lab"
+cp -R "$ROOT_DIR/infra" "$ROOT_DIR/orchestrators" "$lab/"
+sed -i.bak "s#== /lab/infra/commands#== $lab/infra/commands#" "$lab/infra/commands/steps.sh"
+STOP_SH="$lab/orchestrators/gascity/stop.sh"
 
 # Fake gc: the supervisor runs while $GC_RUNNING exists; a sticky supervisor
-# refuses to stop.
+# refuses to stop. `gc stop` number $GC_STOP_WORKS_ON ends the processes of the city.
 cat > "$fake_bin/gc" <<'EOF'
 #!/usr/bin/env bash
 printf 'gc %s\n' "$*" >> "$GC_LOG"
 case "$1 ${2:-}" in
   "supervisor status") [[ -f "$GC_RUNNING" ]] ;;
   "supervisor stop") [[ -n "${GC_SUPERVISOR_STICKY:-}" ]] || rm -f "$GC_RUNNING" ;;
+  "stop "*)
+    if (( $(grep -c '^gc stop' "$GC_LOG") >= ${GC_STOP_WORKS_ON:-1} )); then
+      rm -rf "$GASCITY_PROC_DIR"/1[0-9][0-9]
+    else
+      echo "bead store is locked" >&2
+      exit 1
+    fi ;;
 esac
 EOF
 cat > "$fake_bin/pkill" <<'EOF'
@@ -52,17 +66,49 @@ cat > "$fake_bin/timeout" <<'EOF'
 shift
 exec "$@"
 EOF
-chmod +x "$fake_bin/gc" "$fake_bin/pkill" "$fake_bin/timeout"
+cat > "$fake_bin/pgrep" <<'EOF'
+#!/usr/bin/env bash
+exit 1
+EOF
+cat > "$fake_bin/tmux" <<'EOF'
+#!/usr/bin/env bash
+printf 'tmux %s\n' "$*" >> "$GC_LOG"
+[[ "$1" != list-panes ]] || echo 41
+EOF
+# Between two empty listings, $COMES_BACK makes a process of the city appear once.
+cat > "$fake_bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+printf 'sleep %s\n' "$*" >> "$GC_LOG"
+if [[ -n "${COMES_BACK:-}" && ! -e "$GC_LOG.back" ]]; then
+  touch "$GC_LOG.back"
+  cp -R "$COMES_BACK" "$GASCITY_PROC_DIR/150"
+fi
+EOF
+chmod +x "$fake_bin/"*
+
+# _process <pid> <name> <directory> [argument...]: 1xx belong to the city.
+_process() {
+  local dir="$tmp/proc/$1" name="$2" cwd="$3"
+  shift 3
+  mkdir -p "$dir"
+  echo "$name" > "$dir/comm"
+  ln -sfn "$cwd" "$dir/cwd"
+  printf '%s\0' "$name" "$@" > "$dir/cmdline"
+  printf 'Name:\t%s\nPPid:\t1\n' "$name" > "$dir/status"
+}
+
+_gc_stops() { grep -c '^gc stop' "$tmp/gc.log" || true; }
 
 run_stop() {
   : > "$tmp/gc.log"
-  PATH="$fake_bin:$PATH" HOME="$home" GC_LOG="$tmp/gc.log" GC_RUNNING="$tmp/running" \
-    TAXIWAY_CITY_DIR="$city" "$@" bash "$STOP_SH" 2>&1
+  rm -f "$tmp/gc.log.back"
+  PATH="$fake_bin:$PATH" HOME="$home" GC_LOG="$tmp/gc.log" GC_RUNNING="$tmp/running" GASCITY_PROC_DIR="$tmp/proc" \
+    TAXIWAY_GASCITY_STOP_TIMEOUT_SECONDS=0 TAXIWAY_CITY_DIR="$city" "$@" 2>&1
 }
 
 echo "=== gascity stop hook ==="
 touch "$tmp/running"
-if out="$(run_stop env)"; then
+if out="$(run_stop env bash "$STOP_SH")"; then
   calls="$(cat "$tmp/gc.log")"
   if [[ "$calls" == *"gc stop $city"* && "$calls" == *"gc supervisor stop --wait"* && "$calls" == *"pkill -u $(id -u) -f gc nudge poll"* && ! -f "$tmp/running" ]]; then
     _pass "stops the city, the supervisor and the nudge pollers"
@@ -73,23 +119,95 @@ else
   _fail "stops a running city" "$out"
 fi
 
-if out="$(run_stop env)" && [[ "$(cat "$tmp/gc.log")" != *"gc stop"* ]]; then
-  _pass "does not wait on a city whose supervisor is not running"
+if [[ "$(_gc_stops)" == 1 ]]; then
+  _pass "asks a city that stops only once"
 else
-  _fail "does not wait on a city whose supervisor is not running" "$out" "$(cat "$tmp/gc.log")"
+  _fail "asks a city that stops only once" "$(cat "$tmp/gc.log")"
+fi
+if [[ "$(cat "$tmp/gc.log")" == *"tmux kill-session -t =gascity"*"gc stop"* ]]; then
+  _pass "closes Taxiway's own session first"
+else
+  _fail "closes Taxiway's own session first" "$(cat "$tmp/gc.log")"
 fi
 
+if out="$(run_stop env bash "$STOP_SH")" && [[ "$(_gc_stops)" == 0 ]]; then
+  _pass "does not wait on a stopped city that left nothing"
+else
+  _fail "does not wait on a stopped city that left nothing" "$out" "$(cat "$tmp/gc.log")"
+fi
+
+# The supervisor has died: its agents and bead stores go on.
+_process 101 claude "$city/.gc/agents/mayor"
+_process 102 dolt / --config "$city/.beads/dolt.yaml"
+if out="$(run_stop env bash "$STOP_SH")" && [[ "$(_gc_stops)" == 1 && ! -e "$tmp/proc/101" ]]; then
+  _pass "stops a city whose supervisor is gone"
+else
+  _fail "stops a city whose supervisor is gone" "$out" "$(cat "$tmp/gc.log")"
+fi
+rm -rf "$tmp/proc/"1*
+
+_process 101 claude "$city/.gc/agents/mayor"
+if out="$(run_stop env GC_STOP_WORKS_ON=2 bash "$STOP_SH")" && [[ "$(_gc_stops)" == 2 ]]; then
+  _pass "asks a second time when gc stop fails"
+else
+  _fail "asks a second time when gc stop fails" "$out" "$(cat "$tmp/gc.log")"
+fi
+rm -rf "$tmp/proc/"1*
+
+_process 150 bd "$city (deleted)" db-proxy-child
+mv "$tmp/proc/150" "$tmp/bd"
+if out="$(run_stop env COMES_BACK="$tmp/bd" bash "$STOP_SH")" && [[ "$(_gc_stops)" == 1 && ! -e "$tmp/proc/150" ]]; then
+  _pass "sees a bead store that comes back after a first empty listing"
+else
+  _fail "sees a bead store that comes back after a first empty listing" "$out" "$(cat "$tmp/gc.log")"
+fi
+rm -rf "$tmp/proc/"1*
+
+# 101 is found by its directory, 102 by its arguments alone, which can hold a key.
+_process 101 claude "$tmp/work/repo (deleted)"
+_process 102 dolt / --key sk-made-up --config "$city/.beads/dolt.yaml"
+_process 201 "tmux: server" "$tmp/work"
+_process 202 bash "$tmp/work-other"
+if ! out="$(run_stop env GC_STOP_WORKS_ON=9 TAXIWAY_LAB=demo bash "$STOP_SH")" && [[ "$out" == *"101 claude"* && "$out" == *"102 dolt"* &&
+  "$out" != *"201 "* && "$out" != *"202 "* && "$out" == *"bead store is locked"* && "$out" == *"taxiway down demo; taxiway up demo"* ]]; then
+  _pass "fails and names what does not stop"
+else
+  _fail "fails and names what does not stop" "$out"
+fi
+if [[ "$out" != *"sk-made-up"* && "$out" != *"dolt.yaml"* ]]; then
+  _pass "shows no argument of a process"
+else
+  _fail "shows no argument of a process" "$out"
+fi
+rm -rf "$tmp/proc/"[0-9]*
+
+# In a Lima VM, the shell that launches the hook names the workspace in its arguments.
+cat > "$tmp/launch.sh" <<'EOF'
+mkdir -p "$GASCITY_PROC_DIR/$$"
+echo bash > "$GASCITY_PROC_DIR/$$/comm"
+ln -s / "$GASCITY_PROC_DIR/$$/cwd"
+printf 'bash\0-c\0env X=%s/repo bash stop.sh\0' "$TAXIWAY_WORK" > "$GASCITY_PROC_DIR/$$/cmdline"
+printf 'PPid:\t1\n' > "$GASCITY_PROC_DIR/$$/status"
+bash -c 'mkdir -p "$GASCITY_PROC_DIR/$$"; printf "PPid:\t%s\n" "$PPID" > "$GASCITY_PROC_DIR/$$/status"; exec bash "$1"' stop "$1"
+EOF
+if out="$(run_stop env TAXIWAY_WORK="$tmp/work" bash "$tmp/launch.sh" "$STOP_SH")" && [[ "$(_gc_stops)" == 0 ]]; then
+  _pass "does not count the shells that run it"
+else
+  _fail "does not count the shells that run it" "$out"
+fi
+rm -rf "$tmp/proc/"[0-9]*
+
 touch "$tmp/running"
-if out="$(run_stop env GC_SUPERVISOR_STICKY=1)"; then
+if out="$(run_stop env GC_SUPERVISOR_STICKY=1 bash "$STOP_SH")"; then
   _fail "fails when the supervisor does not stop" "$out"
-elif [[ "$out" == *"could not stop the running Gas City supervisor"* ]]; then
+elif [[ "$out" == *"could not stop the running Gas City supervisor"*"taxiway down"* ]]; then
   _pass "fails when the supervisor does not stop"
 else
   _fail "fails when the supervisor does not stop" "$out"
 fi
 rm -f "$tmp/running"
 
-if out="$(run_stop env TAXIWAY_EXECUTION_MODE=plan)" && [[ ! -s "$tmp/gc.log" ]]; then
+if out="$(run_stop env TAXIWAY_EXECUTION_MODE=plan bash "$STOP_SH")" && [[ ! -s "$tmp/gc.log" ]]; then
   _pass "plan mode changes nothing"
 else
   _fail "plan mode changes nothing" "$out" "$(cat "$tmp/gc.log")"

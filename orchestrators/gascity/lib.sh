@@ -62,9 +62,9 @@ gascity_ensure_city() {
 
 # gascity_stop_city stops the city, the machine-wide supervisor and the
 # deferred-nudge pollers, which outlive the city and keep its files open.
-# Without a running supervisor there is nothing to stop: `gc stop` would only
-# wait. A supervisor that survives one bounded retry is an error in both guest
-# kinds.
+# Without a running supervisor it only ends the pollers: agents and bead stores
+# outlive a supervisor that died, and gascity_finish_stop ends them. A supervisor
+# that survives one bounded retry is an error in both guest kinds.
 gascity_stop_city() {
     local stop_error=""
     if gc supervisor status >/dev/null 2>&1; then
@@ -82,6 +82,79 @@ gascity_stop_city() {
         fi
     fi
     pkill -u "$(id -u)" -f 'gc nudge poll' 2>/dev/null || true
+}
+
+# gascity_stop_pollers ends the nudge pollers and waits for them: they use the bead
+# store of the city.
+gascity_stop_pollers() {
+    local attempt
+    for ((attempt = 0; attempt < 10; attempt++)); do
+        pkill -u "$(id -u)" -f 'gc nudge poll' 2>/dev/null || true
+        pgrep -u "$(id -u)" -f 'gc nudge poll' >/dev/null 2>&1 || return 0
+        sleep 1
+    done
+}
+
+# gascity_work_processes prints the number and the name of the lab user's processes
+# whose directory is in the workspace, deleted or not, or which name it in their
+# arguments. These can hold the gateway key: never print them. Left out are tmux
+# servers, whose panes are listed, and the shells that run this script, which name the
+# workspace in a Lima VM.
+gascity_work_processes() {
+    local root="${GASCITY_PROC_DIR:-/proc}" work own=" " pid="$$" proc cwd name
+    work="$(dirname "$GASCITY_CITY_DIR")"
+    while [[ "$pid" =~ ^[0-9]+$ ]] && ((pid > 1)); do
+        own+="$pid "
+        pid="$(awk '/^PPid:/ {print $2}' "$root/$pid/status" 2>/dev/null)" || break
+    done
+    for proc in "$root"/[0-9]*; do
+        [[ -O "$proc" && "$own" != *" ${proc##*/} "* ]] || continue
+        cwd="$(readlink "$proc/cwd" 2>/dev/null)" || cwd=""
+        case "$cwd" in
+          "$work"|"$work (deleted)"|"$work"/*) ;;
+          *) tr '\0' '\n' 2>/dev/null <"$proc/cmdline" | grep -F -- "$work/" >/dev/null || continue ;;
+        esac
+        name="$(cat "$proc/comm" 2>/dev/null)" || continue
+        [[ "$name" == tmux* ]] || printf '%s %s\n' "${proc##*/}" "$name"
+    done
+}
+
+# gascity_wait_for_work_processes fails when processes still use the workspace after
+# the time limit. One empty listing is not enough: a bead store can come back a few
+# seconds after the city has stopped.
+gascity_wait_for_work_processes() {
+    local empty=0 deadline=$((SECONDS + ${TAXIWAY_GASCITY_STOP_TIMEOUT_SECONDS:-15}))
+    while true; do
+        if [[ -z "$(gascity_work_processes)" ]]; then
+            ((empty == 0)) || return 0
+            empty=1
+            sleep 5
+        else
+            empty=0
+            ((SECONDS < deadline)) || return 1
+            sleep 1
+        fi
+    done
+}
+
+# gascity_finish_stop runs after gascity_stop_city, before the workspace is deleted.
+# It stops what the city left behind, and fails with the names of what remains.
+gascity_finish_stop() {
+    local attempt stop_error=""
+    gascity_wait_for_work_processes && return 0
+    for attempt in 1 2; do
+        echo "Processes still use the workspace; stopping the city without its supervisor ($attempt/2)"
+        gascity_stop_pollers
+        if [[ -f "$GASCITY_CITY_DIR/city.toml" ]]; then
+            stop_error="$(cd "$GASCITY_CITY_DIR" && timeout 180 gc stop "$GASCITY_CITY_DIR" 2>&1 >/dev/null)" && stop_error=""
+        fi
+        gascity_stop_pollers
+        gascity_wait_for_work_processes && return 0
+    done
+    printf 'ERROR: processes still use %s, so nothing was deleted:\n%s\n' \
+        "$(dirname "$GASCITY_CITY_DIR")" "$(gascity_work_processes)" >&2
+    [[ -z "$stop_error" ]] || printf 'gc stop reported:\n%s\n' "$(tail -n 5 <<<"$stop_error")" >&2
+    return 1
 }
 
 # gascity_rig_path <name> prints the registered path of a rig, if any.

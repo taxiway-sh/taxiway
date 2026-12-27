@@ -241,10 +241,20 @@ resumes the city and opens the `gascity` session.
 
 ## Reset
 
-`taxiway reset` runs the adapter's `stop.sh`, which stops the city, the
-supervisor and the remaining `gc nudge poll` processes, before clearing
-`/lab/work`. If the supervisor does not stop after one bounded retry, reset
-fails without deleting anything.
+`taxiway reset` closes the `gascity` session, stops the city, the supervisor and
+the remaining `gc nudge poll` processes, then checks that no process still uses
+`/lab/work` before it clears it. An open `taxiway shell` is closed, and a
+recording ends. A city whose supervisor has died is stopped too.
+
+If something does not stop, reset names it and deletes nothing. A process of your
+own counts too, for example a shell that you opened in `/lab/work` in another way:
+end it, or restart the lab, then reset again.
+
+```bash
+taxiway down <lab>
+taxiway up <lab>
+taxiway reset <lab> --yes
+```
 
 ## Limitations
 
