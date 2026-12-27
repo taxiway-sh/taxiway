@@ -401,22 +401,21 @@ func (d *DockerDriver) removeSharedDirs(id string) error {
 }
 
 // normaliseDockerState maps Docker container state strings to the Driver
-// contract states (running | stopped | absent).
+// contract states.
 //
-//	"running"  → "running"
 //	"exited"   → "stopped"  (container ran and exited)
 //	"created"  → "stopped"  (container was created but never started;
 //	                         semantically equivalent to stopped for callers)
 //
-// All other present-container states map to stopped: paused, restarting,
-// removing and dead containers cannot currently execute lab commands.
+// The other states (running, paused, restarting, removing, dead) keep Docker's
+// name: a paused or restarting guest is not a stopped one.
 // Absence is determined by inspect's explicit not-found diagnostic.
 func normaliseDockerState(raw string) string {
 	switch raw {
-	case "running":
-		return "running"
-	default:
+	case "exited", "created":
 		return "stopped"
+	default:
+		return raw
 	}
 }
 
@@ -433,7 +432,11 @@ func (d *DockerDriver) Status(ctx context.Context, id string) (Status, error) {
 		return Status{}, inspectionError("docker inspect "+id, err)
 	}
 
-	state := normaliseDockerState(strings.TrimSpace(string(out)))
+	raw := strings.TrimSpace(string(out))
+	if raw == "" {
+		return Status{}, fmt.Errorf("docker inspect %s: no state reported", id)
+	}
+	state := normaliseDockerState(raw)
 
 	st := Status{Name: id, State: state, Driver: "docker"}
 	if raw, err := os.ReadFile(filepath.Join(d.idDir(id), "created_at")); err == nil {
