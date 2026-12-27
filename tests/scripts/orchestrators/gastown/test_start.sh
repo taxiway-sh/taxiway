@@ -341,6 +341,16 @@ _expect_kept() {
 
 _expect_kept "keeps the HQ when its services do not stop" "could not stop the Gas Town services" GT_DOWN_STATUS=1
 
+mv "$force_hq/.taxiway-hq-initialized" "$tmp/marker"
+if force_output="$(run_force env TAXIWAY_FORCE_CONFIRMED=true GT_DOWN_STATUS=1)"; then
+  _fail "keeps an HQ that has no marker" "$force_output"
+else
+  _pass "keeps an HQ that has no marker"
+fi
+_assert_contains "an HQ without marker: says how to stop everything" "$force_output" "taxiway down demo"
+_assert_not_contains "an HQ without marker: does not offer to start it" "$force_output" "--from start --force"
+mv "$tmp/marker" "$force_hq/.taxiway-hq-initialized"
+
 mkdir -p "$tmp/force-proc/7"
 echo claude > "$tmp/force-proc/7/comm"
 ln -s "$force_hq/demo_rig" "$tmp/force-proc/7/cwd"
@@ -367,9 +377,10 @@ if [[ ! -e "$force_hq/demo_rig" ]]; then
 else
   _fail "deletes the HQ with --yes" "$force_output"
 fi
-_assert_contains "says that an interruption cancels nothing" "$force_output" "Interrupting the command does not cancel this"
+_assert_contains "says that an interruption cancels nothing" "$force_output" "Interrupting the command may not cancel this"
 _assert_contains "creates the HQ again" "$(cat "$tmp/force-gt.log")" "gt install $force_hq --git"
 _assert_not_contains "does not start a crew on the missing rig" "$(cat "$tmp/force-gt.log")" "gt crew start"
+_assert_contains "says it again at the end" "${force_output##*tmux session}" "no crew was started"
 _assert_contains "says how to add the repository back" "$force_output" "taxiway workspace demo"
 
 : > "$tmp/force-gt.log"
@@ -384,6 +395,12 @@ _assert_contains "says that the repository is not a rig" "$force_output" "the re
 : > "$tmp/force-gt.log"
 force_output="$(run_force env TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false GT_RIG_LIST_STATUS=1)"
 _assert_contains "a failed list of the rigs does not hide the crew" "$(cat "$tmp/force-gt.log")" "gt crew start --rig demo_rig"
+
+rm -rf "$force_hq/mayor"
+: > "$tmp/force-gt.log"
+force_output="$(run_force env TAXIWAY_FORCE_CONFIRMED=true)"
+_assert_not_contains "an HQ that was never completed has no service to stop" "$(cat "$tmp/force-gt.log")" "gt down"
+_assert_contains "an HQ that was never completed is created again" "$(cat "$tmp/force-gt.log")" "gt install $force_hq --git"
 
 echo "=== gastown start logs daemon output when gt up fails ==="
 

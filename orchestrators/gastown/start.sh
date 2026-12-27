@@ -31,6 +31,7 @@ if ! taxiway_is_plan; then
 fi
 
 HQ_DIR="${TAXIWAY_HQ_DIR:-/lab/work/gt}"
+HQ_DIR="${HQ_DIR%/}"
 FORCE="$_TAXIWAY_COMMAND_FORCE"
 TAXIWAY_FORCE_CONFIRMED="$_TAXIWAY_COMMAND_FORCE_CONFIRMED"
 MARKER="$HQ_DIR/.taxiway-hq-initialized"
@@ -69,8 +70,6 @@ if taxiway_is_plan; then
     log "Configuring Gas Town for the Taxiway LiteLLM gateway"
     taxiway_plan_detail "model: $GASTOWN_MODEL"
     if [[ "$FORCE" == "true" ]]; then
-        log "Stopping the services of the Gas Town HQ when there is one"
-        log "Removing the Gas Town HQ at $HQ_DIR when there is one"
         if taxiway_can_inspect; then
             confirm_reinitialize
             if taxiway_reinitialize_refused "$HQ_DIR"; then
@@ -80,6 +79,8 @@ if taxiway_is_plan; then
             taxiway_plan_detail "an existing HQ is deleted only with --yes"
             [[ -z "${TAXIWAY_RIG_NAME:-}" ]] || taxiway_plan_detail "$PUSHED_WORK_NOTICE"
         fi
+        log "Stopping the services of the Gas Town HQ when there is one"
+        log "Removing the Gas Town HQ at $HQ_DIR when there is one"
     fi
     if taxiway_can_inspect && [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
         log "Gas Town HQ already initialized at $HQ_DIR"
@@ -350,7 +351,7 @@ wait_for_gastown_daemon_heartbeat() {
 # keep working in a deleted directory, and gt install refuses a port in use.
 stop_hq_before_deletion() {
     echo "Stopping the services of the existing HQ at $HQ_DIR, then deleting it."
-    echo "Interrupting the command does not cancel this: it may go on in the lab."
+    echo "Interrupting the command may not cancel this: it may go on in the lab, or stop halfway."
     tmux kill-session -t "=gastown" 2>/dev/null || true
     if ! gastown_stop_hq "$HQ_DIR"; then
         echo "ERROR: could not stop the Gas Town services" >&2
@@ -405,11 +406,13 @@ configure_litellm_town_settings
 cd "$HQ_DIR"
 rm -f "$HQ_DIR/.claude/settings.json"
 start_gastown
+rig_missing=false
 if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
     if [[ -d "$HQ_DIR/$TAXIWAY_RIG_NAME" ]] || gastown_rig_known; then
         gt crew start --rig "$TAXIWAY_RIG_NAME"
     else
         # A new HQ, for example after start --force: only workspace.sh adds the rig.
+        rig_missing=true
         {
             echo "WARN: the repository is not a rig of this HQ, so no crew was started. $PUSHED_WORK_NOTICE"
             print_add_repository
@@ -436,5 +439,9 @@ fi
 
 tmux new-session -d -s "$SESSION" -c "$start_dir" "${SHELL:-/bin/bash}" -l
 echo "tmux session '$SESSION' created (cwd: $start_dir)"
+if [[ "$rig_missing" == "true" ]]; then
+    printf '\nWARN: no crew was started, because the repository is not a rig of this HQ.\n' >&2
+    print_add_repository >&2
+fi
 
 lab_emit_event phase done

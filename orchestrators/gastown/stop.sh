@@ -16,6 +16,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 log() { printf '\n\033[1;34m[gastown-stop]\033[0m %s\n' "$*"; }
 
 HQ_DIR="${TAXIWAY_HQ_DIR:-/lab/work/gt}"
+HQ_DIR="${HQ_DIR%/}"
 
 log "Stopping Gas Town services when present"
 if taxiway_is_plan || [[ ! -d "$HQ_DIR" ]]; then

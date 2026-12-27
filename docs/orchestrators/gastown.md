@@ -108,8 +108,8 @@ to go on: restart the lab and try again, or start the services of the HQ again. 
 the new HQ cannot be created, run the command again: it removes what the failed
 creation left.
 
-Once confirmed, the deletion is not cancelled by Ctrl-C: the command may go on in
-the lab.
+Once confirmed, Ctrl-C may not cancel the deletion: the command may go on in the lab,
+or stop halfway.
 
 The new HQ has no rig. With a repository, add it back and start its crew:
 
