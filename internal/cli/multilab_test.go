@@ -396,6 +396,33 @@ func TestLabUp_NoPartialStateOnSidecarFailure(t *testing.T) {
 	require.False(t, exists, "lab should not appear after pre-create sidecar failure")
 }
 
+func TestLabUp_FailedRecreationKeepsPushedWorkAndRecordings(t *testing.T) {
+	stateDir := t.TempDir()
+	mock := driver.NewMockDriver(stateDir)
+	mock.FailWriteLabRef = true
+	absent := false
+	state := &RootState{
+		RepoDir: t.TempDir(),
+		Flags:   GlobalFlags{StateDir: stateDir},
+		Driver:  &namedTestDriver{MockDriver: mock, name: "docker", exists: &absent},
+	}
+	kept := []string{
+		filepath.Join(stateDir, "mylab", "git", "proj.git", "HEAD"),
+		filepath.Join(stateDir, "mylab", "recordings", "session.cast"),
+	}
+	for _, path := range kept {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("lab work\n"), 0o644))
+	}
+
+	err := labUp(context.Background(), state, config.LabRef{Lab: "mylab", Orch: "gastown", Driver: "docker"}, nil)
+
+	require.ErrorContains(t, err, "write lab ref")
+	for _, path := range kept {
+		require.FileExists(t, path)
+	}
+}
+
 // TestLabUp_NoRollbackWhenSidecarAlreadyPresent: si le sidecar existe déjà
 // (ex: re-création crash-restart), ne pas rollback.
 func TestLabUp_NoRollbackWhenSidecarAlreadyPresent(t *testing.T) {

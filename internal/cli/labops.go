@@ -565,14 +565,33 @@ func execScriptToWithRefMode(ctx context.Context, state *RootState, ref config.L
 	}
 
 	res, err := d.Exec(ctx, id, req)
-	if err != nil {
-		return err
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("script exited with code %d", res.ExitCode)
 	}
-	if res.ExitCode != 0 {
-		return fmt.Errorf("script exited with code %d", res.ExitCode)
+	if err != nil {
+		if running, runErr := d.Running(ctx, id); runErr == nil && !running {
+			return fmt.Errorf("%w; lab %q is not running; start it with: taxiway up %s", err, ref.Lab, ref.Lab)
+		}
+		return err
 	}
 	if !state.Flags.DryRun {
 		return versions.persist(stateDir, id)
+	}
+	return nil
+}
+
+// clearStoppedLabMarkers removes the create and start markers of a lab that is
+// about to be started or created. Its agent sessions ended with it, and an
+// interruption can leave it running without its setup: the next try must finish
+// both phases.
+func clearStoppedLabMarkers(state *RootState, stateDir, id string) error {
+	if state.Flags.DryRun {
+		return nil
+	}
+	for _, phase := range []phases.Phase{phases.PhaseCreate, phases.PhaseStart} {
+		if err := phases.Clear(stateDir, id, phase); err != nil {
+			return fmt.Errorf("clear %s marker of stopped lab: %w", phase, err)
+		}
 	}
 	return nil
 }
@@ -594,8 +613,17 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		d = resolved
 	}
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	gitDir := filepath.Join(stateDir, ref.Lab, "git")
-	recordingsDir := filepath.Join(stateDir, ref.Lab, "recordings")
+	labDir := filepath.Join(stateDir, ref.Lab)
+	gitDir := filepath.Join(labDir, "git")
+	recordingsDir := filepath.Join(labDir, "recordings")
+	// A lab whose container or VM was removed outside Taxiway still has its
+	// pushed work and recordings here: roll back only a directory made below.
+	_, statErr := os.Stat(labDir)
+	rollback := func() {
+		if os.IsNotExist(statErr) {
+			_ = os.RemoveAll(labDir)
+		}
+	}
 
 	exists, err := d.Exists(ctx, id)
 	if err != nil {
@@ -634,29 +662,34 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		if err != nil {
 			return err
 		}
+		// Running is the runtime's state, not proof that the lab is ready: an
+		// interrupted creation leaves a running container or VM. Start finishes
+		// it before the create phase can complete.
 		if running {
-			if d.Name() == "lima" {
-				// Running is the hypervisor state, not proof of SSH/provisioning readiness.
-				// Revalidate partial startup before allowing the create phase to complete.
-				return d.Start(ctx, id)
+			fmt.Fprintf(logW, "Lab %q is already running — checking its setup\n", ref.Lab)
+		} else {
+			fmt.Fprintf(logW, "Lab %q exists — starting\n", ref.Lab)
+			if err := clearStoppedLabMarkers(state, stateDir, id); err != nil {
+				return err
 			}
-			fmt.Fprintf(logW, "Lab %q is already running\n", ref.Lab)
-			return nil
 		}
-		fmt.Fprintf(logW, "Lab %q exists — starting\n", ref.Lab)
 		return d.Start(ctx, id)
 	}
 
 	fmt.Fprintf(logW, "Creating lab %q\n", ref.Lab)
+	// The markers may belong to a container or VM removed outside Taxiway.
+	if err := clearStoppedLabMarkers(state, stateDir, id); err != nil {
+		return err
+	}
 
 	if !state.Flags.DryRun {
 		ref.Driver = d.Name()
 		if err := d.WriteLabRef(ctx, id, ref); err != nil {
-			_ = os.RemoveAll(filepath.Join(stateDir, ref.Lab))
+			rollback()
 			return fmt.Errorf("labUp: write lab ref for %s: %w", id, err)
 		}
 		if err := config.EnsureCreatedAt(stateDir, id); err != nil {
-			_ = os.RemoveAll(filepath.Join(stateDir, ref.Lab))
+			rollback()
 			return fmt.Errorf("labUp: write created_at for %s: %w", id, err)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -86,4 +87,83 @@ func TestMultiSink(t *testing.T) {
 	require.NoError(t, multi.Handle(ctx, ev))
 	require.Len(t, c1.Events, 1)
 	require.Len(t, c2.Events, 1)
+}
+
+func TestSplitOutputReadsPastLongLines(t *testing.T) {
+	long := strings.Repeat("x", 200*1024)
+	input := "before\r\n" + long + "\n\n" +
+		`LAB_AGENT_EVENT {"type":"log","msg":"` + long + `"}` + "\n" +
+		"last line without a newline"
+	r := strings.NewReader(input)
+	var out strings.Builder
+	sink := &CollectorSink{}
+
+	SplitOutput(context.Background(), r, &out, sink, "stdout")
+
+	require.Zero(t, r.Len(), "the output must be read to its end")
+	// Not require.Equal: a failure would print the long lines.
+	require.True(t, out.String() == "before\n"+long+"\n\nlast line without a newline\n", "every other line is forwarded whole and in order")
+	require.Len(t, sink.Events, 1)
+	require.True(t, sink.Events[0].Fields["msg"] == long, "the long event is kept whole")
+	require.Equal(t, "stdout", sink.Events[0].Source)
+}
+
+func TestSplitOutputPassesOversizedLinesInParts(t *testing.T) {
+	filler := strings.Repeat("x", 3*maxLineSize)
+	event := `LAB_AGENT_EVENT {"type":"log","msg":"next"}`
+	// The event text inside the first line starts exactly at a part's edge.
+	inside := filler[:maxLineSize] + event
+	oversizedEvent := `LAB_AGENT_EVENT {"type":"log","msg":"` + filler + `"}`
+	r := strings.NewReader(inside + "\n" + oversizedEvent + "\n" + event + "\n" + filler)
+	out := &partsWriter{}
+	sink := &CollectorSink{}
+
+	SplitOutput(context.Background(), r, out, sink, "stdout")
+
+	require.Zero(t, r.Len(), "the output must be read to its end")
+	// Not require.Equal: a failure would print the long lines.
+	require.True(t, out.text.String() == inside+"\n"+oversizedEvent+"\n"+filler+"\n", "oversized lines are forwarded unchanged")
+	require.LessOrEqual(t, out.largest, maxLineSize+1, "an oversized line is never held whole")
+	require.Len(t, sink.Events, 1, "only the line within the limit is an event")
+	require.Equal(t, "next", sink.Events[0].Fields["msg"])
+}
+
+func TestSplitOutputEventSizeLimit(t *testing.T) {
+	eventOfSize := func(size int) string {
+		start, end := `LAB_AGENT_EVENT {"type":"log","msg":"`, `"}`
+		return start + strings.Repeat("x", size-len(start)-len(end)) + end
+	}
+	for name, tc := range map[string]struct {
+		size   int
+		events int
+	}{
+		"largest event":     {maxLineSize - 1, 1},
+		"one byte too long": {maxLineSize, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			line := eventOfSize(tc.size) + "\n"
+			var out strings.Builder
+			sink := &CollectorSink{}
+
+			SplitOutput(context.Background(), strings.NewReader(line), &out, sink, "stdout")
+
+			require.Len(t, sink.Events, tc.events)
+			if tc.events == 0 {
+				require.True(t, out.String() == line, "the line is forwarded as normal output")
+			} else {
+				require.Zero(t, out.Len())
+			}
+		})
+	}
+}
+
+// partsWriter records what it receives and the size of the largest write.
+type partsWriter struct {
+	text    strings.Builder
+	largest int
+}
+
+func (w *partsWriter) Write(p []byte) (int, error) {
+	w.largest = max(w.largest, len(p))
+	return w.text.Write(p)
 }

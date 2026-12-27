@@ -58,6 +58,8 @@ type e2eOrchestratorExpectations struct {
 	// resetStopLabel is the step the adapter's stop.sh hook plans before reset
 	// clears the workspace; empty when the adapter has no stop hook.
 	resetStopLabel string
+	// assertServicesRunning observes, before reset, what assertServicesStopped looks for.
+	assertServicesRunning func(*testing.T, *RootState, string)
 	// assertServicesStopped observes that reset stopped the adapter's services.
 	assertServicesStopped func(*testing.T, *RootState, string)
 }
@@ -77,12 +79,18 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceAssertion: "assert:workspace-cloned", workspace: e2ePlainFixtureWorkspace,
 			workspaceTrustedBeforeStart: true,
 			assertSessions:              assertE2EClaudeCodeSession,
+			resetStopLabel:              "Stopping the Claude Code session and background sessions when present",
+			assertServicesRunning:       assertE2EProcessInWorkspace,
+			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}
 	case "codex":
 		return e2eOrchestratorExpectations{
 			model: e2ePrincipalModel(t, orch), recordInput: "/status",
 			workspaceAssertion: "assert:workspace-cloned", workspace: e2ePlainFixtureWorkspace,
 			workspaceTrustedBeforeStart: true,
+			resetStopLabel:              "Stopping the Codex session and background server when present",
+			assertServicesRunning:       assertE2ECodexServerRunning,
+			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}
 	case "gastown":
 		return e2eOrchestratorExpectations{
@@ -329,13 +337,6 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	runE2EInvalidModelSelections(t, root, tb, state, id, lab, orch)
 	dryRunLabels := e2eSemanticDryRunLabels(orch)
 
-	runE2EStep(t, "taxiway:init", func(t *testing.T) {
-		ensureE2ERuntimeInitialized(t, root, tb)
-		runE2EAssert(t, "assert:runtime-initialized", func(t *testing.T) {
-			assertE2EObservabilityRunning(t, state)
-		})
-	})
-
 	runE2EStep(t, fmt.Sprintf("taxiway:create[--type=%s,--dry-run]", orch), func(t *testing.T) {
 		existedBefore, err := state.Driver.Exists(context.Background(), id)
 		require.NoError(t, err)
@@ -454,6 +455,45 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 	})
 
+	// Exercise late observability startup with the real gateway created above.
+	// No fixture edits its keys or Compose configuration.
+	ref := config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()}
+	runE2EStep(t, e2eCommandStepAt("after-gateway", "init"), func(t *testing.T) {
+		generation := func() []byte {
+			out, err := exec.Command("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", e2eLabLiteLLMContainer(state, ref)).CombinedOutput()
+			require.NoError(t, err, string(out))
+			return out
+		}
+		before := generation()
+		output := runE2ECommand(t, root, tb, "init")
+		runE2ECommand(t, root, tb, "status")
+		runE2EAssert(t, "assert:untraced-gateway-warning", func(t *testing.T) {
+			require.Contains(t, output, fmt.Sprintf("lab %q gateway is not configured to send Langfuse traces", lab))
+			require.Contains(t, output, "taxiway --state-dir "+shellQuote(state.Flags.StateDir)+" gateway -- '"+lab+"'")
+		})
+		runE2EAssert(t, "assert:runtime-initialized", func(t *testing.T) {
+			assertE2EObservabilityRunning(t, state)
+		})
+		runE2EAssert(t, "assert:gateway-runtime-preserved", func(t *testing.T) {
+			assertE2EGatewayRuntimeRunning(t, state, lab, orch)
+			require.Equal(t, before, generation(), "init must neither replace nor restart the gateway")
+			values, err := readLabGatewayEnv(stateDir, ref)
+			require.NoError(t, err)
+			require.Empty(t, values[labLangfuseProjectPublicKeyEnv], "startup must not silently reconcile the gateway")
+		})
+	})
+
+	runE2EStep(t, "taxiway:gateway[enable-tracing]", func(t *testing.T) {
+		runE2ECommand(t, root, tb, "gateway", lab)
+		runE2EAssert(t, "assert:tracing-configured", func(t *testing.T) {
+			values, err := readLabGatewayEnv(stateDir, ref)
+			require.NoError(t, err)
+			require.NotEmpty(t, values[labLangfuseProjectPublicKeyEnv])
+			require.NotEmpty(t, values[labLangfuseProjectSecretKeyEnv])
+			assertE2EGatewayRuntimeRunning(t, state, lab, orch)
+		})
+	})
+
 	runE2EScriptDryRunStep(t, "taxiway:workspace[--dry-run]", root, tb, state, stateDir, id, false, dryRunLabels.Workspace, "workspace", lab)
 	runE2EStep(t, "taxiway:workspace", func(t *testing.T) {
 		runE2ECommand(t, root, tb, "workspace", lab)
@@ -470,6 +510,21 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		}
 		runE2EAssert(t, "assert:workspace-mirror-trusted", func(t *testing.T) {
 			assertE2EWorkspaceMirrorTrusted(t, state, id)
+		})
+	})
+
+	// Before start, so that the refresh meets no work of an agent.
+	runE2EStep(t, "fixture:leave-a-hook-in-the-mirror-and-refresh", func(t *testing.T) {
+		hostMarker, labMarker := refreshE2EMirrorWithHook(t, state, id)
+		runE2EAssert(t, "assert:only-the-lab-runs-the-mirror's-hook", func(t *testing.T) {
+			require.NoFileExists(t, hostMarker)
+			require.True(t, labMarker, "the lab's own Git must have run the hook")
+		})
+	})
+	runE2EStep(t, "fixture:push-a-branch-to-the-mirror", func(t *testing.T) {
+		pushE2EMirrorBranch(t, state, id, "taxiway-e2e-result")
+		runE2EAssert(t, "assert:host-can-fetch-what-the-lab-pushed", func(t *testing.T) {
+			assertE2EMirrorBranchReadable(t, state, id, "taxiway-e2e-result")
 		})
 	})
 
@@ -524,7 +579,11 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	})
 
 	runE2EStep(t, "taxiway:observe[up]", func(t *testing.T) {
-		runE2ECommand(t, root, tb, "observe", "up")
+		output := runE2ECommand(t, root, tb, "observe", "up")
+		runE2EAssert(t, "assert:configured-gateway-needs-no-warning", func(t *testing.T) {
+			require.NotContains(t, output, "gateway is not configured to send Langfuse traces")
+			require.NotContains(t, output, "could not check")
+		})
 		runE2EAssert(t, "assert:observability-started", func(t *testing.T) {
 			assertE2EObservabilityRunning(t, state)
 			assertE2EGatewayRuntimeRunning(t, state, lab, orch)
@@ -592,12 +651,52 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2EStep(t, "fixture:resume-owned-agent-after-down-preview", func(t *testing.T) { downResume(t) })
 	}
 
+	scenarioT := t
+	var restoreRemovedPeerRoute func()
+	runE2EStep(t, "fixture:remove-owned-peer-network-before-down", func(t *testing.T) {
+		proxy := state.proxyRuntime()
+		network := proxy.ComposeProject + "-removed-peer"
+		routeID := "lab:" + lab + "-removed-peer"
+		out, err := exec.Command("docker", "network", "create", network).CombinedOutput()
+		require.NoError(t, err, string(out))
+		restored := false
+		restoreRemovedPeerRoute = func() {
+			if restored {
+				return
+			}
+			_, err := removeProxyRoute(proxy.StateDir, routeID)
+			require.NoError(scenarioT, err)
+			if e2eDockerNetworkExists(scenarioT, network) {
+				out, err := exec.Command("docker", "network", "rm", network).CombinedOutput()
+				require.NoError(scenarioT, err, string(out))
+			}
+			// Set last, so that the cleanup retries a restore that failed.
+			restored = true
+		}
+		scenarioT.Cleanup(restoreRemovedPeerRoute)
+		_, err = upsertProxyRoute(proxy.StateDir, proxyRoute{
+			ID: routeID, Kind: "lab", Host: lab + "-removed-peer.litellm.localhost",
+			Upstream: "removed-peer:4000", Network: network,
+		})
+		require.NoError(t, err)
+		out, err = exec.Command("docker", "network", "rm", network).CombinedOutput()
+		require.NoError(t, err, string(out))
+		// Down must reconnect this route, which comes after the missing one.
+		out, err = exec.Command("docker", "network", "disconnect", state.observabilityRuntime().DockerNetwork(), proxy.Container).CombinedOutput()
+		require.NoError(t, err, string(out))
+	})
+
 	runE2EStep(t, "taxiway:down", func(t *testing.T) {
 		runE2ECommand(t, root, tb, "down", lab)
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "stopped", "started")
 		})
+		runE2EAssert(t, "assert:observability-preserved-with-missing-peer-network", func(t *testing.T) {
+			assertE2EObservabilityRunning(t, state)
+			require.True(t, waitForLangfuseViaProxy(state.proxyRuntime(), 30*time.Second), "proxy must still serve the unaffected observability route")
+		})
 	})
+	runE2EStep(t, "fixture:restore-owned-peer-route", func(t *testing.T) { restoreRemovedPeerRoute() })
 
 	runE2EStep(t, e2eCommandStepAt("after-down", "up", "--type="+orch, "--skip-auth-check", "--dry-run"), func(t *testing.T) {
 		runningBefore, err := state.Driver.Running(context.Background(), id)
@@ -662,6 +761,40 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	})
 
 	runE2ERecordScenario(t, root, tb, state, lab, orch)
+
+	restartSidecar := e2eLabLiteLLMContainer(state, config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()})
+	downLabAndGateway := func(t *testing.T) {
+		runE2ECommand(t, root, tb, "down", lab)
+		runE2EAssert(t, "assert:gateway-stopped-with-lab", func(t *testing.T) {
+			require.NotEqual(t, "running", e2eDockerContainerState(t, restartSidecar))
+		})
+	}
+	assertGatewayRestarted := func(t *testing.T) {
+		require.Equal(t, "running", e2eDockerContainerState(t, restartSidecar))
+	}
+	assertLabRestarted := func(t *testing.T) {
+		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
+			assertE2EList(t, root, tb, lab, orch, "running", "started")
+		})
+		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) {
+			assertE2EShellCheck(t, root, tb, lab, orch)
+		})
+	}
+	runE2EStep(t, "taxiway:down@before-create", downLabAndGateway)
+	runE2EStep(t, "taxiway:create[stopped-lab]", func(t *testing.T) {
+		runE2ECommand(t, root, tb, "create", lab, "--type", orch)
+		runE2EAssert(t, "assert:gateway-restarted-with-lab", assertGatewayRestarted)
+	})
+	runE2EStep(t, "taxiway:start@after-create", func(t *testing.T) {
+		runE2ECommand(t, root, tb, "start", lab)
+		assertLabRestarted(t)
+	})
+	runE2EStep(t, "taxiway:down@before-up-from-start", downLabAndGateway)
+	runE2EStep(t, "taxiway:up[--from=start,stopped-lab]", func(t *testing.T) {
+		runE2ECommand(t, root, tb, "up", lab, "--from", "start")
+		runE2EAssert(t, "assert:gateway-restarted-with-lab", assertGatewayRestarted)
+		assertLabRestarted(t)
+	})
 
 	runE2EStep(t, "taxiway:reset[confirmation-required]", func(t *testing.T) {
 		before, err := os.ReadDir(phases.Dir(stateDir, id))
@@ -745,6 +878,11 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2EStep(t, "fixture:resume-owned-agent-after-rm-preview", func(t *testing.T) { rmResume(t) })
 	}
 	runE2EStep(t, "taxiway:reset[--yes]", func(t *testing.T) {
+		if expectations.assertServicesRunning != nil {
+			runE2EAssert(t, "assert:orchestrator-services-running", func(t *testing.T) {
+				expectations.assertServicesRunning(t, state, id)
+			})
+		}
 		runE2ECommand(t, root, tb, "reset", "--yes", lab)
 		_, err := os.Stat(phases.Dir(stateDir, id))
 		require.True(t, os.IsNotExist(err), "successful reset clears lifecycle markers")
@@ -1524,6 +1662,94 @@ func assertE2EFixtureWorkspace(t *testing.T, state *RootState, id, orch string) 
 	require.Equal(t, 0, res.ExitCode, "fixture workspace must be provisioned at %s\nstdout:\n%s\nstderr:\n%s", workspace.description, stdout.String(), stderr.String())
 }
 
+func e2eWorkspaceRef(t *testing.T, state *RootState, id string) config.LabRef {
+	t.Helper()
+	ref, ok, err := state.Driver.ReadLabRef(context.Background(), id)
+	require.NoError(t, err)
+	require.True(t, ok, "lab ref must exist for %s", id)
+	require.NotNil(t, ref.Workspace)
+	return ref
+}
+
+// runE2EMirrorScript runs a script in the lab, with the mirror as $1.
+func runE2EMirrorScript(t *testing.T, state *RootState, id, script string, args ...string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	argv := append([]string{"bash", "-ec", script, "bash", workspaceBareRepoPath(e2eWorkspaceRef(t, state, id))}, args...)
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: argv, Stdout: &stdout, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, stderr.String())
+	return strings.TrimSpace(stdout.String())
+}
+
+// refreshE2EMirrorWithHook leaves a harmless hook in the mirror, as a lab can,
+// then refreshes the workspace repository. The hook writes one marker where the
+// host would, and another where the lab does; it returns the first one's path and
+// whether the second exists.
+func refreshE2EMirrorWithHook(t *testing.T, state *RootState, id string) (hostMarker string, labMarker bool) {
+	t.Helper()
+	const marker = "/tmp/taxiway-e2e-mirror-hook"
+	hostDir := t.TempDir() // Does not exist in the lab.
+	t.Cleanup(func() {
+		runE2EMirrorScript(t, state, id, `rm -f "$1/hooks/reference-transaction" "$2"; git --git-dir="$1" update-ref -d refs/heads/taxiway-e2e-gone`, marker)
+	})
+	// The refresh deletes this branch, so it changes at least one ref.
+	runE2EMirrorScript(t, state, id, `git --git-dir="$1" update-ref refs/heads/taxiway-e2e-gone HEAD
+mkdir -p "$1/hooks"
+printf '#!/bin/sh\ntouch %s\n[ ! -d "%s" ] || touch "%s/marker"\n' "$2" "$3" "$3" > "$1/hooks/reference-transaction"
+chmod +x "$1/hooks/reference-transaction"`, marker, hostDir)
+	ref := e2eWorkspaceRef(t, state, id)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	require.NoError(t, prepareWorkspaceRepository(ctx, state, &ref))
+	seen := runE2EMirrorScript(t, state, id, `if [ -e "$2" ]; then echo yes; else echo no; fi`, marker)
+	return filepath.Join(hostDir, "marker"), seen == "yes"
+}
+
+func pushE2EMirrorBranch(t *testing.T, state *RootState, id, branch string) {
+	t.Helper()
+	t.Cleanup(func() {
+		runE2EMirrorScript(t, state, id, `git --git-dir="$1" update-ref -d "refs/heads/$2"`, branch)
+	})
+	runE2EMirrorScript(t, state, id, `clone="$(mktemp -d)"; trap 'rm -rf "$clone"' EXIT
+git clone --quiet "file://$1" "$clone"
+git -C "$clone" -c user.name=e2e -c user.email=e2e@example.invalid commit --quiet --allow-empty -m "$2"
+git -C "$clone" push --quiet origin "HEAD:refs/heads/$2"`, branch)
+}
+
+// assertE2EMirrorBranchReadable reads the lab's push as the documentation says:
+// from a bundle that Git in the lab writes out.
+func assertE2EMirrorBranchReadable(t *testing.T, state *RootState, id, branch string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "lab.bundle")
+	bundle, err := os.Create(path)
+	require.NoError(t, err)
+	defer bundle.Close()
+	var stderr bytes.Buffer
+	res, err := state.Driver.Exec(context.Background(), id, driver.ExecRequest{
+		Workdir: "/lab",
+		Argv:    []string{"git", "--git-dir=" + workspaceBareRepoPath(e2eWorkspaceRef(t, state, id)), "bundle", "create", "-", "--all"},
+		Stdout:  bundle,
+		Stderr:  &stderr,
+	})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "make a bundle in the lab: %s", stderr.String())
+	results := filepath.Join(t.TempDir(), "results")
+	var subject string
+	for _, args := range [][]string{
+		{"init", "--quiet", results},
+		{"-C", results, "fetch", "--quiet", "--no-tags", path, "+refs/heads/*:refs/remotes/lab/*"},
+		{"-C", results, "log", "-1", "--format=%s", "refs/remotes/lab/" + branch},
+	} {
+		out, err := exec.Command("git", args...).CombinedOutput()
+		require.NoError(t, err, "git %v: %s", args, out)
+		subject = strings.TrimSpace(string(out))
+	}
+	require.Equal(t, branch, subject)
+}
+
 func assertE2EWorkspaceMirrorTrusted(t *testing.T, state *RootState, id string) {
 	t.Helper()
 	ref, ok, err := state.Driver.ReadLabRef(context.Background(), id)
@@ -1724,27 +1950,48 @@ def native_agent_running():
         except (OSError, UnicodeError):
             pass
     return None
+def compact(text):
+    # The agents wrap a long prompt themselves, so compare without white space.
+    return ''.join(text.split())
+def wait_for_text(text, inside, failure):
+    # A submitted prompt stays on the screen, above the sign of the empty box.
+    # Look at the visible screen only: older signs in the history are no input box.
+    started = time.monotonic()
+    while True:
+        capture = run('capture-pane', '-p', '-J', '-t', session)
+        _, sign, box = capture.rpartition('›' if session == 'codex' else '❯')
+        if sign and (compact(text) in compact(box)) == inside:
+            return time.monotonic() - started
+        if time.monotonic() - started > 20:
+            print(capture[-2400:], file=sys.stderr)
+            raise RuntimeError(failure if sign else 'prompt perhaps not submitted: no input box on the screen')
+        time.sleep(.1)
 def submit(request_nonce):
+    text = 'Reply only with the SHA256 hex digest of this nonce: ' + request_nonce
     if native:
         # Use the orchestrator's documented messaging API (gt nudge, gc session
         # submit). Idle was verified above, so delivery is immediate.
         env = dict(os.environ, PATH=str(pathlib.Path.home() / '.local/bin') + ':' + os.environ['PATH'])
-        subprocess.check_output(native[1:] + ['Reply only with the SHA256 hex digest of this nonce: ' + request_nonce],
-                                cwd=native[0], env=env, text=True, timeout=35)
+        subprocess.check_output(native[1:] + [text], cwd=native[0], env=env, text=True, timeout=35)
         return
-    if session != 'codex':
-        # Match Gastown v1.2.1's native SendKeys protocol: literal input and
-        # its documented 100ms debounce prevent a missed Enter after handoff.
-        run('send-keys', '-t', session, '-l', 'Reply only with the SHA256 hex digest of this nonce: ' + request_nonce)
-        time.sleep(.1)
-        run('send-keys', '-t', session, 'Enter')
-        return
-    run('set-buffer', '-b', request_nonce, 'Reply only with the SHA256 hex digest of this nonce: ' + request_nonce)
-    try:
-        run('paste-buffer', '-p', '-b', request_nonce, '-t', session)
-    finally:
-        run('delete-buffer', '-b', request_nonce)
+    if session == 'codex':
+        run('set-buffer', '-b', request_nonce, text)
+        try:
+            run('paste-buffer', '-p', '-b', request_nonce, '-t', session)
+        finally:
+            run('delete-buffer', '-b', request_nonce)
+    else:
+        run('send-keys', '-t', session, '-l', text)
+    # An agent that still starts can read the text and Enter together, and then
+    # takes Enter for a new line. So press it once the agent shows the text.
+    shown = wait_for_text(text, True, 'prompt not submitted: its text did not appear in the input box; '
+                                      'Enter was not pressed')
+    print('prompt visible %.1f s after typing' % shown)
+    # A margin: the agent can show the text just before it is ready for Enter.
+    time.sleep(.3)
     run('send-keys', '-t', session, 'Enter')
+    # Never press Enter again: a user would meet the same lost prompt.
+    wait_for_text(text, False, 'prompt not submitted: its text is still in the input box after one Enter')
 while True:
     pane = run('display-message', '-p', '-t', session, '#{pane_dead}|#{pane_current_command}')
     assert pane.split('|')[0] == '0', 'interactive agent exited before request'
@@ -1770,7 +2017,7 @@ while time.monotonic() < deadline:
     time.sleep(.5)
 else:
     # Fixture-only captures: bounded, no environment or credential files.
-    print(capture[-2400:], file=sys.stderr)
+    print(run('capture-pane', '-p', '-J', '-S', '-100', '-t', session)[-2400:], file=sys.stderr)
     raise RuntimeError('no completed interactive response; inspect startup/dialog or gateway errors')
 if session == 'codex':
     # A live pane and gateway are insufficient: the controlled upstream rejects
@@ -2363,6 +2610,41 @@ while True:
     assert time.monotonic() < deadline, 'the init left orphan zombies: %s' % orphans
     time.sleep(0.5)
 `)
+}
+
+// Without it, a client that ended before reset would pass for one that reset stopped.
+func assertE2EProcessInWorkspace(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c",
+		`for p in /proc/[0-9]*; do case "$(readlink "$p/cwd" 2>/dev/null)" in "/lab/work"*"(deleted)") ;; "/lab/work"*) exit 0 ;; esac; done; exit 1`}, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "no process works in /lab/work before reset: %s", stderr.String())
+}
+
+// The client alone would hide that reset had no background server to stop.
+func assertE2ECodexServerRunning(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	assertE2EProcessInWorkspace(t, state, id)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"pgrep", "-f", "[c]odex app-server.*managed-daemon"}})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "the Codex background server does not run before reset")
+}
+
+// The native client worked in /lab/work, which reset cleared.
+func assertE2ENoProcessInDeletedDirectory(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c",
+		`for p in /proc/[0-9]*; do d="$(readlink "$p/cwd" 2>/dev/null)" || continue; case "$d" in "/lab/work"*"(deleted)") echo "${p#/proc/} $d"; found=1 ;; esac; done; [ -z "${found:-}" ]`}, Stdout: &stdout, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "processes still running in a deleted directory after reset: %s%s", stdout.String(), stderr.String())
 }
 
 // After reset, the stop hook left no Gas City supervisor or deferred-nudge
