@@ -71,13 +71,28 @@ case "$1 ${2:-}" in
     ;;
   "rig list")
     touch "$GC_RIGS"
+    # Like the real command, list the city itself first, by its name.
     python3 - "$GC_RIGS" <<'PY'
-import json, sys
-rigs = [dict(zip(("name", "path"), line.strip().split("|"))) for line in open(sys.argv[1]) if line.strip()]
+import json, os, re, sys
+name = re.search(r'^name = "(.*)"$', open("city.toml").read(), re.M)
+rigs = [{"name": name.group(1) if name else os.path.basename(os.getcwd()), "path": os.getcwd(), "hq": True}]
+rigs += [dict(zip(("name", "path"), line.strip().split("|"))) for line in open(sys.argv[1]) if line.strip()]
 print(json.dumps({"ok": True, "rigs": rigs}))
 PY
     ;;
   "rig add")
+    # Two refusals of the real command: $GC_HQ_NAMES holds the names whose prefix is
+    # the city's, $GC_USED_PREFIX a prefix that another rig has.
+    if [[ "$#" -eq 5 && " ${GC_HQ_NAMES:-} " == *" $5 "* ]]; then
+      echo "gc rig add: rig \"$5\": prefix \"gc\" collides with HQ. Use --prefix to specify a different prefix." >&2
+      exit 1
+    fi
+    if [[ -n "${GC_USED_PREFIX:-}" && ( "$#" -eq 5 || "${7:-}" == "$GC_USED_PREFIX" ) ]]; then
+      echo "gc rig add: rig \"$5\": prefix \"$GC_USED_PREFIX\" collides with other. Use --prefix to specify a different prefix." >&2
+      exit 1
+    fi
+    echo "fake: rig added"
+    echo "fake: warning" >&2
     printf '%s|%s\n' "$5" "$3" >> "$GC_RIGS"
     ;;
 esac
@@ -181,6 +196,69 @@ _assert_contains "reuses the existing city" "$out" "Gas City city already initia
 _assert_contains "reuses the registered rig" "$out" "Rig 'demo-repo' already registered"
 _assert_not_contains "does not re-run gc init" "$gc_calls" "gc init"
 _assert_not_contains "does not re-add the rig" "$gc_calls" "rig add"
+
+echo ""
+echo "=== gascity workspace rig prefix ==="
+add_rig() { # add_rig <repository> <variables...>
+  local name="$1"
+  shift
+  : > "$tmp/gc.log"
+  status=0
+  out="$(run_workspace env TAXIWAY_REPO_URL="https://github.com/example/$name.git" \
+    TAXIWAY_WORKSPACE_DIR="$tmp/work/$name" "$@")" || status=$?
+  adds="$(grep -c 'rig add' "$tmp/gc.log" || true)"
+}
+add_rig plain-app
+_assert_contains "a name without collision is added once, without a prefix" \
+  "$status $adds $(tail -n 1 "$tmp/gc.log")" "0 1 cwd=$tmp/work/gc gc rig add $tmp/work/plain-app --name plain-app"
+_assert_not_contains "and gets no prefix from Taxiway" "$(cat "$tmp/gc.log")" "--prefix"
+_assert_contains "shows Gas City's output" "$out" "fake: rig added"
+_assert_contains "shows Gas City's warnings" "$out" "fake: warning"
+
+add_rig go-cli GC_HQ_NAMES=go-cli
+_assert_contains "a name that gives the city's prefix gets another one" \
+  "$status $adds $(tail -n 1 "$tmp/gc.log")" "0 2 cwd=$tmp/work/gc gc rig add $tmp/work/go-cli --name go-cli --prefix gocli"
+_assert_contains "says which prefix it uses" "$out" "using 'gocli' for its tasks"
+_assert_not_contains "does not show the refusal that it handled" "$out" "collides with HQ"
+add_rig go-cli GC_HQ_NAMES=go-cli
+_assert_contains "a second run keeps the rig" "$status $adds $out" "0 0 "
+_assert_contains "a second run says so" "$out" "Rig 'go-cli' already registered"
+
+add_rig git-client GC_HQ_NAMES=git-client GC_USED_PREFIX=gitclien
+_assert_contains "stops when the second prefix is taken" "$status $adds" "1 2"
+_assert_contains "shows Gas City's reason" "$out" 'prefix "gitclien" collides with other'
+_assert_contains "says how to choose a prefix" "$out" "gc rig add $tmp/work/git-client --name git-client --prefix <prefix>"
+
+mkdir -p "$tmp/itself/gc/.git"
+printf '[workspace]\nname = "gas-city"\n' > "$tmp/itself/gc/city.toml"
+add_rig gc GC_HQ_NAMES=gc TAXIWAY_CITY_DIR="$tmp/itself/gc" TAXIWAY_WORKSPACE_DIR="$tmp/itself/gc"
+_assert_contains "never adds the city as its own rig" "$status $adds" "1 1"
+_assert_contains "shows Gas City's refusal of the city" "$out" "collides with HQ"
+printf '[workspace]\n' > "$tmp/itself/gc/city.toml"
+add_rig gc GC_HQ_NAMES=gc TAXIWAY_CITY_DIR="$tmp/itself/gc" TAXIWAY_WORKSPACE_DIR="$tmp/itself/gc"
+_assert_contains "a city without a name of its own is already registered" "$status $adds $out" "0 0 "
+_assert_contains "and the phase says so" "$out" "Rig 'gc' already registered"
+
+PATH="$fake_bin:$PATH" HOME="$tmp/home" GC_LOG="$tmp/gc.log" GC_RIGS="$tmp/rigs" GIT_LOG="$tmp/git.log" \
+  TAXIWAY_CITY_DIR="$tmp/work/gc" TAXIWAY_REPO_URL=https://github.com/example/streams.git \
+  TAXIWAY_WORKSPACE_DIR="$tmp/work/streams" bash "$WORKSPACE_SH" > "$tmp/stdout" 2> "$tmp/stderr"
+_assert_contains "Gas City's output stays on stdout" "$(cat "$tmp/stdout")" "fake: rig added"
+_assert_contains "Gas City's warnings stay on stderr" "$(cat "$tmp/stderr")" "fake: warning"
+_assert_not_contains "and only there" "$(cat "$tmp/stdout")" "fake: warning"
+
+add_rig demo-api GC_USED_PREFIX=da
+_assert_contains "stops at once on a collision with another rig" "$status $adds" "1 1"
+_assert_contains "shows Gas City's message" "$out" 'prefix "da" collides with other'
+
+for case in go-cli:gocli git-client:gitclien GoCache:gocache gcloud:gcloud gc.tools:gctools \
+  g-c:gcrig GC:gcrig g-cs:gcsrig gc-nq:gcnqrig; do
+  prefix="$(bash -c 'set -euo pipefail; . "$1"; gascity_second_prefix "$2"' - "$(dirname "$WORKSPACE_SH")/lib.sh" "${case%%:*}")"
+  if [[ "$prefix" == "${case#*:}" ]]; then
+    _pass "second prefix of ${case%%:*}"
+  else
+    _fail "second prefix of ${case%%:*}" "$prefix"
+  fi
+done
 
 echo ""
 echo "=== gascity workspace validation ==="

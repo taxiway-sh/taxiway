@@ -39,6 +39,12 @@ A rig with the same name but another path fails explicitly. Gas City rigs are
 whole repositories, so `--repo-path` is ignored with a warning. Without
 `--repo`, the start phase creates the city without a rig.
 
+Gas City makes a short prefix from the name of each rig, for the IDs of its tasks. A
+name such as `go-cli` or `git-client` gives `gc`, the city's own prefix, which Gas
+City refuses. Taxiway then uses the first eight letters and digits of the name, in lower
+case, such as `gocli`, and adds `rig` when there are four or fewer. Other rigs keep
+the prefix that Gas City gives them.
+
 A repository named `gc` is cloned to `/lab/work/gc`, where the city goes. If it
 has no `city.toml` of its own, the workspace phase stops after the clone and keeps
 it. Give the source repository another name, then create a lab with its new URL.
