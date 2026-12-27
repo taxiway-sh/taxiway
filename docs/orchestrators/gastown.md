@@ -52,7 +52,7 @@ The adapter exposes these settings through `--set`:
 | Setting | Description | Default |
 |---|---|---|
 | `version` | Gas Town release version or tag to install. `latest` stops at the newest release in the compatibility matrix unless `beads-version` is set | `latest` |
-| `beads-version` | [Beads](https://github.com/gastownhall/beads) (Gas Town's Git-backed work-tracking unit) version override; omitted uses the Gas Town compatibility matrix | Adapter default |
+| `beads-version` | [Beads](https://github.com/gastownhall/beads) (Gas Town's Git-backed work-tracking unit) version override | Selected from the compatibility matrix |
 | `claude-code-version` | Claude Code CLI release used by Gas Town agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed through LiteLLM | `claude-opus-5-5` |
 | `tool-search` | Load MCP tool definitions on demand: `true`, `false`, `auto`, or `auto:N` | `true` |
@@ -69,6 +69,10 @@ Example:
 ```bash
 taxiway up mylab --type gastown --set version=1.2.1 --set model=claude-sonnet-5-5
 ```
+
+A Gas Town release that is not in the
+[compatibility matrix](https://github.com/taxiway-sh/taxiway/blob/main/orchestrators/gastown/install.sh) also needs
+`beads-version`: without it, the installation stops.
 
 For Gas Town 1.2.1, Taxiway builds the pinned release source with the
 [upstream self-sling correction](https://github.com/gastownhall/gastown/pull/4050).
@@ -120,6 +124,20 @@ differs, then fails with an explicit error.
 
 Use distinct lab names or rename one repository upstream to avoid the
 post-sanitization collision.
+
+## Reset
+
+`taxiway reset` stops the services of the HQ, its agents and the lab's tmux
+sessions, then waits for every process that works in the HQ before it clears
+`/lab/work`. An open `taxiway shell` is closed, and a recording ends. If a process
+does not stop, reset names it and deletes nothing, but the other services are
+stopped. To keep the HQ and start them again:
+
+```bash
+taxiway up <lab> --from start --force
+```
+
+If you restarted the lab in between, run `taxiway gateway <lab>` first.
 
 ## Inspect the Adapter
 

@@ -6,6 +6,7 @@ VM-backed labs.
 ## Prerequisites
 
 - **Docker**, running on your machine, with Docker Compose, for either driver.
+- **Git** 2.29 or later, for labs with a repository (`--repo`).
 - **Lima**, when using the Lima driver; Docker-only labs do not require it.
 
 Already have the prerequisites for your driver? Go straight to
@@ -40,6 +41,19 @@ Copy this command into your terminal:
 curl -fsSL https://taxiway.run | sh
 ```
 
+If your terminal cannot find `taxiway`, add this line to your shell
+configuration, then open a new terminal:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+- Zsh: `~/.zshrc`.
+- Bash on Linux or WSL2: `~/.bashrc`.
+- Bash on macOS: the first of `~/.bash_profile`, `~/.bash_login` and `~/.profile`
+  that exists, or a new `~/.bash_profile`. A new terminal does not read
+  `~/.bashrc`.
+
 Then initialize Taxiway:
 
 ```bash
@@ -48,13 +62,6 @@ taxiway init
 
 The first run downloads and starts the shared services. This can take a few
 minutes.
-
-If your terminal cannot find `taxiway`, add it to your shell configuration
-(`~/.zshrc` for Zsh or `~/.bashrc` for Bash), then reopen the terminal:
-
-```bash
-export PATH="$HOME/.local/bin:$PATH"
-```
 
 ## Check your installation
 

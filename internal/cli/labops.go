@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,11 +24,14 @@ type statusRow struct {
 	phase   string
 	driver  string
 	created string
+	err     error // why the lab could not be inspected; its state is then unknown
 }
 
 // printList lists all labs from the state dir, regardless of which driver
-// is active for the session. Discovery uses created_at and the required
-// ref.json sidecar. Runtime state is queried via the driver recorded in ref.json.
+// is active for the session. Discovery uses created_at; a lab whose ref.json is
+// missing or unreadable is listed as unknown. Runtime state is queried via the
+// driver recorded in ref.json. A lab that cannot be inspected is also listed as
+// unknown, and its error is returned once every lab is printed.
 func printList(ctx context.Context, state *RootState, w io.Writer, onlyLabs ...string) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	routes, err := collectLabProxyRoutes(stateDir)
@@ -58,10 +62,23 @@ func printList(ctx context.Context, state *RootState, w io.Writer, onlyLabs ...s
 		return nil
 	}
 	printLabListTable(w, rows)
+	if err := labInspectionErrors(rows); err != nil {
+		return err
+	}
 	if len(onlyLabs) > 0 {
 		return printAgentVersions(w, stateDir, onlyLabs[0])
 	}
 	return nil
+}
+
+func labInspectionErrors(rows []labRuntimeRow) error {
+	var errs []error
+	for _, row := range rows {
+		if row.err != nil {
+			errs = append(errs, fmt.Errorf("inspect lab %s: %w", row.lab, row.err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 type labRuntimeRow struct {
@@ -81,6 +98,7 @@ type labRuntimeRow struct {
 	openEnabled bool
 	uiURL       string
 	services    []proxyStatusService
+	err         error
 }
 
 func collectLabRuntimeRows(ctx context.Context, state *RootState, stateDir string, routes []proxyRoute, proxy proxyRuntime, docker dockerRuntimeStatus) ([]labRuntimeRow, error) {
@@ -134,6 +152,7 @@ func collectLabRuntimeRows(ctx context.Context, state *RootState, stateDir strin
 			openEnabled: openEnabled,
 			uiURL:       uiURL,
 			services:    services,
+			err:         lab.err,
 		})
 	}
 	return rows, nil
@@ -163,6 +182,7 @@ func collectLabStatusRows(ctx context.Context, state *RootState, stateDir string
 	type labEntry struct {
 		id  string
 		ref config.LabRef
+		err error
 	}
 	var labs []labEntry
 	for _, e := range entries {
@@ -178,13 +198,13 @@ func collectLabStatusRows(ctx context.Context, state *RootState, stateDir string
 		}
 		id := idName(lab)
 		ref, ok, err := config.ReadLabRef(stateDir, lab)
+		if err == nil && !ok {
+			err = errors.New("missing ref.json")
+		}
 		if err != nil {
-			return nil, err
+			ref = config.LabRef{Lab: lab}
 		}
-		if !ok {
-			return nil, fmt.Errorf("lab %q is missing ref.json", lab)
-		}
-		labs = append(labs, labEntry{id: id, ref: ref})
+		labs = append(labs, labEntry{id: id, ref: ref, err: err})
 	}
 	if len(labs) == 0 {
 		return nil, nil
@@ -213,15 +233,20 @@ func collectLabStatusRows(ctx context.Context, state *RootState, stateDir string
 
 	rows := make([]statusRow, 0, len(labs))
 	for _, l := range labs {
-		d, err := getDriver(l.ref.Driver)
-		if err != nil {
-			return nil, err
+		var st driver.Status
+		err := l.err
+		if err == nil {
+			var d driver.Driver
+			if d, err = getDriver(l.ref.Driver); err == nil {
+				st, err = labStatus(ctx, stateDir, d, l.id)
+			}
 		}
-		st, err := labStatus(ctx, stateDir, d, l.id, l.ref)
 		if err != nil {
-			return nil, fmt.Errorf("inspect lab %s: %w", l.ref.Lab, err)
+			st = unknownLabStatus(stateDir, l.id, l.ref)
 		}
-		rows = append(rows, statusRowFromStatus(st, l.ref, phaseLabel(stateDir, l.id)))
+		row := statusRowFromStatus(st, l.ref, phaseLabel(stateDir, l.id))
+		row.err = err
+		rows = append(rows, row)
 	}
 	return rows, nil
 }
@@ -242,7 +267,18 @@ func labRuntimeStatus(labState, labPhase, gatewayState string, gatewayConfigured
 	return "running"
 }
 
-func labStatus(ctx context.Context, stateDir string, d driver.Driver, id string, ref config.LabRef) (driver.Status, error) {
+// unknownLabStatus describes a lab that could not be inspected from what the
+// state dir records about it.
+func unknownLabStatus(stateDir, id string, ref config.LabRef) driver.Status {
+	st := driver.Status{Name: id, State: "unknown", Driver: ref.Driver}
+	if st.Driver == "" {
+		st.Driver = "-"
+	}
+	st.Created, _ = config.ReadCreatedAt(stateDir, id)
+	return st
+}
+
+func labStatus(ctx context.Context, stateDir string, d driver.Driver, id string) (driver.Status, error) {
 	createdAt, hasCreatedAt := config.ReadCreatedAt(stateDir, id)
 	st, err := d.Status(ctx, id)
 	if err != nil {
@@ -529,14 +565,33 @@ func execScriptToWithRefMode(ctx context.Context, state *RootState, ref config.L
 	}
 
 	res, err := d.Exec(ctx, id, req)
-	if err != nil {
-		return err
+	if err == nil && res.ExitCode != 0 {
+		err = fmt.Errorf("script exited with code %d", res.ExitCode)
 	}
-	if res.ExitCode != 0 {
-		return fmt.Errorf("script exited with code %d", res.ExitCode)
+	if err != nil {
+		if running, runErr := d.Running(ctx, id); runErr == nil && !running {
+			return fmt.Errorf("%w; lab %q is not running; start it with: taxiway up %s", err, ref.Lab, ref.Lab)
+		}
+		return err
 	}
 	if !state.Flags.DryRun {
 		return versions.persist(stateDir, id)
+	}
+	return nil
+}
+
+// clearStoppedLabMarkers removes the create and start markers of a lab that is
+// about to be started or created. Its agent sessions ended with it, and an
+// interruption can leave it running without its setup: the next try must finish
+// both phases.
+func clearStoppedLabMarkers(state *RootState, stateDir, id string) error {
+	if state.Flags.DryRun {
+		return nil
+	}
+	for _, phase := range []phases.Phase{phases.PhaseCreate, phases.PhaseStart} {
+		if err := phases.Clear(stateDir, id, phase); err != nil {
+			return fmt.Errorf("clear %s marker of stopped lab: %w", phase, err)
+		}
 	}
 	return nil
 }
@@ -594,7 +649,9 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		}
 		if existing.Orch != "" && ref.Orch != "" && existing.Orch != ref.Orch {
 			fmt.Fprintf(logW,
-				"⚠  Lab %q already exists with --type=%s\n   Use: taxiway up %s --type=%s to re-use it, or taxiway rm %s first.\n",
+				"⚠  Lab %q already exists with --type=%s\n"+
+					"   Use: taxiway up %s --type=%s to re-use it, or create another lab: taxiway up <new-lab> --type <type>\n"+
+					"   "+labDeletionWarning+"\n",
 				ref.Lab, existing.Orch, ref.Lab, existing.Orch, ref.Lab,
 			)
 			return fmt.Errorf(
@@ -607,20 +664,25 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		if err != nil {
 			return err
 		}
+		// Running is the runtime's state, not proof that the lab is ready: an
+		// interrupted creation leaves a running container or VM. Start finishes
+		// it before the create phase can complete.
 		if running {
-			if d.Name() == "lima" {
-				// Running is the hypervisor state, not proof of SSH/provisioning readiness.
-				// Revalidate partial startup before allowing the create phase to complete.
-				return d.Start(ctx, id)
+			fmt.Fprintf(logW, "Lab %q is already running — checking its setup\n", ref.Lab)
+		} else {
+			fmt.Fprintf(logW, "Lab %q exists — starting\n", ref.Lab)
+			if err := clearStoppedLabMarkers(state, stateDir, id); err != nil {
+				return err
 			}
-			fmt.Fprintf(logW, "Lab %q is already running\n", ref.Lab)
-			return nil
 		}
-		fmt.Fprintf(logW, "Lab %q exists — starting\n", ref.Lab)
 		return d.Start(ctx, id)
 	}
 
 	fmt.Fprintf(logW, "Creating lab %q\n", ref.Lab)
+	// The markers may belong to a container or VM removed outside Taxiway.
+	if err := clearStoppedLabMarkers(state, stateDir, id); err != nil {
+		return err
+	}
 
 	if !state.Flags.DryRun {
 		ref.Driver = d.Name()

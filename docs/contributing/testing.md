@@ -191,6 +191,10 @@ lab-local bare Git repository, then clone the working tree from that isolated
 remote. After start and restart, `taxiway shell <lab> --check` verifies that
 the session target is ready without opening an interactive shell.
 
+The phase-by-phase scenarios also leave a harmless hook in that repository and
+refresh it: only the lab may run the hook. They then push a branch from the lab
+and fetch it on the host.
+
 For Gas Town, the same scenarios also compare present persistent agent sessions
 with `gt status --json` and inspect the zombie check from `gt doctor` (without
 `--fix`). They inspect the startup doctor log as well, so deleting falsely
@@ -215,9 +219,10 @@ Provider requests are simulated locally with fake credentials; no online model d
 Existing scenarios verify model defaults, explicit selections, provider exposure, routing, and restart/handoff propagation.
 Real principal/subagent delegation requires task-specific [live observations](model-gateway-tests.md).
 
-Tests use `--skip-auth-check`. They do not run interactive authentication,
-use real API keys, or exercise browser/device login. Authenticated execution
-depends on external accounts and interactive state and is outside this suite.
+Tests that start a lab use `--skip-auth-check`. They do not run interactive
+authentication, use real API keys, or exercise browser/device login.
+Authenticated execution depends on external accounts and interactive state and
+is outside this suite.
 
 ## CI structure
 
