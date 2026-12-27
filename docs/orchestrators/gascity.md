@@ -175,8 +175,13 @@ release by itself: another release may change a city's data for good, or fail to
 read it. When the install phase would change it, it keeps the installed Gas
 City, Beads and Dolt, and says what it did not apply. An explicit
 `beads-version` still applies. A `version` that is neither the default nor the
-installed one is refused, unless `dolt-version` names the Dolt release to use;
-`--clear-set version` goes back to the installed set.
+installed one is refused, unless `dolt-version` names the Dolt release to use.
+The message then gives a command that names the three installed releases. It
+saves them as settings, so the lab also keeps them at later updates.
+
+A lab with a saved `dolt-version` keeps that Dolt release, but gets the default
+Gas City and Beads at its next install, unless `version` and `beads-version`
+are saved too.
 
 When the lab holds data and its Dolt release is unknown, the install phase
 stops and asks for `dolt-version`: name the release that wrote the data. With

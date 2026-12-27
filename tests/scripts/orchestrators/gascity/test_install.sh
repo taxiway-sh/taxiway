@@ -186,9 +186,42 @@ printf '#!/usr/bin/env bash\necho 1.4.9\n' > "$bin/gc"
 printf '#!/usr/bin/env bash\necho "bd version 1.2.9 (test)"\n' > "$bin/bd"
 _expect_install "an older installed set is kept whole" 0 "Keeping Gas City 1.4.9, Beads 1.2.9, Dolt 2.0.0" 2.0.0
 _expect_install "the default release is reported as not applied" 0 "Not applied: Gas City 1.5.3, Beads 1.3.2, Dolt 2.6.0" 2.0.0 TAXIWAY_SET_VERSION=1.5.3
-_expect_install "another explicit version is refused" 1 "holds data used with Dolt 2.0.0: use a new lab for it. To keep the installed set: taxiway up demo --clear-set version" 2.0.0 TAXIWAY_SET_VERSION=1.5.0
-_expect_install "the way back also clears an explicit beads-version" 1 "taxiway up demo --clear-set version --clear-set beads-version" 2.0.0 \
+_expect_install "another explicit version is refused" 1 "holds data used with Dolt 2.0.0: use a new lab for it." 2.0.0 TAXIWAY_SET_VERSION=1.5.0
+# The command in the refusal must leave every release as it is, whatever was saved.
+_expect_way_back() { # <test name> <Gas City> <Beads> <Dolt> [VAR=value...]
+  local test_name="$1" gascity="$2" beads="$3" dolt="$4" out command setting name
+  local settings=()
+  shift 4
+  printf '#!/usr/bin/env bash\necho %s\n' "$gascity" > "$bin/gc"
+  printf '#!/usr/bin/env bash\necho "bd version %s (test)"\n' "$beads" > "$bin/bd"
+  out="$(run_install "$dolt" "$@")" || true
+  command="$(sed -n 's/.*: \(taxiway up demo --set .*\)$/\1/p' <<<"$out")"
+  for setting in $(grep -oE '[a-z-]+=[^ ]+' <<<"$command"); do
+    name="$(tr 'a-z-' 'A-Z_' <<<"${setting%%=*}")"
+    settings+=("TAXIWAY_SET_$name=${setting#*=}")
+  done
+  # The saved settings stay, except those that the command names.
+  if [[ -n "$command" ]] && out="$(run_install "$dolt" "$@" "${settings[@]}")" && [[ "$out" != *"Installing "* &&
+    "$out" == *"Gas City $gascity already installed"* && "$out" == *"Beads $beads already installed"* && "$out" == *"Dolt $dolt already installed"* ]]; then
+    _pass "$test_name"
+  else
+    _fail "$test_name" "command: $command" "$out"
+  fi
+}
+_expect_way_back "the way back keeps an older set" 1.4.9 1.2.9 2.0.0 TAXIWAY_SET_VERSION=1.5.0
+_expect_way_back "the way back keeps a newer Beads that was asked for" 1.5.3 1.4.0 2.6.0 \
+  TAXIWAY_SET_VERSION=1.5.0 TAXIWAY_SET_BEADS_VERSION=1.4.0
+_expect_way_back "the way back keeps a newer Beads when another one is saved" 1.5.3 1.4.0 2.6.0 \
   TAXIWAY_SET_VERSION=1.5.0 TAXIWAY_SET_BEADS_VERSION=1.3.1
+printf '#!/usr/bin/env bash\necho 1.4.9\n' > "$bin/gc"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$bin/bd"
+out="$(run_install 2.0.0 TAXIWAY_SET_VERSION=1.5.0)" || true
+if [[ "$out" == *"use a new lab for it"* && "$out" != *"taxiway up"* ]]; then
+  _pass "no way back is given when a release is unknown"
+else
+  _fail "no way back is given when a release is unknown" "$out"
+fi
+printf '#!/usr/bin/env bash\necho "bd version 1.2.9 (test)"\n' > "$bin/bd"
 _expect_install "another explicit version applies with the current Dolt named" 22 "Installing Beads 1.3.1" 2.0.0 \
   TAXIWAY_SET_VERSION=1.5.0 TAXIWAY_SET_DOLT_VERSION=2.0.0
 mv "$home/gc.default" "$bin/gc"

@@ -89,7 +89,7 @@ lab_may_hold_data() {
 # one is refused. The default version cannot be told from an explicit one, so it
 # is only reported as not applied.
 keep_installed_set() {
-  local installed_dolt installed_beads installed_gascity kept="" skipped="" reset="--clear-set version"
+  local installed_dolt installed_beads installed_gascity kept="" skipped="" way_back=""
   local wanted_dolt="$DOLT_VERSION"
   [[ -z "${TAXIWAY_SET_DOLT_VERSION:-}" ]] || return 0
   installed_dolt="$(installed_version dolt)" || installed_dolt=""
@@ -98,17 +98,18 @@ keep_installed_set() {
   [[ -n "$installed_dolt" ]] || die "this lab holds data in $LAB_WORK_DIR, but its Dolt release is unknown; name the release that wrote it: taxiway up ${TAXIWAY_LAB:-<lab>} --set dolt-version=<version>"
 
   installed_gascity="$(installed_version gc)" || installed_gascity=""
+  installed_beads="$(installed_version bd)" || installed_beads=""
   if [[ -n "$installed_gascity" ]]; then
     if [[ "$GASCITY_VERSION" != "$installed_gascity" && "$GASCITY_VERSION" != "$DEFAULT_GASCITY_VERSION" ]]; then
-      [[ -z "${TAXIWAY_SET_BEADS_VERSION:-}" ]] || reset="$reset --clear-set beads-version"
-      die "Gas City $GASCITY_VERSION comes with Dolt $wanted_dolt, but this lab holds data used with Dolt $installed_dolt: use a new lab for it. To keep the installed set: taxiway up ${TAXIWAY_LAB:-<lab>} $reset"
+      # Name every installed release: a saved setting or a default could move one.
+      [[ -z "$installed_beads" ]] || way_back=" To keep the installed releases, now and at later updates: taxiway up ${TAXIWAY_LAB:-<lab>} --set version=$installed_gascity --set beads-version=$installed_beads --set dolt-version=$installed_dolt"
+      die "Gas City $GASCITY_VERSION comes with Dolt $wanted_dolt, but this lab holds data used with Dolt $installed_dolt: use a new lab for it.$way_back"
     fi
     kept="Gas City $installed_gascity, "
     [[ "$installed_gascity" == "$GASCITY_VERSION" ]] || skipped="Gas City $GASCITY_VERSION, "
     GASCITY_VERSION="$installed_gascity"
   fi
   if [[ -z "${TAXIWAY_SET_BEADS_VERSION:-}" ]]; then
-    installed_beads="$(installed_version bd)" || installed_beads=""
     if [[ -n "$installed_beads" ]]; then
       kept="${kept}Beads $installed_beads, "
       [[ "$installed_beads" == "$BEADS_VERSION" ]] || skipped="${skipped}Beads $BEADS_VERSION, "
