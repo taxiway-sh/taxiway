@@ -103,7 +103,7 @@ By default, taxiway up runs prepare then run.
 ` + labNameHelpText() + `
 
 --type <orch>   required when creating a new lab (defaults to claude-code)
-                ignored when resuming — type is read from ref.json instead
+                an existing lab keeps its driver and type; another one is refused
 
 auth            checks declared agent authentication during auth and may
                 prompt interactively. Use --skip-auth-check only for tests or
