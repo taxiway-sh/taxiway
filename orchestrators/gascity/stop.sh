@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # stop.sh — stop hook for gascity.
 #
-# Closes the shell session, then stops the city, the Gas City supervisor and its
-# deferred-nudge pollers so the workspace can be cleared. Fails while a process
+# Stops the city, the Gas City supervisor and its deferred-nudge pollers, then closes
+# the shell session, so the workspace can be cleared. Fails while a process
 # still uses the workspace. The Lima systemd user unit stays installed until the
 # lab is removed.
 
@@ -24,10 +24,13 @@ taxiway_plan_detail "nothing is deleted while a process still uses /lab/work"
 if taxiway_is_plan || ! command -v gc >/dev/null 2>&1; then
     exit 0
 fi
-agent_stop_tmux_session "gascity"
-if ! gascity_stop_city || ! gascity_finish_stop; then
-    printf '  The city, or a part of it, is stopped. To use it again instead: taxiway start %s\n' "${TAXIWAY_LAB:-<lab>}" >&2
-    printf '  To reset: end these processes, or run taxiway down %s; taxiway up %s --prepare-only. Then reset again.\n' \
-        "${TAXIWAY_LAB:-<lab>}" "${TAXIWAY_LAB:-<lab>}" >&2
-    exit 1
+if ! gascity_stop_city; then
+    GASCITY_LEFT="$(gascity_still_running)"
+    if [[ -n "$GASCITY_LEFT" ]]; then
+        gascity_report_left ""
+        exit 1
+    fi
 fi
+# Not before: a supervisor started from this session would die without stopping its city.
+agent_stop_tmux_session "gascity"
+gascity_finish_stop

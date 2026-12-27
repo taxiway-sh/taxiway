@@ -95,17 +95,22 @@ gascity_stop_pollers() {
     done
 }
 
-# A supervisor that hangs does not answer `gc supervisor status`: look for its process too.
-gascity_supervisor_runs() {
-    gc supervisor status >/dev/null 2>&1 \
-        || pgrep -u "$(id -u)" -f '^[^ ]*gc supervisor run' >/dev/null 2>&1
+# gascity_supervisor prints the running supervisor, with its process number. One that
+# hangs does not answer `gc supervisor status`: look for its process first.
+gascity_supervisor() {
+    local pids
+    if pids="$(pgrep -u "$(id -u)" -f '^[^ ]*gc supervisor run' 2>/dev/null)"; then
+        sed 's/$/ gc (the Gas City supervisor)/' <<<"$pids"
+    elif gc supervisor status >/dev/null 2>&1; then
+        echo "the Gas City supervisor"
+    fi
 }
 
 # gascity_end_supervisor stops a supervisor that came back since gascity_stop_city. In
 # a Lima VM, systemd starts one that died again after 5 seconds. `gc supervisor stop`
 # does nothing in between, so stop its unit too: a start uses it again.
 gascity_end_supervisor() {
-    if gascity_supervisor_runs; then
+    if [[ -n "$(gascity_supervisor)" ]]; then
         timeout 120 gc supervisor stop --wait >/dev/null 2>&1 || true
     fi
     timeout 120 systemctl --user stop gascity-supervisor.service >/dev/null 2>&1 || true
@@ -119,7 +124,7 @@ gascity_end_supervisor() {
 # precaution, the shells that run this script, which may name the workspace.
 gascity_still_running() {
     local root="${GASCITY_PROC_DIR:-/proc}" work own=" " pid="$$" proc cwd name args
-    ! gascity_supervisor_runs || echo "the Gas City supervisor"
+    gascity_supervisor
     work="$(dirname "$GASCITY_CITY_DIR")"
     while [[ "$pid" =~ ^[0-9]+$ ]] && ((pid > 1)); do
         own+="$pid "
@@ -128,13 +133,14 @@ gascity_still_running() {
     for proc in "$root"/[0-9]*; do
         [[ -O "$proc" && "$own" != *" ${proc##*/} "* ]] || continue
         cwd="$(readlink "$proc/cwd" 2>/dev/null)" || cwd=""
+        args="$(tr '\0' '\n' 2>/dev/null <"$proc/cmdline")"$'\n' || continue
         case "$cwd" in
           "$work"|"$work (deleted)"|"$work"/*) ;;
           *)
-            args="$(tr '\0' '\n' 2>/dev/null <"$proc/cmdline")"$'\n' || continue
             [[ "$args" == *"$work/"* || "$args" == *"$work"$'\n'* ]] || continue ;;
         esac
         name="$(cat "$proc/comm" 2>/dev/null)" || continue
+        [[ "$name" != gc || "$args" != *$'\nsupervisor\nrun\n'* ]] || continue # listed above
         [[ "$name" == tmux* ]] || printf '%s %s\n' "${proc##*/}" "$name"
     done
 }
@@ -160,10 +166,10 @@ gascity_wait_until_ended() {
 
 # gascity_finish_stop runs after gascity_stop_city, before the workspace is deleted.
 # It stops what the city left behind, and fails with the names of what remains. A
-# second attempt helps when `gc stop` failed or when something came back, not for
-# processes that a successful one left as they were.
+# second attempt helps when `gc stop` failed, or when a supervisor is there or
+# something came back, not for processes that a successful one left as they were.
 gascity_finish_stop() {
-    local attempt before status stop_error=""
+    local attempt before status=0 stop_error=""
     gascity_end_supervisor
     gascity_wait_until_ended && return 0
     for attempt in 1 2; do
@@ -173,18 +179,30 @@ gascity_finish_stop() {
         if [[ -f "$GASCITY_CITY_DIR/city.toml" ]]; then
             status=0
             stop_error="$(cd "$GASCITY_CITY_DIR" && timeout 180 gc stop "$GASCITY_CITY_DIR" 2>&1 >/dev/null)" || status=$?
-            if ((status == 0)); then stop_error=""; else stop_error="${stop_error:+$stop_error$'\n'}exit code $status"; fi
+            # It can fail to stop a task database and still exit with 0.
+            ((status == 0)) || stop_error="${stop_error:+$stop_error$'\n'}exit code $status"
         fi
         gascity_end_supervisor
         gascity_stop_pollers
         gascity_wait_until_ended && return 0
-        [[ -n "$stop_error" || "$GASCITY_LEFT" == *supervisor* ]] \
+        [[ "$status" != 0 || "$GASCITY_LEFT" == *supervisor* ]] \
             || grep -qvxF -- "$before" <<<"$GASCITY_LEFT" || break
     done
+    gascity_report_left "$stop_error"
+    return 1
+}
+
+# gascity_report_left <what gc stop reported> says what stopped a reset and how to go on.
+gascity_report_left() {
+    local lab="${TAXIWAY_LAB:-<lab>}"
     printf 'ERROR: still running, so nothing was deleted in %s:\n%s\n' \
         "$(dirname "$GASCITY_CITY_DIR")" "$GASCITY_LEFT" >&2
-    [[ -z "$stop_error" ]] || printf 'gc stop reported:\n%s\n' "$(tail -n 5 <<<"$stop_error")" >&2
-    return 1
+    [[ -z "$1" ]] || printf 'gc stop reported:\n%s\n' "$(tail -n 5 <<<"$1")" >&2
+    # A start would fail on a supervisor that does not stop.
+    [[ "$GASCITY_LEFT" == *supervisor* ]] \
+        || printf '  The city, or a part of it, is stopped. To use it again instead: taxiway start %s\n' "$lab" >&2
+    printf '  To reset: end these processes, or run taxiway down %s; taxiway up %s --prepare-only. Then reset again.\n' \
+        "$lab" "$lab" >&2
 }
 
 # gascity_rig_path <name> prints the registered path of a rig, if any.

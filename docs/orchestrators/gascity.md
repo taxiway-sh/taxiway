@@ -241,8 +241,8 @@ resumes the city and opens the `gascity` session.
 
 ## Reset
 
-`taxiway reset` closes the `gascity` session, stops the city, the supervisor and
-the remaining `gc nudge poll` processes, then checks that no process still uses
+`taxiway reset` stops the city, the supervisor and the remaining `gc nudge poll`
+processes, closes the `gascity` session, then checks that no process still uses
 `/lab/work` before it clears it. An open `taxiway shell` is closed with every
 command started in it, even one started with `nohup`, and a recording ends.
 
@@ -252,8 +252,9 @@ seconds.
 
 If something does not stop, reset names it and deletes nothing. A process of your
 own counts too, for example a shell that you opened in `/lab/work` in another way.
-The city is stopped by then: `taxiway start <lab>` brings it back. To reset, end
-that process, or restart the lab without its city, then reset again.
+The city is stopped by then: `taxiway start <lab>` brings it back, unless what
+remains is the supervisor. To reset, end what is named or restart the lab, then
+reset again.
 
 ```bash
 taxiway down <lab>

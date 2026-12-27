@@ -49,6 +49,7 @@ case "$1 ${2:-}" in
   "stop "*)
     if (( $(grep -c '^gc stop' "$GC_LOG") >= ${GC_STOP_WORKS_ON:-1} )); then
       rm -rf "$GASCITY_PROC_DIR"/1[0-9][0-9]
+      [[ -z "${GC_STOP_WARNS:-}" ]] || echo "gc stop: bead store: still open" >&2
     else
       [[ -n "${GC_STOP_SILENT:-}" ]] || echo "bead store is locked" >&2
       exit 1
@@ -70,7 +71,7 @@ EOF
 cat > "$fake_bin/pgrep" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
-  *"gc supervisor run") [[ -n "${HUNG_SUPERVISOR:-}" ]] ;;
+  *"gc supervisor run") [[ -n "${HUNG_SUPERVISOR:-}" ]] && echo 77 ;;
   *"gc nudge poll") [[ -n "${POLLER_STAYS:-}" ]] ;;
   *) exit 1 ;;
 esac
@@ -141,10 +142,10 @@ if [[ "$(_gc_stops)" == 1 ]]; then
 else
   _fail "asks a city that stops only once" "$(cat "$tmp/gc.log")"
 fi
-if [[ "$(cat "$tmp/gc.log")" == *"tmux kill-session -t =gascity"*"gc stop"* ]]; then
-  _pass "closes Taxiway's own session first"
+if [[ "$(cat "$tmp/gc.log")" == *"gc supervisor stop"*"tmux kill-session -t =gascity"* ]]; then
+  _pass "closes Taxiway's own session once the supervisor has stopped"
 else
-  _fail "closes Taxiway's own session first" "$(cat "$tmp/gc.log")"
+  _fail "closes Taxiway's own session once the supervisor has stopped" "$(cat "$tmp/gc.log")"
 fi
 
 if out="$(run_stop env bash "$STOP_SH")" && [[ "$(_gc_stops)" == 0 ]]; then
@@ -201,10 +202,11 @@ else
 fi
 rm -f "$tmp/running"
 
-if ! out="$(run_stop env HUNG_SUPERVISOR=1 bash "$STOP_SH")" && [[ "$out" == *"nothing was deleted"*"the Gas City supervisor"* ]]; then
-  _pass "sees a supervisor that does not answer"
+if ! out="$(run_stop env HUNG_SUPERVISOR=1 bash "$STOP_SH")" && [[ "$out" == *"nothing was deleted"*"77 gc (the Gas City supervisor)"* &&
+  "$out" == *"--prepare-only"* && "$out" != *"taxiway start"* ]]; then
+  _pass "names a supervisor that does not answer, and does not advise a start"
 else
-  _fail "sees a supervisor that does not answer" "$out"
+  _fail "names a supervisor that does not answer, and does not advise a start" "$out"
 fi
 
 # 101 is found by its directory, 102 by its arguments alone, which can hold a key.
@@ -236,6 +238,11 @@ rm -rf "$tmp/proc/"[0-9]*
 
 # The city has stopped, and what is left is the user's own.
 _process 203 vim "$tmp/work/repo"
+if ! out="$(run_stop env GC_STOP_WARNS=1 bash "$STOP_SH")" && [[ "$out" == *"203 vim"*"gc stop: bead store: still open"* ]]; then
+  _pass "shows what a gc stop that succeeds complains about"
+else
+  _fail "shows what a gc stop that succeeds complains about" "$out"
+fi
 if ! out="$(run_stop env bash "$STOP_SH")" && [[ "$(_gc_stops)" == 1 && "$out" == *"203 vim"* ]]; then
   _pass "does not ask a second time for a process that gc stop leaves as it was"
 else
@@ -287,9 +294,9 @@ fi
 rm -rf "$tmp/proc/"[0-9]*
 
 touch "$tmp/running"
-if out="$(run_stop env GC_SUPERVISOR_STICKY=1 bash "$STOP_SH")"; then
+if out="$(run_stop env GC_SUPERVISOR_STICKY=1 HUNG_SUPERVISOR=1 bash "$STOP_SH")"; then
   _fail "fails when the supervisor does not stop" "$out"
-elif [[ "$out" == *"could not stop the running Gas City supervisor"*"taxiway down"* ]]; then
+elif [[ "$out" == *"could not stop the running Gas City supervisor"*"nothing was deleted"*"77 gc (the Gas City supervisor)"*"taxiway down"* && "$out" != *"taxiway start"* ]]; then
   _pass "fails when the supervisor does not stop"
 else
   _fail "fails when the supervisor does not stop" "$out"
