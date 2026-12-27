@@ -59,6 +59,9 @@ Driver resolution order is:
 2. `LAB_DRIVER`
 3. auto-detection: Lima when `limactl` is available, then Docker
 
+This order applies to a new lab. `up`, `prepare` and `create` keep the driver of
+an existing lab, and refuse a `--driver` that differs from it.
+
 See [Drivers](../README.md#drivers) for Lima and Docker details.
 
 ### Lima startup timeout

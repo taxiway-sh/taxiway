@@ -160,24 +160,11 @@ Use --from <phase> to resume from a specific phase.`,
 			typeExplicit := cmd.Flags().Changed("type")
 			ctx := context.Background()
 			id := idName(ref.Lab)
-			if existing, ok, rErr := state.Driver.ReadLabRef(ctx, id); ok && rErr == nil {
-				if existing.Driver == "" {
-					return fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
-				}
-				ref.Driver = existing.Driver
-				if existing.Orch != "" && !typeExplicit {
-					ref.Orch = existing.Orch
-				} else if existing.Orch != "" && existing.Orch != ref.Orch {
-					fmt.Fprintf(cmd.ErrOrStderr(),
-						"⚠  Lab %q already exists with --type=%s\n   Omit --type to re-use the existing lab, or run: taxiway rm %s first.\n",
-						ref.Lab, existing.Orch, ref.Lab,
-					)
-					return fmt.Errorf(
-						"lab %q already exists with orchestrator type %q (requested %q)",
-						ref.Lab, existing.Orch, ref.Orch,
-					)
-				}
-
+			existing, ok, err := reuseSavedLab(ctx, state, &ref, typeExplicit, cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			if ok {
 				// Repo-switch guard: refuse if existing sidecar has a different repo URL.
 				if existing.Workspace != nil && repo != "" && existing.Workspace.Repo != repo {
 					return fmt.Errorf(
@@ -305,7 +292,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "prepare <lab> [--type <orch>] [flags]",
 		Short:             "Run prepare phases: create, bootstrap, install, verify",
-		Long:              "Run prepare phases: create -> bootstrap -> install -> verify.\n\n" + labNameHelpText() + "\n\nBecause prepare may create the lab, pass --type <orch>. If omitted, --type defaults to claude-code.\n\nUse --profile <name> to select an orchestrator profile for later runtime phases. Use --no-profile to clear the persisted profile.",
+		Long:              "Run prepare phases: create -> bootstrap -> install -> verify.\n\n" + labNameHelpText() + "\n\nBecause prepare may create the lab, pass --type <orch>. If omitted, --type defaults to claude-code. An existing lab keeps its driver and type.\n\nUse --profile <name> to select an orchestrator profile for later runtime phases. Use --no-profile to clear the persisted profile.",
 		ValidArgsFunction: completeActiveLabs(state),
 		Args:              cobra.ExactArgs(1),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -327,16 +314,16 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			ctx := context.Background()
+			id := idName(ref.Lab)
+			existing, ok, err := reuseSavedLab(ctx, state, &ref, cmd.Flags().Changed("type"), cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
 			if _, err := config.InstallScript(state.RepoDir, ref.Orch); err != nil {
 				return err
 			}
-			ctx := context.Background()
-			id := idName(ref.Lab)
-			if existing, ok, rErr := state.Driver.ReadLabRef(ctx, id); ok && rErr == nil {
-				if existing.Driver == "" {
-					return fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
-				}
-				ref.Driver = existing.Driver
+			if ok {
 				if existing.Workspace != nil {
 					ref.Workspace = existing.Workspace
 				}

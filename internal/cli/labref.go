@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,6 +82,47 @@ func labRefToCreate(ctx context.Context, state *RootState, lab, orchType string)
 		}
 	}
 	return ref, nil
+}
+
+// reuseSavedLab gives ref the driver and orchestrator type saved for its lab, if
+// any, and returns the saved reference. It refuses another explicit driver or
+// type.
+func reuseSavedLab(ctx context.Context, state *RootState, ref *config.LabRef, typeExplicit bool, errOut io.Writer) (config.LabRef, bool, error) {
+	saved, ok, err := state.Driver.ReadLabRef(ctx, idName(ref.Lab))
+	if err != nil {
+		return config.LabRef{}, false, fmt.Errorf("read lab ref for %s: %w", ref.Lab, err)
+	}
+	if !ok {
+		return config.LabRef{}, false, nil
+	}
+	if saved.Driver == "" {
+		return config.LabRef{}, false, fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
+	}
+	// LAB_DRIVER is only a default: the driver of the lab wins over it.
+	if requested := state.Flags.DriverName; requested != "" && requested != saved.Driver {
+		fmt.Fprintf(errOut,
+			"⚠  Lab %q already exists with --driver=%s\n   Omit --driver to re-use the existing lab, or run: taxiway rm %s first.\n",
+			ref.Lab, saved.Driver, ref.Lab,
+		)
+		return config.LabRef{}, false, fmt.Errorf(
+			"lab %q already exists with driver %q (requested %q)",
+			ref.Lab, saved.Driver, requested,
+		)
+	}
+	ref.Driver = saved.Driver
+	if saved.Orch != "" && !typeExplicit {
+		ref.Orch = saved.Orch
+	} else if saved.Orch != "" && saved.Orch != ref.Orch {
+		fmt.Fprintf(errOut,
+			"⚠  Lab %q already exists with --type=%s\n   Omit --type to re-use the existing lab, or run: taxiway rm %s first.\n",
+			ref.Lab, saved.Orch, ref.Lab,
+		)
+		return config.LabRef{}, false, fmt.Errorf(
+			"lab %q already exists with orchestrator type %q (requested %q)",
+			ref.Lab, saved.Orch, ref.Orch,
+		)
+	}
+	return saved, true, nil
 }
 
 // nameAtCreation returns the name whose directories the lab mounts. "up

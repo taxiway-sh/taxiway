@@ -25,7 +25,7 @@ func newCreateCmd(state *RootState) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "create <lab> [--type <orch>]",
 		Short:             "Create the lab",
-		Long:              "Create the lab.\n\n" + labNameHelpText() + "\n\nPass --type <orch> to choose the orchestrator type. If omitted, --type defaults to claude-code.",
+		Long:              "Create the lab.\n\n" + labNameHelpText() + "\n\nPass --type <orch> to choose the orchestrator type. If omitted, --type defaults to claude-code. An existing lab keeps its driver and type.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, a []string) error {
@@ -40,6 +40,15 @@ func newCreateCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			ctx := context.Background()
+			saved, ok, err := reuseSavedLab(ctx, state, &ref, cmd.Flags().Changed("type"), cmd.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			if ok {
+				ref.Workspace = saved.Workspace
+				ref.OrchestratorProfile = saved.OrchestratorProfile
+				ref.Settings = saved.Settings
+			}
 			if state.Flags.DryRun {
 				if ref.Driver == "" {
 					ref.Driver = state.Driver.Name()
