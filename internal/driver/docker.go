@@ -6,7 +6,7 @@
 //   - Shell   → docker exec -it bash -l
 //   - Copy    → docker cp
 //   - Stop    → docker stop
-//   - Start   → docker start
+//   - Start   → docker start, and the guest setup if Create did not finish it
 //   - Delete  → docker rm -f + docker volume rm + os.RemoveAll(idDir), after a
 //     short-lived container has emptied what the host user may not delete
 package driver
@@ -184,13 +184,23 @@ func (d *DockerDriver) Create(_ context.Context, id string, opts CreateOptions) 
 		return fmt.Errorf("docker run: %w\n%s", err, out)
 	}
 
-	// 3. Install sudo — the lab scripts are written for Lima labs where sudo is
+	return setupDockerGuest(id)
+}
+
+// dockerSystemctlStubPath is made executable by the last setup step, so an
+// executable stub means that the guest setup is complete.
+const dockerSystemctlStubPath = "/usr/local/bin/systemctl"
+
+// setupDockerGuest prepares a new container for the lab scripts. Every step can
+// run again: Start calls it for a container whose creation was interrupted.
+func setupDockerGuest(id string) error {
+	// Install sudo — the lab scripts are written for Lima labs where sudo is
 	// present. The ubuntu:24.04 base image ships without it, so we install it
 	// here to keep all code paths identical between Docker and Lima.
 	// On failure we do NOT clean up the container or volume: created_at was
 	// written before docker run, so the lab is intentionally visible in
-	// `taxiway list` as stopped/created. The user can run `taxiway rm` to clean up —
-	// exactly as for any other partial-create failure.
+	// `taxiway list`. The user can run `taxiway up` again to finish the setup, or
+	// `taxiway rm` to clean up.
 	if out, err := exec.Command("docker", "exec", id, //nolint:gosec
 		"apt-get", "update", "-qq").CombinedOutput(); err != nil {
 		return fmt.Errorf("docker: apt-get update in %s: %w\n%s", id, err, out)
@@ -200,7 +210,7 @@ func (d *DockerDriver) Create(_ context.Context, id string, opts CreateOptions) 
 		return fmt.Errorf("docker: apt-get install sudo in %s: %w\n%s", id, err, out)
 	}
 
-	// 4. Create a Taxiway-owned non-root user and run lab commands as that
+	// Create a Taxiway-owned non-root user and run lab commands as that
 	// user. This keeps Docker behavior aligned with Lima and avoids tools such
 	// as Claude Code refusing privileged execution.
 	setupUserCmd := strings.Join([]string{
@@ -215,7 +225,7 @@ func (d *DockerDriver) Create(_ context.Context, id string, opts CreateOptions) 
 		return fmt.Errorf("docker: setup lab user in %s: %w\n%s", id, err, out)
 	}
 
-	// 5. Install container-environment shims so that bootstrap.sh and other
+	// Install container-environment shims so that bootstrap.sh and other
 	// lab scripts run identically inside Docker containers and Lima labs.
 	//
 	// Shim A — systemctl stub
@@ -238,12 +248,12 @@ func (d *DockerDriver) Create(_ context.Context, id string, opts CreateOptions) 
 	// container so that no shell quoting or escaping of newlines is needed on
 	// the host.
 	systemctlStub := dockerSystemctlStub
-	teeCmd := exec.Command("docker", "exec", "-i", id, "tee", "/usr/local/bin/systemctl") //nolint:gosec
+	teeCmd := exec.Command("docker", "exec", "-i", id, "tee", dockerSystemctlStubPath) //nolint:gosec
 	teeCmd.Stdin = strings.NewReader(systemctlStub)
 	if out, err := teeCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("docker: write systemctl stub in %s: %w\n%s", id, err, out)
 	}
-	if out, err := exec.Command("docker", "exec", id, "chmod", "+x", "/usr/local/bin/systemctl").CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := exec.Command("docker", "exec", id, "chmod", "+x", dockerSystemctlStubPath).CombinedOutput(); err != nil { //nolint:gosec
 		return fmt.Errorf("docker: chmod systemctl stub in %s: %w\n%s", id, err, out)
 	}
 
@@ -292,12 +302,31 @@ func dockerRunArgs(id, volName string, opts CreateOptions, image string) []strin
 	return args
 }
 
-// Start starts an existing (stopped) container.
-func (d *DockerDriver) Start(_ context.Context, id string) error {
+// dockerResumePackagesCmd lets the package installation of an interrupted Create
+// end, since it goes on in the container without its docker client, then
+// finishes one that was cut short with the container.
+const dockerResumePackagesCmd = `i=0; while grep -qsxE 'apt-get|dpkg' /proc/[0-9]*/comm; do i=$((i+1)); if [ "$i" -gt 120 ]; then echo 'a package installation is still running in the container; run the same command again in a few minutes' >&2; exit 1; fi; sleep 1; done; dpkg --configure -a`
+
+// Start starts an existing container, which may already be running, and
+// finishes a guest setup that an interrupted Create left incomplete.
+func (d *DockerDriver) Start(ctx context.Context, id string) error {
 	if out, err := exec.Command("docker", "start", id).CombinedOutput(); err != nil { //nolint:gosec
 		return fmt.Errorf("docker start %s: %w\n%s", id, err, out)
 	}
-	return nil
+	_, err := dockerCmd(ctx, "exec", id, "test", "-x", dockerSystemctlStubPath)
+	if err == nil {
+		return nil
+	}
+	// "test" fails without a word; an error message comes from Docker itself.
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 || len(exitErr.Stderr) > 0 {
+		return inspectionError("docker: check guest setup in "+id, err)
+	}
+	fmt.Fprintf(os.Stderr, "Finishing the interrupted setup of %s; waiting up to 2 minutes for a package installation that still runs\n", id)
+	if out, err := exec.Command("docker", "exec", id, "sh", "-c", dockerResumePackagesCmd).CombinedOutput(); err != nil { //nolint:gosec
+		return fmt.Errorf("docker: resume package setup in %s: %w\n%s", id, err, out)
+	}
+	return setupDockerGuest(id)
 }
 
 // Stop stops a running container (does not remove it).
@@ -373,22 +402,21 @@ func (d *DockerDriver) removeSharedDirs(id string) error {
 }
 
 // normaliseDockerState maps Docker container state strings to the Driver
-// contract states (running | stopped | absent).
+// contract states.
 //
-//	"running"  → "running"
 //	"exited"   → "stopped"  (container ran and exited)
 //	"created"  → "stopped"  (container was created but never started;
 //	                         semantically equivalent to stopped for callers)
 //
-// All other present-container states map to stopped: paused, restarting,
-// removing and dead containers cannot currently execute lab commands.
+// The other states (running, paused, restarting, removing, dead) keep Docker's
+// name: a paused or restarting guest is not a stopped one.
 // Absence is determined by inspect's explicit not-found diagnostic.
 func normaliseDockerState(raw string) string {
 	switch raw {
-	case "running":
-		return "running"
-	default:
+	case "exited", "created":
 		return "stopped"
+	default:
+		return raw
 	}
 }
 
@@ -405,7 +433,11 @@ func (d *DockerDriver) Status(ctx context.Context, id string) (Status, error) {
 		return Status{}, inspectionError("docker inspect "+id, err)
 	}
 
-	state := normaliseDockerState(strings.TrimSpace(string(out)))
+	raw := strings.TrimSpace(string(out))
+	if raw == "" {
+		return Status{}, fmt.Errorf("docker inspect %s: no state reported", id)
+	}
+	state := normaliseDockerState(raw)
 
 	st := Status{Name: id, State: state, Driver: "docker"}
 	if raw, err := os.ReadFile(filepath.Join(d.idDir(id), "created_at")); err == nil {

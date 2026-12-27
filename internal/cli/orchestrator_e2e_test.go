@@ -58,6 +58,8 @@ type e2eOrchestratorExpectations struct {
 	// resetStopLabel is the step the adapter's stop.sh hook plans before reset
 	// clears the workspace; empty when the adapter has no stop hook.
 	resetStopLabel string
+	// assertServicesRunning observes, before reset, what assertServicesStopped looks for.
+	assertServicesRunning func(*testing.T, *RootState, string)
 	// assertServicesStopped observes that reset stopped the adapter's services.
 	assertServicesStopped func(*testing.T, *RootState, string)
 }
@@ -77,12 +79,18 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceAssertion: "assert:workspace-cloned", workspace: e2ePlainFixtureWorkspace,
 			workspaceTrustedBeforeStart: true,
 			assertSessions:              assertE2EClaudeCodeSession,
+			resetStopLabel:              "Stopping the Claude Code session and background sessions when present",
+			assertServicesRunning:       assertE2EProcessInWorkspace,
+			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}
 	case "codex":
 		return e2eOrchestratorExpectations{
 			model: e2ePrincipalModel(t, orch), recordInput: "/status",
 			workspaceAssertion: "assert:workspace-cloned", workspace: e2ePlainFixtureWorkspace,
 			workspaceTrustedBeforeStart: true,
+			resetStopLabel:              "Stopping the Codex session and background server when present",
+			assertServicesRunning:       assertE2ECodexServerRunning,
+			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}
 	case "gastown":
 		return e2eOrchestratorExpectations{
@@ -91,7 +99,8 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			// Gastown approves each working directory when its agent launches.
 			workspaceTrustedBeforeStart: false, assertSessions: assertE2EGastownSessions,
 			checkHandoff: runE2EGastownHandoff, readinessActions: runE2EGastownReadinessActions,
-			resetStopLabel: "Stopping Gas Town services when present",
+			resetStopLabel:        "Stopping Gas Town services when present",
+			assertServicesStopped: assertE2EGastownStopped,
 		}
 	case "gascity":
 		return e2eOrchestratorExpectations{
@@ -327,6 +336,21 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	configureE2ELiteLLMModelCatalog(t, state, fakeUpstream.baseURL)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	runE2EInvalidModelSelections(t, root, tb, state, id, lab, orch)
+	if orch == "codex" {
+		runE2EStep(t, "taxiway:up[--type=codex,missing-login,rejected]", func(t *testing.T) {
+			t.Setenv("TAXIWAY_AUTH_DIR", t.TempDir())
+			_, _, err := execDockerRoot(t, root, tb, "up", lab, "--type", orch, "--set", "model="+expectations.model)
+			runE2EAssert(t, "assert:missing-login-rejected", func(t *testing.T) {
+				require.ErrorContains(t, err, "Codex credentials are not configured")
+			})
+			runE2EAssert(t, "assert:lab-and-state-absent", func(t *testing.T) {
+				exists, err := state.Driver.Exists(context.Background(), id)
+				require.NoError(t, err)
+				require.False(t, exists, "a missing login must not create a lab")
+				require.NoDirExists(t, filepath.Join(stateDir, lab), "a missing login must not write lab state")
+			})
+		})
+	}
 	dryRunLabels := e2eSemanticDryRunLabels(orch)
 
 	runE2EStep(t, fmt.Sprintf("taxiway:create[--type=%s,--dry-run]", orch), func(t *testing.T) {
@@ -380,10 +404,11 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			out, err := exec.CommandContext(ctx, "docker", "unpause", id).CombinedOutput()
 			require.NoError(t, err, "resume owned lab: %s", out)
 		})
-		runE2EAssert(t, "assert:paused-lab-reported-stopped", func(t *testing.T) {
+		runE2EAssert(t, "assert:paused-lab-reported-paused", func(t *testing.T) {
 			st, err := state.Driver.Status(context.Background(), id)
 			require.NoError(t, err)
-			require.Equal(t, "stopped", st.State, "paused lab must stay within the status contract")
+			require.Equal(t, "paused", st.State, "a paused lab must not be reported as stopped")
+			require.Contains(t, runE2ECommand(t, root, tb, "list", lab), "paused")
 		})
 	})
 
@@ -753,6 +778,40 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 
 	runE2ERecordScenario(t, root, tb, state, lab, orch)
 
+	restartSidecar := e2eLabLiteLLMContainer(state, config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()})
+	downLabAndGateway := func(t *testing.T) {
+		runE2ECommand(t, root, tb, "down", lab)
+		runE2EAssert(t, "assert:gateway-stopped-with-lab", func(t *testing.T) {
+			require.NotEqual(t, "running", e2eDockerContainerState(t, restartSidecar))
+		})
+	}
+	assertGatewayRestarted := func(t *testing.T) {
+		require.Equal(t, "running", e2eDockerContainerState(t, restartSidecar))
+	}
+	assertLabRestarted := func(t *testing.T) {
+		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
+			assertE2EList(t, root, tb, lab, orch, "running", "started")
+		})
+		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) {
+			assertE2EShellCheck(t, root, tb, lab, orch)
+		})
+	}
+	runE2EStep(t, "taxiway:down@before-create", downLabAndGateway)
+	runE2EStep(t, "taxiway:create[stopped-lab]", func(t *testing.T) {
+		runE2ECommand(t, root, tb, "create", lab, "--type", orch)
+		runE2EAssert(t, "assert:gateway-restarted-with-lab", assertGatewayRestarted)
+	})
+	runE2EStep(t, "taxiway:start@after-create", func(t *testing.T) {
+		runE2ECommand(t, root, tb, "start", lab)
+		assertLabRestarted(t)
+	})
+	runE2EStep(t, "taxiway:down@before-up-from-start", downLabAndGateway)
+	runE2EStep(t, "taxiway:up[--from=start,stopped-lab]", func(t *testing.T) {
+		runE2ECommand(t, root, tb, "up", lab, "--from", "start")
+		runE2EAssert(t, "assert:gateway-restarted-with-lab", assertGatewayRestarted)
+		assertLabRestarted(t)
+	})
+
 	runE2EStep(t, "taxiway:reset[confirmation-required]", func(t *testing.T) {
 		before, err := os.ReadDir(phases.Dir(stateDir, id))
 		require.NoError(t, err)
@@ -835,6 +894,11 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2EStep(t, "fixture:resume-owned-agent-after-rm-preview", func(t *testing.T) { rmResume(t) })
 	}
 	runE2EStep(t, "taxiway:reset[--yes]", func(t *testing.T) {
+		if expectations.assertServicesRunning != nil {
+			runE2EAssert(t, "assert:orchestrator-services-running", func(t *testing.T) {
+				expectations.assertServicesRunning(t, state, id)
+			})
+		}
 		runE2ECommand(t, root, tb, "reset", "--yes", lab)
 		_, err := os.Stat(phases.Dir(stateDir, id))
 		require.True(t, os.IsNotExist(err), "successful reset clears lifecycle markers")
@@ -1907,27 +1971,48 @@ def native_agent_running():
         except (OSError, UnicodeError):
             pass
     return None
+def compact(text):
+    # The agents wrap a long prompt themselves, so compare without white space.
+    return ''.join(text.split())
+def wait_for_text(text, inside, failure):
+    # A submitted prompt stays on the screen, above the sign of the empty box.
+    # Look at the visible screen only: older signs in the history are no input box.
+    started = time.monotonic()
+    while True:
+        capture = run('capture-pane', '-p', '-J', '-t', session)
+        _, sign, box = capture.rpartition('›' if session == 'codex' else '❯')
+        if sign and (compact(text) in compact(box)) == inside:
+            return time.monotonic() - started
+        if time.monotonic() - started > 20:
+            print(capture[-2400:], file=sys.stderr)
+            raise RuntimeError(failure if sign else 'prompt perhaps not submitted: no input box on the screen')
+        time.sleep(.1)
 def submit(request_nonce):
+    text = 'Reply only with the SHA256 hex digest of this nonce: ' + request_nonce
     if native:
         # Use the orchestrator's documented messaging API (gt nudge, gc session
         # submit). Idle was verified above, so delivery is immediate.
         env = dict(os.environ, PATH=str(pathlib.Path.home() / '.local/bin') + ':' + os.environ['PATH'])
-        subprocess.check_output(native[1:] + ['Reply only with the SHA256 hex digest of this nonce: ' + request_nonce],
-                                cwd=native[0], env=env, text=True, timeout=35)
+        subprocess.check_output(native[1:] + [text], cwd=native[0], env=env, text=True, timeout=35)
         return
-    if session != 'codex':
-        # Match Gastown v1.2.1's native SendKeys protocol: literal input and
-        # its documented 100ms debounce prevent a missed Enter after handoff.
-        run('send-keys', '-t', session, '-l', 'Reply only with the SHA256 hex digest of this nonce: ' + request_nonce)
-        time.sleep(.1)
-        run('send-keys', '-t', session, 'Enter')
-        return
-    run('set-buffer', '-b', request_nonce, 'Reply only with the SHA256 hex digest of this nonce: ' + request_nonce)
-    try:
-        run('paste-buffer', '-p', '-b', request_nonce, '-t', session)
-    finally:
-        run('delete-buffer', '-b', request_nonce)
+    if session == 'codex':
+        run('set-buffer', '-b', request_nonce, text)
+        try:
+            run('paste-buffer', '-p', '-b', request_nonce, '-t', session)
+        finally:
+            run('delete-buffer', '-b', request_nonce)
+    else:
+        run('send-keys', '-t', session, '-l', text)
+    # An agent that still starts can read the text and Enter together, and then
+    # takes Enter for a new line. So press it once the agent shows the text.
+    shown = wait_for_text(text, True, 'prompt not submitted: its text did not appear in the input box; '
+                                      'Enter was not pressed')
+    print('prompt visible %.1f s after typing' % shown)
+    # A margin: the agent can show the text just before it is ready for Enter.
+    time.sleep(.3)
     run('send-keys', '-t', session, 'Enter')
+    # Never press Enter again: a user would meet the same lost prompt.
+    wait_for_text(text, False, 'prompt not submitted: its text is still in the input box after one Enter')
 while True:
     pane = run('display-message', '-p', '-t', session, '#{pane_dead}|#{pane_current_command}')
     assert pane.split('|')[0] == '0', 'interactive agent exited before request'
@@ -1953,7 +2038,7 @@ while time.monotonic() < deadline:
     time.sleep(.5)
 else:
     # Fixture-only captures: bounded, no environment or credential files.
-    print(capture[-2400:], file=sys.stderr)
+    print(run('capture-pane', '-p', '-J', '-S', '-100', '-t', session)[-2400:], file=sys.stderr)
     raise RuntimeError('no completed interactive response; inspect startup/dialog or gateway errors')
 if session == 'codex':
     # A live pane and gateway are insufficient: the controlled upstream rejects
@@ -2546,6 +2631,68 @@ while True:
     assert time.monotonic() < deadline, 'the init left orphan zombies: %s' % orphans
     time.sleep(0.5)
 `)
+}
+
+// assertE2EGastownStopped requires Taxiway's sessions to be closed and no process to
+// work in the HQ, deleted or not. gt down keeps the town's tmux server on purpose.
+func assertE2EGastownStopped(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c", `
+left=0
+for session in feed dashboard gastown; do
+  if tmux has-session -t "=$session" 2>/dev/null; then echo "session $session"; left=1; fi
+done
+for proc in /proc/[0-9]*; do
+  cwd="$(readlink "$proc/cwd" 2>/dev/null)" || continue
+  case "$cwd" in
+    /lab/work/gt|"/lab/work/gt (deleted)"|/lab/work/gt/*) ;;
+    *) continue ;;
+  esac
+  name="$(cat "$proc/comm" 2>/dev/null)" || continue
+  case "$name" in tmux*) continue ;; esac
+  echo "process ${proc##*/} $name ($cwd)"; left=1
+done
+exit "$left"`}, Stdout: &stdout, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "Gas Town still runs:\n%s%s", stdout.String(), stderr.String())
+}
+
+// Without it, a client that ended before reset would pass for one that reset stopped.
+func assertE2EProcessInWorkspace(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c",
+		`for p in /proc/[0-9]*; do case "$(readlink "$p/cwd" 2>/dev/null)" in "/lab/work"*"(deleted)") ;; "/lab/work"*) exit 0 ;; esac; done; exit 1`}, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "no process works in /lab/work before reset: %s", stderr.String())
+}
+
+// The client alone would hide that reset had no background server to stop.
+func assertE2ECodexServerRunning(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	assertE2EProcessInWorkspace(t, state, id)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"pgrep", "-f", "[c]odex app-server.*managed-daemon"}})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "the Codex background server does not run before reset")
+}
+
+// The native client worked in /lab/work, which reset cleared.
+func assertE2ENoProcessInDeletedDirectory(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c",
+		`for p in /proc/[0-9]*; do d="$(readlink "$p/cwd" 2>/dev/null)" || continue; case "$d" in "/lab/work"*"(deleted)") echo "${p#/proc/} $d"; found=1 ;; esac; done; [ -z "${found:-}" ]`}, Stdout: &stdout, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "processes still running in a deleted directory after reset: %s%s", stdout.String(), stderr.String())
 }
 
 // After reset, the stop hook left no Gas City supervisor or deferred-nudge
@@ -3554,15 +3701,16 @@ func assertE2ENodeToolchain(t *testing.T, state *RootState, id string) {
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	result, err := state.Driver.Exec(ctx, id, driver.ExecRequest{
-		Argv:   []string{"bash", "-lc", "set -e; node --version; npm --version"},
+		Argv:   []string{"bash", "-lc", "set -e; node --version; npm --version; corepack --version; command -v pnpm; command -v yarn"},
 		Stdout: &stdout, Stderr: &stderr,
 	})
 	require.NoError(t, err)
-	require.Zero(t, result.ExitCode, "Node.js/npm toolchain: %s", stderr.String())
+	require.Zero(t, result.ExitCode, "Node.js, npm and Corepack toolchain: %s", stderr.String())
 	versions := strings.Fields(stdout.String())
-	require.Len(t, versions, 2)
-	require.Regexp(t, `^v22\.[0-9]+\.[0-9]+$`, versions[0])
+	require.Len(t, versions, 5)
+	require.Regexp(t, `^v24\.[0-9]+\.[0-9]+$`, versions[0])
 	require.Regexp(t, `^[0-9]+\.[0-9]+\.[0-9]+`, versions[1])
+	require.Regexp(t, `^[0-9]+\.[0-9]+\.[0-9]+`, versions[2])
 }
 
 func assertE2EGatewayModels(t *testing.T, state *RootState, id, orch string) {

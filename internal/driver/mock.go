@@ -358,7 +358,7 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 
 	// Use real workdir for execution (not /lab which doesn't exist locally).
 	workdir := req.Workdir
-	if workdir == "/lab" && m.RepoDir != "" {
+	if (workdir == "" || workdir == "/lab") && m.RepoDir != "" {
 		workdir = m.RepoDir
 	}
 

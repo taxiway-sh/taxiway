@@ -52,7 +52,8 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
 **Adapter**
 
 - `orchestrators/<name>/manifest.yaml`: name, description, `docs_url`,
-  supported agents and settings (defaults, examples, phases).
+  supported agents and settings (examples, phases, and either a fixed `default`
+  or a `default_note` that says what an omitted setting does).
 - `orchestrators/<name>/install.sh`, `verify.sh`, `workspace.sh`, `start.sh`,
   `doctor.sh`, and `stop.sh` when the adapter starts services; shared helpers
   in `orchestrators/<name>/lib.sh`.

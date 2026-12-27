@@ -554,7 +554,7 @@ func TestBootstrapDryRunPrintsSemanticSteps(t *testing.T) {
 		"Updating apt cache",
 		"Installing base packages",
 		"Installing Docker",
-		"Installing Node.js 22",
+		"Installing Node.js 24",
 		"Enabling Corepack",
 		"Toolchain summary",
 		"Enabling tmux mouse support in " + tmuxPath,
@@ -601,7 +601,7 @@ func TestFlatVerbs_CreateDryRunDoesNotCreateOrMark(t *testing.T) {
 }
 
 func TestFlatVerbs_ResetDryRunKeepsMarkersAndShowsPlan(t *testing.T) {
-	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	id := createAliasLab(t, state, "gastown")
 	require.NoError(t, phases.Mark(stateDir, id, phases.PhaseBootstrap))
@@ -611,6 +611,8 @@ func TestFlatVerbs_ResetDryRunKeepsMarkersAndShowsPlan(t *testing.T) {
 	require.True(t, phases.Done(stateDir, id, phases.PhaseBootstrap))
 	require.Less(t, strings.Index(out, "[gastown-stop] Stopping Gas Town services"), strings.Index(out, "[reset] Clearing /lab/work contents"))
 	require.Contains(t, out, "Clearing lifecycle phase markers")
+	require.Equal(t, "stop.sh", mock.ExecLog[0])
+	require.Equal(t, "gastown", mock.ExecEnvLog[0]["TAXIWAY_LAB"])
 }
 
 func TestFlatVerbs_ResetStopsAdapterServicesBeforeClearing(t *testing.T) {
@@ -620,6 +622,7 @@ func TestFlatVerbs_ResetStopsAdapterServicesBeforeClearing(t *testing.T) {
 	_, _, err := execAlias(t, root, stdout, stderr, "reset", "--yes", "gastown")
 	require.NoError(t, err)
 	require.Equal(t, []string{"stop.sh", "reset.sh"}, mock.ExecLog)
+	require.Equal(t, "gastown", mock.ExecEnvLog[0]["TAXIWAY_LAB"], "the hook's messages name the lab")
 }
 
 func TestFlatVerbs_ResetWithoutStopHookOnlyClears(t *testing.T) {

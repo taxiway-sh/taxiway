@@ -24,11 +24,10 @@ func TestNormaliseDockerState(t *testing.T) {
 		{"running", "running"},
 		{"exited", "stopped"},
 		{"created", "stopped"}, // container stuck at docker run (never started)
-		{"paused", "stopped"},
-		{"dead", "stopped"},
-		{"restarting", "stopped"},
-		{"removing", "stopped"},
-		{"", "stopped"},
+		{"paused", "paused"},
+		{"dead", "dead"},
+		{"restarting", "restarting"},
+		{"removing", "removing"},
 	}
 	for _, tc := range cases {
 		got := normaliseDockerState(tc.in)
@@ -263,6 +262,7 @@ exit 0
 
 	require.Equal(t, []string{
 		"start taxiway-demo",
+		"exec taxiway-demo test -x /usr/local/bin/systemctl",
 		"stop taxiway-demo",
 		"cp /host/file taxiway-demo:/lab/file",
 		"exec taxiway-demo chown -R taxiway:taxiway /lab/file",
@@ -270,6 +270,48 @@ exit 0
 		"volume rm taxiway-taxiway-demo-lab",
 	}, readCommandLog(t, logPath))
 	require.NoDirExists(t, filepath.Join(stateDir, "demo"))
+}
+
+func TestDockerStartFinishesInterruptedSetup(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		probeExit string
+		probeErr  string
+		wantErr   string
+		wantSetup bool
+	}{
+		{name: "complete setup", probeExit: "0"},
+		{name: "interrupted setup", probeExit: "1", wantSetup: true},
+		{name: "failed check", probeExit: "126", wantErr: "check guest setup in taxiway-demo"},
+		{name: "container stopped again", probeExit: "1", probeErr: "container is not running", wantErr: "container is not running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logPath := installFakeDocker(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_DOCKER_LOG"
+case "$*" in
+  *"test -x /usr/local/bin/systemctl") printf '%s' '`+tc.probeErr+`' >&2; exit `+tc.probeExit+` ;;
+esac
+exit 0
+`)
+
+			err := NewDockerDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
+
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			log := strings.Join(readCommandLog(t, logPath), "\n")
+			require.Contains(t, log, "start taxiway-demo")
+			if tc.wantSetup {
+				require.Contains(t, log, "exec taxiway-demo sh -c "+dockerResumePackagesCmd)
+				require.Contains(t, log, "useradd -m")
+				require.Contains(t, log, "exec taxiway-demo chmod +x /usr/local/bin/systemctl")
+			} else {
+				require.NotContains(t, log, "useradd")
+			}
+		})
+	}
 }
 
 func TestDockerDeleteToleratesMissingContainerAndVolume(t *testing.T) {
@@ -390,6 +432,14 @@ exit 1
 	require.Equal(t, "stopped", status.State)
 	require.Equal(t, "docker", status.Driver)
 	require.False(t, status.Created.IsZero())
+}
+
+func TestDockerStatusWithoutReportedStateFails(t *testing.T) {
+	installFakeDocker(t, "#!/bin/sh\nexit 0\n")
+
+	_, err := NewDockerDriver(t.TempDir()).Status(context.Background(), "taxiway-demo")
+
+	require.ErrorContains(t, err, "docker inspect taxiway-demo: no state reported")
 }
 
 func TestDockerMissingInspectionMeansAbsent(t *testing.T) {

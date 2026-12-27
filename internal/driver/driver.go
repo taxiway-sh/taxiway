@@ -93,7 +93,7 @@ type ExecResult struct {
 // Status describes the current state of a lab runtime.
 type Status struct {
 	Name    string
-	State   string // "running" | "stopped" | "absent"
+	State   string // "running" | "stopped" | "absent" | "unknown", or another state under the name Docker or Lima gives it, such as "paused" or "broken"
 	Driver  string
 	Created time.Time
 	Extra   map[string]string // driver-specific metadata (e.g. session_id, ip)
