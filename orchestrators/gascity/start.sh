@@ -57,12 +57,14 @@ if [[ "$FORCE" == "true" && -n "${TAXIWAY_REPO_URL:-}" ]]; then
 fi
 readonly _TAXIWAY_DELETE_CITY="$FORCE"
 
+taxiway_save_command_mode
 if [ -f "${HOME}/.config/taxiway/env" ]; then
     set -a
     # shellcheck disable=SC1091
     . "${HOME}/.config/taxiway/env"
     set +a
 fi
+taxiway_restore_command_mode
 
 if ! taxiway_is_plan; then
     # shellcheck source=../../agents/claude-code/env.sh

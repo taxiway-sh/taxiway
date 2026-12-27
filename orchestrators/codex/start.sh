@@ -13,12 +13,14 @@ source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null 
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 
+taxiway_save_command_mode
 if [ -f "${HOME}/.config/taxiway/env" ]; then
     set -a
     # shellcheck disable=SC1091
     . "${HOME}/.config/taxiway/env"
     set +a
 fi
+taxiway_restore_command_mode
 
 # shellcheck source=../../agents/codex/env.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../agents/codex/env.sh"

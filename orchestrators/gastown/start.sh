@@ -17,12 +17,14 @@ log() { printf '\n\033[1;34m[gastown-start]\033[0m %s\n' "$*"; }
 readonly _TAXIWAY_COMMAND_FORCE="${TAXIWAY_FORCE:-false}"
 readonly _TAXIWAY_COMMAND_FORCE_CONFIRMED="${TAXIWAY_FORCE_CONFIRMED:-false}"
 
+taxiway_save_command_mode
 if [ -f "${HOME}/.config/taxiway/env" ]; then
     set -a
     # shellcheck disable=SC1091
     . "${HOME}/.config/taxiway/env"
     set +a
 fi
+taxiway_restore_command_mode
 
 if ! taxiway_is_plan; then
     # shellcheck source=../../agents/claude-code/env.sh
