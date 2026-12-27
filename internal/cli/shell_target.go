@@ -65,7 +65,7 @@ func resolveShellTarget(ctx context.Context, state *RootState, ref config.LabRef
 
 // ensureLabRunning fails when the lab is stopped, naming startCommand, or when its
 // container or VM is gone: only a forced up then sets up a new one.
-func ensureLabRunning(ctx context.Context, d driver.Driver, ref config.LabRef, startCommand string) error {
+func ensureLabRunning(ctx context.Context, d driver.Driver, ref config.LabRef, state *RootState, startCommand string) error {
 	status, err := d.Status(ctx, idName(ref.Lab))
 	if err != nil {
 		return fmt.Errorf("check lab state: %w", err)
@@ -74,12 +74,13 @@ func ensureLabRunning(ctx context.Context, d driver.Driver, ref config.LabRef, s
 	case "running":
 		return nil
 	case "absent":
-		warning := ""
+		first := ""
 		if ref.Workspace != nil && ref.Workspace.Repo != "" {
 			// This up updates the repository on the host from its source.
-			warning = "\n\nFirst fetch the work that was pushed only to the lab's local repository: this command may replace it."
+			first = fmt.Sprintf("first fetch the work that was pushed only to its local repository, %s, because the next command may replace it; then ",
+				hostWorkspaceBareRepoPath(config.StateDir(state.Flags.StateDir, state.RepoDir), ref))
 		}
-		return fmt.Errorf("the container or VM of lab %q no longer exists; create it again with: %s%s", ref.Lab, resumeFromBeginningCommand(ref), warning)
+		return fmt.Errorf("the container or VM of lab %q no longer exists; %screate it again with: %s", ref.Lab, first, resumeFromBeginningCommand(ref))
 	default:
 		return fmt.Errorf("lab %q is not running; start it with: %s", ref.Lab, startCommand)
 	}
@@ -96,15 +97,15 @@ func ensureTmuxSession(ctx context.Context, state *RootState, ref config.LabRef,
 	})
 	if err != nil || res.ExitCode != 0 {
 		// The command fails in the same way when the lab itself is stopped.
-		if err := ensureLabRunning(ctx, d, ref, "taxiway up "+ref.Lab); err != nil {
+		if err := ensureLabRunning(ctx, d, ref, state, "taxiway up "+ref.Lab); err != nil {
 			return err
 		}
 		if err != nil {
 			return fmt.Errorf("check shell session of lab %q: %w", ref.Lab, err)
 		}
 		return fmt.Errorf(
-			"lab %q shell session %q is not running\n\nThe tmux session may have been closed, for example after exiting the agent or pressing Ctrl-C, or the last start failed.\n\nEnter the lab without it:\ttaxiway shell %s --no-session\nDiagnose with:\ttaxiway doctor %s\nStart it again, once the cause of a failed start is fixed:\ttaxiway up %s --from start --force",
-			ref.Lab, session, ref.Lab, ref.Lab, ref.Lab,
+			"lab %q shell session %q is not running\n\nThe tmux session may have been closed, for example after exiting the agent or pressing Ctrl-C, or the last start failed.\n\nEnter the lab without it:\ttaxiway shell %s --no-session\nDiagnose with:\ttaxiway doctor %s\nStart it again, once the cause of a failed start is fixed:\ttaxiway up %s --from start --force\nFinish a preparation that never ended:\ttaxiway up %s",
+			ref.Lab, session, ref.Lab, ref.Lab, ref.Lab, ref.Lab,
 		)
 	}
 	return nil

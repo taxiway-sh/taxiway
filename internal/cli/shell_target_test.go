@@ -99,7 +99,6 @@ func TestShellTargetOfALabThatIsNotRunning(t *testing.T) {
 			}
 
 			require.NoError(t, mock.Stop(context.Background(), id))
-			mock.ExecResponder = failedWithoutError
 			_, _, err := execAlias(t, root, stdout, stderr, args...)
 			require.EqualError(t, err, `lab "gastown" is not running; start it with: `+tc.start)
 		})
@@ -123,18 +122,21 @@ func TestShellOfALabWhoseContainerIsGone(t *testing.T) {
 	createAliasLab(t, state, "gastown")
 	state.Driver = goneLabDriver{mock}
 	mock.ExecResponder = failedWithoutError
-	message := `the container or VM of lab "gastown" no longer exists; create it again with: taxiway up gastown --type gastown --force`
+	message := `the container or VM of lab "gastown" no longer exists; `
+	create := "create it again with: taxiway up gastown --type gastown --force"
 
 	for _, args := range [][]string{{"shell", "gastown"}, {"shell", "gastown", "--no-session"}} {
 		_, _, err := execAlias(t, root, stdout, stderr, args...)
-		require.EqualError(t, err, message)
+		require.EqualError(t, err, message+create)
 	}
 
 	require.NoError(t, mock.WriteLabRef(t.Context(), idName("gastown"), config.LabRef{
 		Lab: "gastown", Orch: "gastown", Driver: "mock", Workspace: &config.Workspace{Repo: "https://github.com/acme/demo.git"},
 	}))
 	_, _, err := execAlias(t, root, stdout, stderr, "shell", "gastown")
-	require.ErrorContains(t, err, message+"\n\nFirst fetch the work that was pushed only to the lab's local repository")
+	repository := filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), "gastown", "git", "demo.git")
+	require.EqualError(t, err, message+"first fetch the work that was pushed only to its local repository, "+repository+
+		", because the next command may replace it; then "+create)
 }
 
 func TestShellTargetReportsADriverError(t *testing.T) {
