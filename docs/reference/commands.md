@@ -57,7 +57,7 @@ because the tasks of the repository could be lost, and lists nothing: see
 | `taxiway doctor <lab>` | Diagnose the lab environment |
 | `taxiway down <lab>` | Stop a lab and preserve its state |
 | `taxiway rm <lab>` | Delete a lab |
-| `taxiway reset <lab> --yes` | Reset a lab and clear phase markers after success |
+| `taxiway reset <lab> --yes` | Stop the agent or orchestrator, reset a lab and clear phase markers after success; `taxiway up` starts it again |
 
 ## Runtime
 
