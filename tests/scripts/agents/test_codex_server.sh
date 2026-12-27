@@ -122,7 +122,7 @@ else
     echo "  SKIP: the updater is identified through /proc, which this host does not have"
 fi
 
-echo "=== Outside a lab, as with the mock driver ==="
+echo "=== Outside a lab ==="
 fresh_home
 echo '{}' > "$state/daemon.pid"
 scripts="$REPO_ROOT"

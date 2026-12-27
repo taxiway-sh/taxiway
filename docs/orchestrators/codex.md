@@ -116,8 +116,9 @@ Codex uses the server for the agents dashboard and for "Run in background".
 
 - `taxiway reset` stops the server and its updater, also when you started them
   yourself. A running task has 10 seconds to end. If one of them cannot be stopped,
-  the reset fails before it clears the workspace. Another process that the agent
-  detached from its session, such as a development server, is left running.
+  the reset fails before it clears the workspace. A command that the agent was
+  running, such as a development server, may go on after `reset`; `taxiway down` then
+  `taxiway up` ends it.
 - With an exact `codex-version`, Taxiway turns the updater off
   (`updater.autoUpdateEnabled` in the lab's `~/.codex/app-server-daemon/settings.json`)
   and moves the server's copy to this release when the agent starts. A value that you

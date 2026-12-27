@@ -9,8 +9,8 @@ taxiway_can_inspect() {
 }
 
 # taxiway_in_lab tells whether this script runs in a lab, where Taxiway mounts it under
-# /lab. The mock driver runs the same scripts on the host, with the user's own home,
-# agents and tmux sessions.
+# /lab. Run on a host by mistake, a hook would act on the user's own agents and tmux
+# sessions.
 taxiway_in_lab() {
   [[ "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" == /lab/infra/commands ]]
 }
