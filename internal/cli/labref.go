@@ -51,9 +51,10 @@ func makeLabRef(lab, orchType string) (config.LabRef, error) {
 }
 
 // keepSavedLab replaces ref with what is saved for its lab, if anything, and
-// refuses another explicit driver or type. A lab whose creation left nothing
-// accepts them, but not another type once a profile or settings, which belong to
-// a type, are saved. LAB_DRIVER is only a default for new labs.
+// refuses another explicit driver or type. Another type is accepted for a lab
+// whose creation left nothing, unless a profile or settings, which belong to a
+// type, are saved. Another driver never is: the saved one may still hold files of
+// the lab. LAB_DRIVER is only a default for new labs.
 func keepSavedLab(ctx context.Context, state *RootState, ref *config.LabRef, typeExplicit bool, errOut io.Writer) error {
 	saved, ok, err := state.Driver.ReadLabRef(ctx, idName(ref.Lab))
 	if err != nil {
@@ -65,23 +66,7 @@ func keepSavedLab(ctx context.Context, state *RootState, ref *config.LabRef, typ
 	if saved.Driver == "" {
 		return fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
 	}
-	if saved.Orch == "" {
-		saved.Orch = ref.Orch
-	}
-	requested := state.Flags.DriverName
-	otherDriver := requested != "" && requested != saved.Driver
-	otherType := typeExplicit && ref.Orch != saved.Orch
-	unused := false
-	if otherDriver || otherType {
-		names := []string{saved.Driver}
-		if otherDriver {
-			names = append(names, requested)
-		}
-		if unused, err = neverCreated(ctx, state, ref.Lab, names); err != nil {
-			fmt.Fprintf(errOut, "⚠  Could not check whether lab %q has a container or VM: %v\n", ref.Lab, err)
-		}
-	}
-	if otherDriver && !unused {
+	if requested := state.Flags.DriverName; requested != "" && requested != saved.Driver {
 		fmt.Fprintf(errOut,
 			"⚠  Lab %q already exists with --driver=%s\n"+
 				"   Omit --driver to re-use it, or create another lab: taxiway up <new-lab> --driver %s\n"+
@@ -90,13 +75,19 @@ func keepSavedLab(ctx context.Context, state *RootState, ref *config.LabRef, typ
 		)
 		return fmt.Errorf("lab %q already exists with driver %q (requested %q)", ref.Lab, saved.Driver, requested)
 	}
-	if otherType && (!unused || saved.OrchestratorProfile != nil || len(saved.Settings) > 0) {
-		return refuseOtherType(errOut, ref.Lab, saved.Orch, ref.Orch)
+	if saved.Orch == "" {
+		saved.Orch = ref.Orch
 	}
-	if otherDriver {
-		saved.Driver = requested
-	}
-	if otherType {
+	if typeExplicit && ref.Orch != saved.Orch {
+		unused, err := neverCreated(ctx, state, ref.Lab, saved.Driver)
+		if err != nil {
+			fmt.Fprintf(errOut, "⚠  Could not check whether lab %q has a container or VM: %v\n", ref.Lab, err)
+		}
+		if !unused || saved.OrchestratorProfile != nil || len(saved.Settings) > 0 {
+			err := refuseOtherType(errOut, ref.Lab, saved.Orch, ref.Orch)
+			fmt.Fprintln(errOut, "   To create or start it with its own type, omit --type.")
+			return err
+		}
 		saved.Orch = ref.Orch
 	}
 	saved.Lab = ref.Lab
@@ -105,29 +96,24 @@ func keepSavedLab(ctx context.Context, state *RootState, ref *config.LabRef, typ
 }
 
 // neverCreated reports whether the create phase of a saved lab never ended well
-// and none of the named drivers has a container or VM for it. When in doubt, it
-// says no.
-func neverCreated(ctx context.Context, state *RootState, lab string, driverNames []string) (bool, error) {
+// and its driver has no container or VM for it. When in doubt, it says no.
+func neverCreated(ctx context.Context, state *RootState, lab, driverName string) (bool, error) {
 	id := idName(lab)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	// The first create phase that ends well makes the phases directory, which only
-	// `reset` removes. The scripts that run in the lab, `reset` included, write the
-	// events, which `reset` keeps.
+	// `reset` removes. Any later phase or `auth`, even one that fails, and `reset`
+	// itself make the events file, which `reset` keeps.
 	for _, path := range []string{phases.Dir(stateDir, id), driver.EventsJSONLPath(stateDir, id)} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			return false, err
 		}
 	}
-	for _, name := range driverNames {
-		d, err := driverForRef(state, config.LabRef{Lab: lab, Driver: name})
-		if err != nil {
-			return false, err
-		}
-		if exists, err := d.Exists(ctx, id); err != nil || exists {
-			return false, err
-		}
+	d, err := driverForRef(state, config.LabRef{Lab: lab, Driver: driverName})
+	if err != nil {
+		return false, err
 	}
-	return true, nil
+	exists, err := d.Exists(ctx, id)
+	return err == nil && !exists, err
 }
 
 // refuseOtherType says how to go on when a lab was made with another type.

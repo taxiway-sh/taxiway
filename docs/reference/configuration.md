@@ -59,7 +59,8 @@ Driver resolution order for a new lab is:
 2. `LAB_DRIVER`
 3. auto-detection: Lima when `limactl` is available, then Docker
 
-An existing lab keeps the driver it was created with.
+An existing lab keeps the driver it was created with, and `taxiway create` refuses
+another `--driver` for it.
 
 See [Drivers](../README.md#drivers) for Lima and Docker details.
 
