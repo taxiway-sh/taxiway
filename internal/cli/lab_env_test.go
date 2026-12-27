@@ -96,6 +96,9 @@ func TestPrepareLabLiteLLMSidecarFilesWritesComposeAndRoute(t *testing.T) {
 	assert.Contains(t, composeText, liteLLMCodexSessionMapperAssetPath(state))
 	assert.Contains(t, composeText, liteLLMChatGPTPricingAssetPath(state)+":/app/chatgpt_pricing.py:ro")
 	assert.Contains(t, composeText, liteLLMChatGPTTokenStateDir(observabilityDir))
+	tokenDir, err := os.Stat(liteLLMChatGPTTokenStateDir(observabilityDir))
+	require.NoError(t, err, "the mounted directory exists before Compose starts")
+	assert.Equal(t, os.FileMode(0o700), tokenDir.Mode().Perm())
 
 	config, err := os.ReadFile(filepath.Join(labGatewayDir(stateDir, ref), "litellm_config.yaml"))
 	require.NoError(t, err)
