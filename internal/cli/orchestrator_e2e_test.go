@@ -1295,7 +1295,7 @@ func captureE2EDryRunRuntime(t *testing.T, state *RootState, frozenTmux bool) ma
 		fmt.Fprintln(hash, strings.Join(lines, "\n"))
 	}
 	snapshot := map[string]string{"host state and Docker resources": fmt.Sprintf("%x", hash.Sum(nil))}
-	refs, err := collectDestroyLabRefs(stateDir)
+	refs, _, err := collectDestroyLabRefs(stateDir)
 	require.NoError(t, err)
 	d := driver.NewDockerDriver(stateDir)
 	for _, ref := range refs {

@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -1325,9 +1326,10 @@ directories first. In the lab state directory, it deletes only labs.`,
 type destroyScope struct {
 	labStateDir string
 	labs        []config.LabRef
-	labDirs     []string // directories of labStateDir that belong to labs
-	kept        []string // its other entries: --state-dir can name any directory
-	otherDirs   []string // proxy and observability
+	renamed     []config.LabRef // labs whose state directory has another name
+	labDirs     []string        // directories of labStateDir that belong to labs
+	kept        []string        // its other entries: --state-dir can name any directory
+	otherDirs   []string        // proxy and observability
 }
 
 func planDestroy(labStateDir string, otherDirs ...string) (destroyScope, error) {
@@ -1340,11 +1342,11 @@ func planDestroy(labStateDir string, otherDirs ...string) (destroyScope, error) 
 		}
 	}
 	scope := destroyScope{labStateDir: labStateDir, otherDirs: otherDirs}
-	labs, err := collectDestroyLabRefs(labStateDir)
+	labs, renamed, err := collectDestroyLabRefs(labStateDir)
 	if err != nil {
 		return scope, err
 	}
-	scope.labs = labs
+	scope.labs, scope.renamed = labs, renamed
 	entries, err := os.ReadDir(labStateDir)
 	if os.IsNotExist(err) {
 		return scope, nil
@@ -1397,16 +1399,15 @@ func holdsOnlyLabFiles(dir string) bool {
 }
 
 func (scope destroyScope) print(w io.Writer) {
-	labs := "none"
-	if len(scope.labs) > 0 {
-		names := make([]string, len(scope.labs))
-		for i, ref := range scope.labs {
-			names[i] = ref.Lab
-		}
-		labs = strings.Join(names, ", ")
+	var names []string
+	for _, ref := range slices.Concat(scope.labs, scope.renamed) {
+		names = append(names, ref.Lab)
 	}
-	fmt.Fprintf(w, "Labs to delete: %s\n", labs)
-	if len(scope.labs) > 0 || len(scope.labDirs) > 0 {
+	fmt.Fprintf(w, "Labs to delete: %s\n", cmp.Or(strings.Join(names, ", "), "none"))
+	for _, ref := range scope.renamed {
+		fmt.Fprintf(w, "  %s: its state directory has another name and is kept. Its container or VM is deleted.\n", ref.Lab)
+	}
+	if len(names) > 0 || len(scope.labDirs) > 0 {
 		fmt.Fprintln(w, "  "+labDeletionScope)
 	}
 	fmt.Fprintln(w, "Directories to delete:")
@@ -1507,6 +1508,15 @@ func destroyTaxiwayRuntime(w io.Writer, state *RootState, scope destroyScope) er
 			}
 		}
 	}
+	for _, ref := range scope.renamed {
+		d, err := destroyDriverForRef(state, labStateDir, ref)
+		if err != nil {
+			return err
+		}
+		if err := d.Delete(context.Background(), idName(ref.Lab), nil); err != nil {
+			return err
+		}
+	}
 	if err := scope.removeLabDirs(); err != nil {
 		return fmt.Errorf("remove lab state: %w", err)
 	}
@@ -1530,18 +1540,38 @@ func destroyTaxiwayRuntime(w io.Writer, state *RootState, scope destroyScope) er
 		return fmt.Errorf("remove observability state: %w", err)
 	}
 	fmt.Fprintln(w, "Observability: removed")
+	var left []error
+	for _, ref := range scope.renamed {
+		left = append(left, checkGatewayRemoved(proxy, ref))
+	}
+	return errors.Join(left...)
+}
+
+// checkGatewayRemoved fails when the gateway of a renamed lab still exists: the
+// files that Taxiway needs to remove it are not in the lab's directory.
+func checkGatewayRemoved(proxy proxyRuntime, ref config.LabRef) error {
+	project := labLiteLLMComposeProject(proxy.Context, proxy.ContextID, ref.Lab)
+	out, err := exec.Command("docker", "ps", "-a", "--filter", "label=com.docker.compose.project="+project, "--format", "{{.Names}}").Output() //nolint:gosec
+	if err != nil {
+		return fmt.Errorf("look for the gateway of lab %q: %w", ref.Lab, err)
+	}
+	if names := strings.Fields(string(out)); len(names) > 0 {
+		return fmt.Errorf("the gateway of lab %q still exists, because the lab's state directory has another name: %s\n  To remove it with its database: cd / && docker compose -p %s down -v", ref.Lab, strings.Join(names, ", "), project)
+	}
 	return nil
 }
 
-func collectDestroyLabRefs(stateDir string) ([]config.LabRef, error) {
+// collectDestroyLabRefs returns the labs whose own directory records them, then
+// those that only a renamed directory records.
+func collectDestroyLabRefs(stateDir string) (labs, renamed []config.LabRef, err error) {
 	entries, err := os.ReadDir(stateDir)
 	if os.IsNotExist(err) {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	refs := make([]config.LabRef, 0, len(entries))
+	var others []config.LabRef
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -1552,15 +1582,27 @@ func collectDestroyLabRefs(stateDir string) ([]config.LabRef, error) {
 		}
 		ref, ok, err := config.ReadLabRef(stateDir, lab)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		// Without a name and a driver, it is not a file of Taxiway. With another name,
-		// the directory is a renamed or copied one.
-		if ok && ref.Driver != "" && config.ValidateLabName(ref.Lab) == nil && config.LabDirOf(ref.Lab) == lab {
-			refs = append(refs, ref)
+		// Without a name and a driver, it is not a file of Taxiway.
+		if !ok || ref.Driver == "" || config.ValidateLabName(ref.Lab) != nil {
+			continue
+		}
+		if config.LabDirOf(ref.Lab) == lab {
+			labs = append(labs, ref)
+		} else {
+			others = append(others, ref)
 		}
 	}
-	return refs, nil
+	for _, ref := range others {
+		// A copy says nothing new about a lab that is there.
+		if !slices.ContainsFunc(slices.Concat(labs, renamed), func(known config.LabRef) bool {
+			return config.LabDirOf(known.Lab) == config.LabDirOf(ref.Lab)
+		}) {
+			renamed = append(renamed, ref)
+		}
+	}
+	return labs, renamed, nil
 }
 
 func destroyDriverForRef(state *RootState, stateDir string, ref config.LabRef) (driver.Driver, error) {

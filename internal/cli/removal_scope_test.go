@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -126,8 +127,63 @@ func TestOnlyALabsOwnRefSpeaksForItsDirectories(t *testing.T) {
 		require.FileExists(t, path)
 	}
 	require.NoDirExists(t, filepath.Join(labStateDir, "api"))
-	require.Contains(t, stdout.String(), "Labs to delete: taxiway-api\n")
+	require.Contains(t, stdout.String(), "Labs to delete: taxiway-api, demo, taxiway-web\n")
 	require.Contains(t, stdout.String(), `"demo", "demo-old", "taxiway-api", "taxiway-web", "web-old"`)
+}
+
+// Deleting the lab does not need its directory, but removing its gateway does.
+func TestDestroyNamesTheGatewayOfARenamedLab(t *testing.T) {
+	const project = "taxiway-dev-a1b2c3d4-demo-gateway"
+	for _, original := range []bool{false, true} {
+		t.Run(fmt.Sprintf("original=%t", original), func(t *testing.T) {
+			tmp := t.TempDir()
+			labStateDir := filepath.Join(tmp, "labs")
+			t.Setenv("TAXIWAY_CONTEXT", "dev")
+			t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
+			t.Setenv("TAXIWAY_PROXY_DIR", filepath.Join(tmp, "proxy"))
+			t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, "observability"))
+			log := filepath.Join(tmp, "docker.log")
+			writeFakeDocker(t, "#!/bin/sh\necho \"$*\" >> '"+log+"'\ncase \"$*\" in \"ps -a\"*project="+project+"*) echo gateway-1; echo database-1 ;; esac\n")
+			ref := config.LabRef{Lab: "demo", Orch: "codex", Driver: "docker"}
+			require.NoError(t, config.WriteLabRef(labStateDir, "demo-old", ref))
+			// WriteLabRef names the directory after its id, not after the lab.
+			require.FileExists(t, filepath.Join(labStateDir, "demo-old", "ref.json"))
+			if original {
+				require.NoError(t, config.WriteLabRef(labStateDir, "demo", ref))
+			}
+			destroy := func() (string, error) {
+				root, state, stdout, _ := buildObserveTestRoot(t, tmp)
+				state.Flags.StateDir = labStateDir
+				root.SetArgs([]string{"destroy", "--yes"})
+				err := root.Execute()
+				return stdout.String(), err
+			}
+
+			out, err := destroy()
+
+			calls, readErr := os.ReadFile(log)
+			require.NoError(t, readErr)
+			require.Equal(t, 1, strings.Count(string(calls), "rm -f "+idName("demo")+"\n"))
+			require.Contains(t, out, "Labs to delete: demo\n")
+			require.Contains(t, out, `Kept in `+labStateDir+`, because Taxiway does not recognize them as a lab's: "demo-old"`)
+			require.Contains(t, out, "Observability: removed")
+			require.FileExists(t, filepath.Join(labStateDir, "demo-old", "ref.json"))
+			require.NoDirExists(t, filepath.Join(labStateDir, "demo"))
+			if original {
+				require.NoError(t, err)
+				require.NotContains(t, out, "has another name")
+				return
+			}
+			require.Contains(t, out, "demo: its state directory has another name and is kept. Its container or VM is deleted.\n")
+			require.ErrorContains(t, err, "gateway-1, database-1")
+			require.ErrorContains(t, err, "docker compose -p "+project+" down -v")
+
+			// Once the gateway is removed, the directory alone is no failure.
+			writeFakeDocker(t, "#!/bin/sh\nexit 0\n")
+			_, err = destroy()
+			require.NoError(t, err)
+		})
+	}
 }
 
 // The driver gets both directories: on native Linux it alone can empty them.
