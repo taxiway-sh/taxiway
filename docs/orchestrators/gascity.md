@@ -136,9 +136,9 @@ The adapter exposes these settings through `--set`:
 
 | Setting | Description | Default |
 |---|---|---|
-| `version` | Exact Gas City release, verified against its published checksums | `1.5.3` |
-| `beads-version` | [Beads](https://github.com/gastownhall/beads) (`bd`) release override; omitted uses the Gas City compatibility matrix, except in a [lab that holds data](#dolt-and-existing-data) | Adapter default (`1.3.2`) |
-| `dolt-version` | [Dolt](https://github.com/dolthub/dolt) release override; omitted uses the Gas City compatibility matrix, except in a [lab that holds data](#dolt-and-existing-data) | Adapter default (`2.6.0`) |
+| `version` | Exact Gas City release, verified against its published checksums | `1.5.3`, except in a [lab that holds data](#dolt-and-existing-data) |
+| `beads-version` | [Beads](https://github.com/gastownhall/beads) (`bd`) release override | Selected from the compatibility matrix (`1.3.2`), except in a [lab that holds data](#dolt-and-existing-data) |
+| `dolt-version` | [Dolt](https://github.com/dolthub/dolt) release override | Selected from the compatibility matrix (`2.6.0`), except in a [lab that holds data](#dolt-and-existing-data) |
 | `template` | Template for a new city: `gastown` or `minimal` (both define always-on sessions, which start waits for) | `gastown` |
 | `claude-code-version` | Claude Code CLI release used by Gas City agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed with `--model` to every agent through LiteLLM | `claude-opus-5-5` |

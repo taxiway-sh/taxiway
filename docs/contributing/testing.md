@@ -219,9 +219,10 @@ Provider requests are simulated locally with fake credentials; no online model d
 Existing scenarios verify model defaults, explicit selections, provider exposure, routing, and restart/handoff propagation.
 Real principal/subagent delegation requires task-specific [live observations](model-gateway-tests.md).
 
-Tests use `--skip-auth-check`. They do not run interactive authentication,
-use real API keys, or exercise browser/device login. Authenticated execution
-depends on external accounts and interactive state and is outside this suite.
+Tests that start a lab use `--skip-auth-check`. They do not run interactive
+authentication, use real API keys, or exercise browser/device login.
+Authenticated execution depends on external accounts and interactive state and
+is outside this suite.
 
 ## CI structure
 

@@ -35,7 +35,8 @@ func Orchestrators(repoDir string) ([]string, error) {
 
 // ActiveLabs scans <stateDir>/*/ and returns LabRef for all labs.
 // Discovery signal: presence of a created_at file (written by all drivers at Create time).
-// A ref.json sidecar is required so completions only expose runnable labs.
+// A lab without ref.json is left out. One whose ref.json cannot be read, or
+// names no lab, keeps its directory name, so that completion does not hide it.
 func ActiveLabs(stateDir string) ([]config.LabRef, error) {
 	pattern := filepath.Join(stateDir, "*")
 	dirs, err := filepath.Glob(pattern)
@@ -52,9 +53,14 @@ func ActiveLabs(stateDir string) ([]config.LabRef, error) {
 			continue // not a real lab directory
 		}
 		lab := filepath.Base(d)
-		ref, ok, _ := config.ReadLabRef(stateDir, lab)
-		if !ok {
+		ref, ok, err := config.ReadLabRef(stateDir, lab)
+		if err != nil {
+			ref = config.LabRef{Lab: lab}
+		} else if !ok {
 			continue
+		}
+		if ref.Lab == "" {
+			ref.Lab = lab
 		}
 		out = append(out, ref)
 	}

@@ -38,6 +38,14 @@ func validateRepoURL(url string) error {
 	return nil
 }
 
+// anotherRepositoryAdvice ends the refusal of another repository; it takes the
+// requested URL and the lab's name.
+const anotherRepositoryAdvice = "  To work on another repository, create another lab: taxiway up <new-lab> --type <type> --repo %s\n" +
+	"  " + labDeletionWarning
+
+// labDeletionWarning takes the lab's name.
+const labDeletionWarning = "`taxiway rm %s` would delete this lab, with its work, pushes, tasks, recordings and traces."
+
 // sanitizeIdentifier replaces every byte outside [A-Za-z0-9_] with '_'.
 // Gas Town forbids hyphens, dots, spaces and path separators in rig/crew names.
 // The substitution is byte-wise and idempotent; consecutive underscores are NOT collapsed.
@@ -106,9 +114,10 @@ By default, taxiway up runs prepare then run.
 --type <orch>   required when creating a new lab (defaults to claude-code)
                 ignored when resuming — type is read from ref.json instead
 
-auth            checks declared agent authentication during auth and may
-                prompt interactively. Use --skip-auth-check only for tests or
-                intentionally unmanaged labs.
+auth            checks the auth mode and a required host login before
+                creating a lab, then checks declared agent authentication
+                during auth and may prompt interactively. Use --skip-auth-check
+                only for tests or intentionally unmanaged labs.
 
 --profile <name>
                 selects an orchestrator profile from
@@ -170,7 +179,9 @@ Use --from <phase> to resume from a specific phase.`,
 					ref.Orch = existing.Orch
 				} else if existing.Orch != "" && existing.Orch != ref.Orch {
 					fmt.Fprintf(cmd.ErrOrStderr(),
-						"⚠  Lab %q already exists with --type=%s\n   Omit --type to re-use the existing lab, or run: taxiway rm %s first.\n",
+						"⚠  Lab %q already exists with --type=%s\n"+
+							"   Omit --type to re-use the existing lab, or create another lab: taxiway up <new-lab> --type <type>\n"+
+							"   "+labDeletionWarning+"\n",
 						ref.Lab, existing.Orch, ref.Lab,
 					)
 					return fmt.Errorf(
@@ -183,8 +194,8 @@ Use --from <phase> to resume from a specific phase.`,
 				if existing.Workspace != nil && repo != "" && existing.Workspace.Repo != repo {
 					return fmt.Errorf(
 						"refusing to switch workspace repo for lab %q: existing=%q requested=%q\n"+
-							"  To change repos, run: taxiway rm %s && taxiway up %s --repo %s",
-						ref.Lab, existing.Workspace.Repo, repo, ref.Lab, ref.Lab, repo,
+							anotherRepositoryAdvice,
+						ref.Lab, existing.Workspace.Repo, repo, repo, ref.Lab,
 					)
 				}
 
@@ -550,6 +561,12 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	}
 	if opts.from != "" && !opts.dryRun {
 		if err := preflightResumePrerequisites(ctx, state, id, stateDir, ref, opts, startIdx); err != nil {
+			return err
+		}
+	}
+
+	if !opts.dryRun && !opts.prepareOnly && !opts.skipAuthCheck {
+		if err := checkLoginsBeforeCreate(ctx, state, ref, id); err != nil {
 			return err
 		}
 	}

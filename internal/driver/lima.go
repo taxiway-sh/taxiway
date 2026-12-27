@@ -45,18 +45,25 @@ func (l *LimaDriver) Exists(ctx context.Context, id string) (bool, error) {
 }
 
 func (l *LimaDriver) Running(ctx context.Context, id string) (bool, error) {
+	state, err := limaState(ctx, id)
+	return state == "running", err
+}
+
+// limaState returns the status that Lima reports for a VM, in lower case, or an
+// empty string when it reports none.
+func limaState(ctx context.Context, id string) (string, error) {
 	out, err := exec.CommandContext(ctx, "limactl", "list", "--format={{.Name}} {{.Status}}").Output()
 	if err != nil {
-		return false, inspectionError("limactl list", err)
+		return "", inspectionError("limactl list", err)
 	}
 	scanner := bufio.NewScanner(strings.NewReader(string(out)))
 	for scanner.Scan() {
 		parts := strings.Fields(scanner.Text())
 		if len(parts) >= 2 && parts[0] == id {
-			return parts[1] == "Running", nil
+			return strings.ToLower(parts[1]), nil
 		}
 	}
-	return false, nil
+	return "", nil
 }
 
 // LimaTemplateData holds the values injected into agent-lab.yaml.tmpl.
@@ -298,13 +305,12 @@ func (l *LimaDriver) Status(ctx context.Context, id string) (Status, error) {
 	if !exists {
 		return Status{Name: id, State: "absent", Driver: "lima"}, nil
 	}
-	running, err := l.Running(ctx, id)
+	state, err := limaState(ctx, id)
 	if err != nil {
 		return Status{}, err
 	}
-	state := "stopped"
-	if running {
-		state = "running"
+	if state == "" {
+		return Status{}, fmt.Errorf("limactl list %s: no state reported", id)
 	}
 	st := Status{Name: id, State: state, Driver: "lima"}
 	if raw, err := os.ReadFile(filepath.Join(l.stateDir, config.LabDirOf(id), "created_at")); err == nil {
@@ -329,9 +335,9 @@ func (l *LimaDriver) List(ctx context.Context) ([]Status, error) {
 		if !strings.HasPrefix(name, config.DefaultPrefix) {
 			continue
 		}
-		state := "stopped"
-		if len(parts) >= 2 && parts[1] == "Running" {
-			state = "running"
+		state := "unknown"
+		if len(parts) >= 2 {
+			state = strings.ToLower(parts[1])
 		}
 		st := Status{Name: name, State: state, Driver: "lima"}
 		if raw, err := os.ReadFile(filepath.Join(l.stateDir, config.LabDirOf(name), "created_at")); err == nil {
@@ -356,12 +362,22 @@ func limaOperation(ctx context.Context, args ...string) error {
 	return nil
 }
 
+// limaWorkdirArg defaults to /lab, as the Docker driver does. Without a
+// directory, limactl first tries those of the host, and the errors of the guest's
+// shell come before the command's own output.
+func limaWorkdirArg(workdir string) string {
+	if workdir == "" {
+		workdir = "/lab"
+	}
+	return "--workdir=" + workdir
+}
+
 // Shell opens an interactive shell in the lab at /lab (the lab repo root).
 func (l *LimaDriver) Shell(_ context.Context, id, workdir string) error {
 	if err := l.prepareInternalDirs(context.Background(), id); err != nil {
 		return err
 	}
-	cmd := exec.Command("limactl", "shell", "--workdir="+workdir, id)
+	cmd := exec.Command("limactl", "shell", limaWorkdirArg(workdir), id)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -375,7 +391,7 @@ func (l *LimaDriver) ShellExec(_ context.Context, id, workdir, shellCmd string) 
 	if err := l.prepareInternalDirs(context.Background(), id); err != nil {
 		return err
 	}
-	args := []string{"shell", "--workdir=" + workdir, id, "--"}
+	args := []string{"shell", limaWorkdirArg(workdir), id, "--"}
 	args = append(args, "sh", "-c", shellCmd)
 	cmd := exec.Command("limactl", args...)
 	cmd.Stdin = os.Stdin
@@ -388,14 +404,10 @@ func (l *LimaDriver) InteractiveExec(ctx context.Context, id string, req Interac
 	if err := l.prepareInternalDirs(ctx, id); err != nil {
 		return err
 	}
-	workdir := req.Workdir
-	if workdir == "" {
-		workdir = "/lab"
-	}
 	if len(req.Argv) == 0 {
 		return fmt.Errorf("lima: InteractiveExec called with empty argv")
 	}
-	args := []string{"shell", "--workdir=" + workdir, id, "--"}
+	args := []string{"shell", limaWorkdirArg(req.Workdir), id, "--"}
 	args = append(args, req.Argv...)
 	//nolint:gosec
 	cmd := exec.CommandContext(ctx, "limactl", args...)
@@ -413,7 +425,7 @@ func (l *LimaDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 	if err := l.prepareInternalDirs(ctx, id); err != nil {
 		return ExecResult{}, err
 	}
-	args := append([]string{"shell", "--workdir=" + req.Workdir, id, "--"}, req.Argv...)
+	args := append([]string{"shell", limaWorkdirArg(req.Workdir), id, "--"}, req.Argv...)
 	//nolint:gosec
 	cmd := exec.CommandContext(ctx, "limactl", args...)
 
