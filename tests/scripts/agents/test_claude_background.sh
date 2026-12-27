@@ -147,6 +147,10 @@ _assert "a record that cannot be read is an error" refused stop_hook env TAXIWAY
 _assert "it names the file" says "$config/daemon.lock"
 _assert "and the way out" says "taxiway down my-lab; taxiway up my-lab"
 _assert "but not its content" refused says made-up
+printf '{"rvAuth": "made-up-caf\303' > "$config/daemon.lock"
+_assert "a record that is not UTF-8 is an error" refused stop_hook env
+_assert "it names the file too" says "$config/daemon.lock"
+_assert "and does not show its content" refused grep -aq made-up "$tmp/out"
 
 echo ""
 echo "Results: $pass passed, $fail failed"

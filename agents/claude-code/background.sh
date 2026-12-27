@@ -57,7 +57,8 @@ def recorded(config):
         except FileNotFoundError:
             continue
         except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
-            sys.exit(f"ERROR: could not read which background sessions of Claude Code run, in {path} (remove this file if none does): {error!r}")
+            # The error itself may hold what was read, and these files hold secrets.
+            sys.exit(f"ERROR: could not read which background sessions of Claude Code run, in {path} (remove this file if none does): {type(error).__name__}")
 
 
 def running(config):

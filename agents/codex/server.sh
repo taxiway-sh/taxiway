@@ -26,13 +26,24 @@ import time
 from pathlib import Path
 
 
+def read(path):
+    """The record, or None: an empty file is a start under way, or one that was ended."""
+    for _ in range(50):
+        text = path.read_text()
+        if text.strip():
+            return json.loads(text)
+        time.sleep(0.1)
+    return None
+
+
 def is_running(pid, identity):
     try:
         os.kill(pid, 0)
         if identity is None:
             return True
         stat = Path(f"/proc/{pid}/stat").read_text()
-    except (FileNotFoundError, ProcessLookupError):
+    except (FileNotFoundError, ProcessLookupError, PermissionError):
+        # Codex's processes are this user's: another user's only reuses the number.
         return False
     # The command name, in parentheses, may itself hold spaces and parentheses.
     fields = stat.rpartition(")")[2].split()
@@ -41,16 +52,25 @@ def is_running(pid, identity):
 
 
 def stop(path):
-    record = json.loads(path.read_text())
+    record = read(path)
+    if record is None:
+        return
     pid, identity = record["pid"], record.get("processIdentity")
     if not is_running(pid, identity):
         return
     if identity is None:
         raise RuntimeError(f"nothing proves that process {pid} is the updater")
-    if os.getpgid(pid) != pid:
+    try:
+        leads = os.getpgid(pid) == pid
+    except ProcessLookupError:
+        return
+    if not leads:
         raise RuntimeError(f"process {pid} does not lead its group")
     for signum in (signal.SIGTERM, signal.SIGKILL):
-        os.killpg(pid, signum)
+        try:
+            os.killpg(pid, signum)
+        except ProcessLookupError:
+            return
         for _ in range(50):
             if not is_running(pid, identity):
                 return
@@ -60,8 +80,8 @@ def stop(path):
 
 def may_run(path):
     try:
-        record = json.loads(path.read_text())
-        return is_running(record["pid"], record.get("processIdentity"))
+        record = read(path)
+        return record is not None and is_running(record["pid"], record.get("processIdentity"))
     except FileNotFoundError:
         return False
     except Exception:
@@ -77,7 +97,9 @@ for path in (state / "daemon-updater.pid", state / "app-server-updater.pid"):
     try:
         stop(path)
     except Exception as error:
-        sys.exit(f"ERROR: could not stop the updater of the Codex background server recorded in {path}: {error!r}")
+        # Other errors may hold what was read.
+        reason = error if isinstance(error, RuntimeError) else type(error).__name__
+        sys.exit(f"ERROR: could not stop the updater of the Codex background server recorded in {path}: {reason}")
 PY
 }
 

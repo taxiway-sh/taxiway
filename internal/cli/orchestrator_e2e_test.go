@@ -89,7 +89,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceAssertion: "assert:workspace-cloned", workspace: e2ePlainFixtureWorkspace,
 			workspaceTrustedBeforeStart: true,
 			resetStopLabel:              "Stopping the Codex session and background server when present",
-			assertServicesRunning:       assertE2EProcessInWorkspace,
+			assertServicesRunning:       assertE2ECodexServerRunning,
 			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}
 	case "gastown":
@@ -2387,6 +2387,17 @@ func assertE2EProcessInWorkspace(t *testing.T, state *RootState, id string) {
 		`for p in /proc/[0-9]*; do case "$(readlink "$p/cwd" 2>/dev/null)" in "/lab/work"*"(deleted)") ;; "/lab/work"*) exit 0 ;; esac; done; exit 1`}, Stderr: &stderr})
 	require.NoError(t, err)
 	require.Zero(t, res.ExitCode, "no process works in /lab/work before reset: %s", stderr.String())
+}
+
+// The client alone would hide that reset had no background server to stop.
+func assertE2ECodexServerRunning(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	assertE2EProcessInWorkspace(t, state, id)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"pgrep", "-f", "[c]odex app-server.*managed-daemon"}})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "the Codex background server does not run before reset")
 }
 
 // The native client worked in /lab/work, which reset cleared.

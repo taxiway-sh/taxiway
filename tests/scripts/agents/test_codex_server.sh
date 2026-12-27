@@ -126,6 +126,15 @@ PY
     echo "{\"pid\": $updater, \"processStartTime\": \"\"}" > "$state/daemon-updater.pid"
     _assert "the hook fails when nothing identifies the updater" refused stop_hook env
     _assert "and leaves that process" runs
+    printf 'made-up-caf\303' > "$state/daemon-updater.pid"
+    _assert "the hook fails when a record cannot be read" refused stop_hook env
+    _assert "without showing its content" refused grep -aq made-up "$tmp/out"
+    : > "$state/daemon-updater.pid"
+    _assert "the hook accepts a record left empty by a start that was ended" stop_hook env
+    if ((EUID != 0)); then
+        echo '{"pid": 1, "processIdentity": {"bootId": "before", "startTicks": 1}}' > "$state/daemon-updater.pid"
+        _assert "the hook accepts a number that a process of another user has" stop_hook env
+    fi
     rm "$state/"*.pid
     record 0 daemon.pid
     _assert "the hook stops a recorded server that runs" stop_hook env
