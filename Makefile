@@ -2,8 +2,10 @@
 
 .PHONY: test-release-tools
 
+## build: compile every package, then ./taxiway with the version of this checkout
 build:
 	go build ./...
+	@flags="$$(bash scripts/build-ldflags.sh)" && go build -ldflags "$$flags" -o ./taxiway ./cmd/taxiway
 
 E2E_TIMEOUT ?= 1200s
 # Go test timeouts: one scenario, one Gas City scenario (a full city restarts
@@ -40,9 +42,9 @@ completion:
 	esac
 
 completion-bash:
-	@mkdir -p "$$HOME/.bash_completion.d"
-	./taxiway completion bash > "$$HOME/.bash_completion.d/taxiway"
-	@echo "wrote $$HOME/.bash_completion.d/taxiway"
+	@mkdir -p "$$HOME/.local/share/bash-completion/completions"
+	./taxiway completion bash > "$$HOME/.local/share/bash-completion/completions/taxiway.bash"
+	@echo "wrote $$HOME/.local/share/bash-completion/completions/taxiway.bash"
 
 completion-fish:
 	@mkdir -p "$$HOME/.config/fish/completions"

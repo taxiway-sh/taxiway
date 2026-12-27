@@ -22,7 +22,7 @@ if taxiway_is_plan; then
     if [[ "${TAXIWAY_AUTH_MODE:-subscription}" == "api-key" ]]; then
         taxiway_plan_detail "Authentication is managed by the Taxiway LiteLLM gateway"
     elif taxiway_can_inspect && [[ -s "${HOME}/.claude/.credentials.json" ]]; then
-        taxiway_plan_detail "OAuth credentials are available"
+        taxiway_plan_detail "OAuth credentials file is present; whether the login is still valid is not checked"
     else
         log "Starting Claude Code interactive authentication if credentials are missing"
     fi
@@ -52,13 +52,17 @@ case "${TAXIWAY_AUTH_MODE:-subscription}" in
 esac
 
 if [ -s "${HOME}/.claude/.credentials.json" ]; then
-    pass "OAuth credentials found at ~/.claude/.credentials.json"
+    pass "OAuth credentials file found at ~/.claude/.credentials.json"
+    printf '       whether the login is still valid was not checked\n'
+    printf '       if Claude Code reports an expired login, run /login in a Claude Code session of this lab\n'
     exit 0
 fi
 
 log "Starting Claude Code interactive authentication"
 printf 'Complete the Claude Code login flow below. When finished, exit Claude Code to continue with taxiway.\n\n'
 
+# As in every start path: without it, this session can turn on Remote Control.
+export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="${CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:-1}"
 "$CLAUDE"
 
 if [ -s "${HOME}/.claude/.credentials.json" ]; then

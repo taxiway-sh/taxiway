@@ -30,7 +30,8 @@ taxiway gateway <lab>
 ```
 
 `taxiway up <lab>` and `taxiway run <lab>` also run the `gateway` phase
-automatically.
+automatically. On a lab whose gateway is already set up, `taxiway create <lab>`
+and `taxiway up <lab> --from <phase>`, with a later phase, reconcile it too.
 
 Print the lab endpoint and key:
 
@@ -88,6 +89,14 @@ active catalog models for the providers declared by its agents: `chatgpt` for
 Codex, `anthropic` for Claude Code and Gas Town. This lets Claude's helper agents
 use Haiku or Sonnet while the main agent uses Opus. It does not make a model
 available on an account whose subscription or API permissions exclude it.
+
+A gateway needs at least one usable model. ChatGPT models count only once
+[`taxiway credentials codex`](#codex-subscription-routing) has prepared their
+credentials. Without them, `taxiway up` refuses to create a Codex lab. With
+`--prepare-only`, it creates the lab and stops before the gateway. An existing
+lab, or one created with `--skip-auth-check` or `auth_mode=api-key`, stops at the
+`gateway` phase, and the error names the missing credentials. When no model is
+usable for other reasons, it lists why each candidate was excluded.
 
 Run `taxiway describe codex` or `taxiway describe claude-code` to inspect the
 catalog. Deprecated models show their retirement date and replacement; they
@@ -162,6 +171,9 @@ codex login
 taxiway credentials codex
 taxiway gateway <lab>
 ```
+
+The last command refreshes the gateway of an existing lab. If the lab is not
+created yet, run `taxiway up <lab> --type codex` instead.
 
 `taxiway credentials codex` expects an existing host Codex login at
 `~/.codex/auth.json`. It does not run `codex login` for you.
@@ -274,8 +286,10 @@ gateway has exported them.
 | Symptom | Check |
 |---|---|
 | Gateway URL unavailable | Run `taxiway status`; verify Docker, the shared proxy, and the lab gateway containers |
+| `taxiway status` shows the proxy as `not responding` | The proxy's container runs, but its port gave no answer within 2 seconds. Run `taxiway status` again: a busy machine can be slow. If it persists, run the `docker restart` command that it prints. It cuts the model responses in progress in every lab: do it when no agent works, if you can |
 | LiteLLM UI auth fails | Use `admin` and the `Password/API key` printed by `taxiway access` |
-| Codex route fails auth | Run `codex login`, then `taxiway credentials codex`, then `taxiway gateway <lab>` |
+| `taxiway up` stops with `Codex credentials are not configured`, or at the `gateway` phase of a Codex lab with `ChatGPT credentials are missing` | Run `codex login`, then `taxiway credentials codex`, then the same `taxiway up` command again |
+| Codex route of a started lab fails auth | Run `codex login`, then `taxiway credentials codex`, then `docker restart taxiway-<lab>-gateway-litellm-1`, then `taxiway gateway <lab>`. LiteLLM can wait up to 15 minutes for a login of its own without reading the new one: the restart ends that wait, and any model call in progress in this lab |
 | Claude route fails auth | Verify Claude Code is logged in and `forward_client_headers_to_llm_api` is enabled |
 | Langfuse has no traces | Start observability, refresh the gateway, then send model traffic through LiteLLM |
 

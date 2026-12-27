@@ -28,6 +28,7 @@ models:
 `
 
 func TestPreparePreservesDefaultsOldModelsAndAPIRoute(t *testing.T) {
+	setReadNotices(t, "")
 	out, report, changed, err := Prepare([]byte(existing), fixtureSources(), time.Date(2026, 10, 2, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatal(err)

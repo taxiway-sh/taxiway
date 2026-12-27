@@ -365,6 +365,7 @@ func renderLiteLLMConfig(state *RootState, includeCodexModels bool, enableCodexS
 		}
 	}
 	matchedSelected := map[string]bool{}
+	var excluded []string
 	addForwardHeader := func(name string) {
 		if name == "" {
 			return
@@ -378,6 +379,7 @@ func renderLiteLLMConfig(state *RootState, includeCodexModels bool, enableCodexS
 	}
 	for _, model := range catalog.Models {
 		if len(selected) > 0 && !selected[model.Name] {
+			excluded = append(excluded, model.Name+": not selected")
 			continue
 		}
 		if selected[model.Name] {
@@ -386,9 +388,11 @@ func renderLiteLLMConfig(state *RootState, includeCodexModels bool, enableCodexS
 			}
 			matchedSelected[model.Name] = true
 		} else if model.StatusAt(modelNow()) != "active" {
+			excluded = append(excluded, model.Name+": "+model.StatusAt(modelNow()))
 			continue
 		}
 		if model.Provider == "chatgpt" && !includeCodexModels && len(selected) == 0 {
+			excluded = append(excluded, model.Name+": missing ChatGPT auth (run taxiway credentials codex)")
 			continue
 		}
 		entry := liteLLMGeneratedModelEntry{
@@ -413,6 +417,9 @@ func renderLiteLLMConfig(state *RootState, includeCodexModels bool, enableCodexS
 		if !matchedSelected[name] {
 			return nil, fmt.Errorf("unknown LiteLLM model %q", name)
 		}
+	}
+	if len(models) == 0 {
+		return nil, noUsableLiteLLMModels(excluded)
 	}
 
 	callbacks := []string{"langfuse_otel"}
@@ -450,6 +457,13 @@ func renderLiteLLMConfig(state *RootState, includeCodexModels bool, enableCodexS
 		return nil, fmt.Errorf("rendering LiteLLM config: %w", err)
 	}
 	return out, nil
+}
+
+func noUsableLiteLLMModels(excluded []string) error {
+	if len(excluded) == 0 {
+		excluded = []string{"the catalog has no models"}
+	}
+	return fmt.Errorf("no usable LiteLLM models: %s; select an available model with --set model=... or update infra/gateway/litellm/models.yaml", strings.Join(excluded, "; "))
 }
 
 func parseLiteLLMModelCatalog(data []byte) (modelcatalog.Catalog, error) {
@@ -977,6 +991,7 @@ func initializeTaxiwayRuntime(state *RootState, w io.Writer, printAccess bool) (
 		fmt.Fprintf(w, "Registered Langfuse route in %s\n", proxyRoutesStatePath(proxy.StateDir))
 	}
 
+	warnLowDockerMemory(context.Background(), state, w)
 	fmt.Fprintf(w, "Starting proxy %s...\n", proxy.Container)
 	started, restarted, err := ensureProxyRunning(state, proxy.StateDir)
 	if err != nil {
@@ -994,7 +1009,11 @@ func initializeTaxiwayRuntime(state *RootState, w io.Writer, printAccess bool) (
 	if err := observabilityComposeCmd(state, observabilityStateDir(state), envPath, observabilityComposeFiles(state), "up", "-d").Run(); err != nil {
 		return taxiwayRuntimeInitResult{}, fmt.Errorf("docker compose up: %w", err)
 	}
-	if err := connectProxyToRouteNetworks(state, proxy.StateDir); err != nil {
+	// This network was just created: without it Langfuse cannot be reached.
+	if err := connectProxyToNetwork(state, runtime.DockerNetwork()); err != nil {
+		return taxiwayRuntimeInitResult{}, err
+	}
+	if _, err := connectProxyToRouteNetworks(state, proxy.StateDir); err != nil {
 		return taxiwayRuntimeInitResult{}, err
 	}
 	proxyConfigUpdated, err := ensureProxyConfigForState(state, labStateDir, proxy.StateDir)
@@ -1017,8 +1036,45 @@ func initializeTaxiwayRuntime(state *RootState, w io.Writer, printAccess bool) (
 	} else {
 		fmt.Fprintf(w, "\nWarning: Langfuse may still be starting. Check with: taxiway status\n")
 	}
+	warnUntracedLabGateways(w, state)
 
 	return taxiwayRuntimeInitResult{Observability: runtime, Proxy: proxy, EnvPath: envPath}, nil
+}
+
+// The gateway command copies settings into the lab, which must be running, and
+// leaves tracing out while Langfuse is not.
+const untracedGatewayFix = "Start the lab if it is stopped, check that taxiway status shows Langfuse running, then run: "
+
+// Inspect the rendered sidecar configuration: ingestion keys in gateway/env
+// alone do not mean an existing sidecar was configured to use them.
+func warnUntracedLabGateways(w io.Writer, state *RootState) {
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	command := "taxiway"
+	if state.Flags.StateDir != "" {
+		command += " --state-dir " + shellQuote(state.Flags.StateDir)
+	}
+	sidecars, err := readLabLiteLLMSidecarStatuses(stateDir)
+	if err != nil {
+		fmt.Fprintf(w, "Warning: could not check lab gateway tracing. Check with: %s status\n", command)
+		return
+	}
+	for _, sidecar := range sidecars {
+		var compose struct {
+			Services map[string]struct {
+				Environment map[string]string `yaml:"environment"`
+			} `yaml:"services"`
+		}
+		data, err := os.ReadFile(sidecar.ComposePath)
+		if err != nil || yaml.Unmarshal(data, &compose) != nil {
+			// Do not print parser errors: the source includes gateway secrets.
+			fmt.Fprintf(w, "Warning: could not check Langfuse tracing for lab %q. "+untracedGatewayFix+"%s gateway -- %s\n", sidecar.Lab, command, shellQuote(sidecar.Lab))
+			continue
+		}
+		env := compose.Services["litellm"].Environment
+		if env[labLangfuseProjectPublicKeyEnv] == "" || env[labLangfuseProjectSecretKeyEnv] == "" || env["LANGFUSE_OTEL_HOST"] == "" {
+			fmt.Fprintf(w, "Warning: lab %q gateway is not configured to send Langfuse traces. "+untracedGatewayFix+"%s gateway -- %s\n", sidecar.Lab, command, shellQuote(sidecar.Lab))
+		}
+	}
 }
 
 func newObserveUpCmd(state *RootState) *cobra.Command {
@@ -1221,6 +1277,7 @@ func newInitCmd(state *RootState) *cobra.Command {
 			fmt.Fprintln(cmd.OutOrStdout(), "Taxiway runtime initialized.")
 			fmt.Fprintln(cmd.OutOrStdout())
 			fmt.Fprintln(cmd.OutOrStdout(), "Next:")
+			fmt.Fprintln(cmd.OutOrStdout(), "  Prepare the Codex credentials with `taxiway credentials codex`")
 			fmt.Fprintln(cmd.OutOrStdout(), "  Create your first lab with `taxiway up mylab --type codex`")
 			return nil
 		},
@@ -1447,24 +1504,26 @@ func newRepairCmd(state *RootState) *cobra.Command {
 						if err := refreshProxyPublishedPort(state); err != nil {
 							return err
 						}
-						if err := connectProxyToRouteNetworks(state, proxy.StateDir); err != nil {
+						skipped, err := connectProxyToRouteNetworks(state, proxy.StateDir)
+						if err != nil {
 							return err
 						}
 						if err := reloadProxy(state); err != nil {
 							return err
 						}
 						proxyRepair.Container = "reloaded"
-						proxyRepair.Networks = "connected"
+						proxyRepair.Networks = proxyNetworksSummary(skipped)
 					default:
 						if proxyRuntimePortAvailable(proxy) || len(labRoutes) > 0 || len(proxyRoutes) > 0 {
 							if _, _, err := ensureProxyRunning(state, proxy.StateDir); err != nil {
 								return err
 							}
-							if err := connectProxyToRouteNetworks(state, proxy.StateDir); err != nil {
+							skipped, err := connectProxyToRouteNetworks(state, proxy.StateDir)
+							if err != nil {
 								return err
 							}
 							proxyRepair.Container = "restarted"
-							proxyRepair.Networks = "connected"
+							proxyRepair.Networks = proxyNetworksSummary(skipped)
 						} else {
 							proxyRepair.Container = "skipped (proxy is not initialized)"
 						}
@@ -1499,6 +1558,13 @@ type observabilityRepairResult struct {
 	Env    string
 	Stack  string
 	Routes string
+}
+
+func proxyNetworksSummary(skipped []string) string {
+	if len(skipped) == 0 {
+		return "connected"
+	}
+	return "partial (network missing for " + strings.Join(skipped, ", ") + ")"
 }
 
 func repairObservabilityStack(state *RootState) (observabilityRepairResult, error) {
@@ -1656,7 +1722,7 @@ func printStatusLabs(w interface{ Write([]byte) (int, error) }, state *RootState
 		return nil
 	}
 	printStatusLabDetails(w, rows)
-	return nil
+	return labInspectionErrors(rows)
 }
 
 func printStatusLabDetails(w interface{ Write([]byte) (int, error) }, rows []labRuntimeRow) {
@@ -1753,12 +1819,17 @@ func printProxyRuntimeStatus(w interface{ Write([]byte) (int, error) }, state *R
 			reason = "proxy container exists but is not running"
 		}
 	}
+	if status == "running" && proxyRuntimePortAvailable(runtime) && !proxyAnswers(runtime.Port, proxyAnswerTimeout) {
+		status = "not responding"
+		// A reload, as in `taxiway repair`, does not publish the port again.
+		reason = fmt.Sprintf("the container runs, but gave no answer on 127.0.0.1:%d within %d seconds; run `taxiway status` again and, if it persists, `docker restart %s`, which cuts the model responses in progress in every lab", runtime.Port, int(proxyAnswerTimeout.Seconds()), runtime.Container)
+	}
 
 	fmt.Fprintln(w, "Proxy:")
 	fmt.Fprintf(w, "  Status: %s\n", status)
 	fmt.Fprintf(w, "  Container: %s\n", runtime.Container)
 	url := "unavailable (not started)"
-	if status == "running" {
+	if status == "running" || status == "not responding" {
 		url = localRuntimeURL(runtime.Port)
 	}
 	fmt.Fprintf(w, "  URL: %s\n", url)
@@ -1769,6 +1840,39 @@ func printProxyRuntimeStatus(w interface{ Write([]byte) (int, error) }, state *R
 
 func proxyRuntimePortAvailable(runtime proxyRuntime) bool {
 	return runtime.Port > 0
+}
+
+// proxyAnswerTimeout is the longest that `taxiway status` waits for the proxy.
+const proxyAnswerTimeout = 2 * time.Second
+
+// proxyAnswers reports whether the proxy's published port gives an HTTP answer,
+// whatever its status code. A proxy that has just started may refuse the first
+// requests, so an error is tried again until the timeout.
+func proxyAnswers(port int, timeout time.Duration) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	client := &http.Client{
+		// Without the HTTP proxy that the environment may name.
+		Transport: &http.Transport{DisableKeepAlives: true},
+		// A redirect is an answer, wherever it leads.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/", port), nil)
+		if err != nil {
+			return false
+		}
+		resp, err := client.Do(req)
+		if err == nil {
+			resp.Body.Close()
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
 }
 
 func containerState(name string) string {

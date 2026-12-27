@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -260,7 +261,7 @@ func TestLabUp_DefaultType_ClaudeCode(t *testing.T) {
 // ── Anti-collision: same lab, different --type ────────────────────────────────
 
 func TestLabUp_AntiCollision_DifferentType(t *testing.T) {
-	root, _, _, stdout, stderr := buildUpTestRoot(t)
+	root, state, _, stdout, stderr := buildUpTestRoot(t)
 
 	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "mon-lab", "--type", "gastown")
 	require.NoError(t, err)
@@ -269,6 +270,12 @@ func TestLabUp_AntiCollision_DifferentType(t *testing.T) {
 	_, _, err = execUpRoot(t, root, stdout, stderr, "up", "mon-lab", "--type", "codex")
 	require.Error(t, err, "up with different --type on existing lab should fail")
 	require.Contains(t, err.Error(), "mon-lab")
+
+	var logs bytes.Buffer
+	err = labUp(testCtx(t), state, config.LabRef{Lab: "mon-lab", Orch: "codex", Driver: "mock"}, &logs)
+	require.ErrorContains(t, err, "mon-lab")
+	require.Contains(t, logs.String(), "   Use: taxiway up mon-lab --type=gastown to re-use it, or create another lab: taxiway up <new-lab> --type <type>\n"+
+		"   `taxiway rm mon-lab` would delete this lab, with its work, pushes, tasks, recordings and traces.\n")
 }
 
 // ── Anti-collision: same lab, same --type → idempotent ───────────────────────
@@ -394,6 +401,33 @@ func TestLabUp_NoPartialStateOnSidecarFailure(t *testing.T) {
 	// No fake lab should remain from the pre-create state directory.
 	exists, _ := state.Driver.Exists(context.Background(), "taxiway-gastown")
 	require.False(t, exists, "lab should not appear after pre-create sidecar failure")
+}
+
+func TestLabUp_FailedRecreationKeepsPushedWorkAndRecordings(t *testing.T) {
+	stateDir := t.TempDir()
+	mock := driver.NewMockDriver(stateDir)
+	mock.FailWriteLabRef = true
+	absent := false
+	state := &RootState{
+		RepoDir: t.TempDir(),
+		Flags:   GlobalFlags{StateDir: stateDir},
+		Driver:  &namedTestDriver{MockDriver: mock, name: "docker", exists: &absent},
+	}
+	kept := []string{
+		filepath.Join(stateDir, "mylab", "git", "proj.git", "HEAD"),
+		filepath.Join(stateDir, "mylab", "recordings", "session.cast"),
+	}
+	for _, path := range kept {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("lab work\n"), 0o644))
+	}
+
+	err := labUp(context.Background(), state, config.LabRef{Lab: "mylab", Orch: "gastown", Driver: "docker"}, nil)
+
+	require.ErrorContains(t, err, "write lab ref")
+	for _, path := range kept {
+		require.FileExists(t, path)
+	}
 }
 
 // TestLabUp_NoRollbackWhenSidecarAlreadyPresent: si le sidecar existe déjà

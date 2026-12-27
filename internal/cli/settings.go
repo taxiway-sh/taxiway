@@ -116,6 +116,11 @@ func mergeSettings(current map[string]string, sel settingsSelection) (map[string
 	return next, nil
 }
 
+// agentVersionChanged reports whether an agent must be installed and verified again.
+func agentVersionChanged(before, after map[string]string) bool {
+	return before["claude-code-version"] != after["claude-code-version"] || before["codex-version"] != after["codex-version"]
+}
+
 func applySettingsSelection(ctx context.Context, state *RootState, id string, ref *config.LabRef, sel settingsSelection) (bool, error) {
 	if len(sel.values) == 0 && len(sel.clears) == 0 {
 		return false, nil
@@ -124,12 +129,7 @@ func applySettingsSelection(ctx context.Context, state *RootState, id string, re
 	if err != nil {
 		return false, err
 	}
-	versionChanged := false
-	for _, key := range []string{"claude-code-version", "codex-version"} {
-		if ref.Settings[key] != next[key] {
-			versionChanged = true
-		}
-	}
+	versionChanged := agentVersionChanged(ref.Settings, next)
 	ref.Settings = next
 
 	d, err := driverForRef(state, *ref)
@@ -143,7 +143,7 @@ func applySettingsSelection(ctx context.Context, state *RootState, id string, re
 	if err := d.WriteLabRef(ctx, id, *ref); err != nil {
 		return true, fmt.Errorf("persisting orchestrator settings: %w", err)
 	}
-	if versionChanged {
+	if versionChanged && !state.Flags.DryRun {
 		stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 		for _, phase := range []phases.Phase{phases.PhaseInstall, phases.PhaseVerify, phases.PhaseStart} {
 			if err := phases.Clear(stateDir, id, phase); err != nil {

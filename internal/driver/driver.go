@@ -70,6 +70,7 @@ type ExecRequest struct {
 	// Inspect marks an explicitly read-only execution. Dry-run drivers forward
 	// inspection requests while continuing to suppress normal executions.
 	Inspect bool
+	Stdin   io.Reader  // if nil, empty
 	Stdout  io.Writer  // if nil, discarded
 	Stderr  io.Writer  // if nil, discarded
 	Events  event.Sink // optional; receives parsed LAB_AGENT_EVENT lines
@@ -92,7 +93,7 @@ type ExecResult struct {
 // Status describes the current state of a lab runtime.
 type Status struct {
 	Name    string
-	State   string // "running" | "stopped" | "absent"
+	State   string // "running" | "stopped" | "absent" | "unknown", or another state under the name Docker or Lima gives it, such as "paused" or "broken"
 	Driver  string
 	Created time.Time
 	Extra   map[string]string // driver-specific metadata (e.g. session_id, ip)

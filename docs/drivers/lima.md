@@ -7,6 +7,8 @@ local driver when `limactl` is available.
 
 - `limactl` on `PATH`.
 - A host that can run Lima instances.
+- Docker, with enough memory for the shared services; see
+  [Memory for Docker](../reference/installation.md#memory-for-docker).
 
 Taxiway auto-selects Lima before Docker when both are available.
 
@@ -47,7 +49,9 @@ The template mounts only the runtime assets needed inside the lab:
 
 `/lab/work` is created inside the lab and is not host-mounted. Workspace
 working trees live there, while `/lab/git` remains the host-visible bare remote
-mount and `/lab/recordings` remains the host-visible recordings mount.
+mount, where only the lab runs Git
+([Workspace Repositories](../reference/concepts.md#workspace-repositories)),
+and `/lab/recordings` remains the host-visible recordings mount.
 
 The template intentionally does not define a top-level Lima `users:` block, so
 Lima keeps its default host-user mapping.

@@ -124,6 +124,21 @@ func TestBuildBaseEnv_HQDirOverride(t *testing.T) {
 	require.Equal(t, "/custom/hq", env["TAXIWAY_HQ_DIR"])
 }
 
+func TestBuildBaseEnv_PassesDefaultsButNoNote(t *testing.T) {
+	_, state, _, _, _ := buildUpTestRoot(t)
+	setManifest(t, state, "gastown", `name: gastown
+settings:
+  - name: fixed
+    default: "false"
+  - name: selected
+    default_note: selected from the compatibility matrix
+`)
+	env, err := buildBaseEnv(state.RepoDir, config.LabRef{Lab: "mylab", Orch: "gastown"})
+	require.NoError(t, err)
+	require.Equal(t, "false", env["TAXIWAY_SET_FIXED"])
+	require.NotContains(t, env, "TAXIWAY_SET_SELECTED")
+}
+
 func TestGastownRuntimeScriptsIncludeLocalBinOnPATH(t *testing.T) {
 	for _, script := range []string{"workspace.sh", "start.sh", "doctor.sh", "verify.sh"} {
 		content, err := os.ReadFile(filepath.Join("..", "..", "orchestrators", "gastown", script))
@@ -233,10 +248,10 @@ func TestGastownInstallPinsBeadsWithCompatibilityMatrix(t *testing.T) {
 
 	script := string(content)
 	require.Contains(t, script, `BEADS_VERSION="${TAXIWAY_SET_BEADS_VERSION:-}"`)
-	require.Contains(t, script, `"1.0.0"|"v1.0.0") BEADS_INSTALL_REF="v1.0.0" ;;`)
-	require.Contains(t, script, `"1.0.1"|"v1.0.1") BEADS_INSTALL_REF="v1.0.0" ;;`)
-	require.Contains(t, script, `"1.1.0"|"v1.1.0") BEADS_INSTALL_REF="v1.0.4" ;;`)
-	require.Contains(t, script, `"1.2.1"|"v1.2.1"|latest) BEADS_INSTALL_REF="v1.0.4" ;;`)
+	require.Contains(t, script, `"1.0.0"|"v1.0.0") echo "v1.0.0" ;;`)
+	require.Contains(t, script, `"1.0.1"|"v1.0.1") echo "v1.0.0" ;;`)
+	require.Contains(t, script, `"1.1.0"|"v1.1.0") echo "v1.0.4" ;;`)
+	require.Contains(t, script, `"1.2.1"|"v1.2.1"|latest) echo "v1.0.4" ;;`)
 	require.Contains(t, script, `install_github_release_binary gastownhall beads beads "$BEADS_INSTALL_REF" bd`)
 	require.NotContains(t, script, `go get "github.com/steveyegge/gastown@${GASTOWN_INSTALL_REF}"`)
 	require.NotContains(t, script, `go install`)

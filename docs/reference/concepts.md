@@ -81,6 +81,10 @@ proxy container is missing or stopped, `taxiway repair` starts it again. Use
 Phases are idempotent. If a phase already completed, Taxiway records that state
 and can resume from later phases.
 
+The bootstrap phase installs Node.js 24, with npm and Corepack. A lab created
+with another major version keeps it until its bootstrap phase runs again;
+`taxiway bootstrap <lab>` runs it at once.
+
 ## Workspace Repositories
 
 Attach a repository when the orchestrator should work on real code:
@@ -89,12 +93,42 @@ Attach a repository when the orchestrator should work on real code:
 taxiway up mylab --type <type> --repo https://github.com/org/repo
 ```
 
-During the workspace phase, Taxiway mirrors the source repository into a
-per-lab bare Git repository under the lab state directory. Orchestrator
-workspace scripts then clone from that isolated local remote. The lab's
-`origin` points at the lab-local remote, not at the source repository, so
-pushes stay inside the lab state unless an orchestrator explicitly reconfigures
-remotes.
+During the workspace phase, the host fetches the source repository into its own
+copy, `<lab-state>/<lab>/source/<repo>.git`, which labs cannot reach. Git in the
+lab then brings its branches and tags into the lab's bare repository,
+`/lab/git/<repo>.git`. Orchestrator workspace scripts clone from that isolated
+local remote. The lab's `origin` points at the lab-local remote, not at the
+source repository, so pushes stay inside the lab state unless an orchestrator
+explicitly reconfigures remotes.
+
+The host's copy uses about as much disk as the source. Each workspace phase
+sends the lab a complete copy, and needs disk space for it while it runs: a
+bundle on the host, then the bundle and a clone in the lab. `taxiway reset` keeps
+the host's copy and the lab's bare repository; `taxiway rm` and `taxiway destroy`
+delete both.
+
+When the workspace phase runs again, Taxiway brings source updates into that
+local remote without discarding what the lab pushed: branches, tags, pull
+request refs and notes. One that the lab changed is kept, even if the source
+deletes it, with a warning when the source moves it differently. If the source
+already contains the lab's commits, a branch that the lab then moves back can
+follow the source again. One that the lab deleted stays deleted, unless
+`--repo-ref` selects it. The source version stays available in the lab under
+`refs/taxiway/source/`, for example
+`git fetch origin refs/taxiway/source/heads/main`.
+
+`refs/taxiway/` is reserved for Taxiway: refs of the source under that name are
+not brought in. A ref selected with `--repo-ref`, such as `pull/1/head`, follows
+the source in the same way, but its branch in the lab stays if the source deletes
+the pull request. On a filesystem that ignores case, as on most Macs, refs whose
+names or folders differ only by case are not updated, and Taxiway names them in a
+warning.
+
+In a lab created with v0.4.0 or earlier, Taxiway cannot tell which branches the
+lab changed. It then only adds newer source commits to existing branches, and
+deletes none; a branch that the lab had deleted comes back once. To follow
+the source fully, save the lab's work elsewhere, then delete the lab with
+`taxiway rm` and create it again.
 
 Useful options:
 
@@ -102,6 +136,33 @@ Useful options:
 |---|---|
 | `--repo-ref <branch|tag|sha>` | Checkout a specific ref |
 | `--repo-path <subdir>` | Use a subdirectory as the working root |
+
+### Read what a lab pushed
+
+The lab's bare repository belongs to the lab, its Git settings included, so do
+not run Git, an editor or another tool on `<lab-state>/<lab>/git`. Let Git in the
+lab, which must be running, write a bundle to a file of yours. For a Docker lab:
+
+```bash
+docker exec -u taxiway taxiway-mylab git --git-dir=/lab/git/repo.git bundle create - --all > mylab.bundle
+```
+
+For a Lima lab:
+
+```bash
+limactl shell --workdir=/lab taxiway-mylab git --git-dir=/lab/git/repo.git bundle create - --all > mylab.bundle
+```
+
+Then fetch from that file into a repository of your own:
+
+```bash
+git fetch --no-tags ./mylab.bundle '+refs/heads/*:refs/remotes/mylab/*'
+```
+
+If Git refuses the bundle of a Lima lab, a login profile in the lab may have added
+text to it: silence that profile, then make the bundle again.
+
+Review the result like any other contribution before running it.
 
 ## State
 

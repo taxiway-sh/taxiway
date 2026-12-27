@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -36,6 +37,14 @@ func validateRepoURL(url string) error {
 	}
 	return nil
 }
+
+// anotherRepositoryAdvice ends the refusal of another repository; it takes the
+// requested URL and the lab's name.
+const anotherRepositoryAdvice = "  To work on another repository, create another lab: taxiway up <new-lab> --type <type> --repo %s\n" +
+	"  " + labDeletionWarning
+
+// labDeletionWarning takes the lab's name.
+const labDeletionWarning = "`taxiway rm %s` would delete this lab, with its work, pushes, tasks, recordings and traces."
 
 // sanitizeIdentifier replaces every byte outside [A-Za-z0-9_] with '_'.
 // Gas Town forbids hyphens, dots, spaces and path separators in rig/crew names.
@@ -105,9 +114,10 @@ By default, taxiway up runs prepare then run.
 --type <orch>   required when creating a new lab (defaults to claude-code)
                 ignored when resuming — type is read from ref.json instead
 
-auth            checks declared agent authentication during auth and may
-                prompt interactively. Use --skip-auth-check only for tests or
-                intentionally unmanaged labs.
+auth            checks the auth mode and a required host login before
+                creating a lab, then checks declared agent authentication
+                during auth and may prompt interactively. Use --skip-auth-check
+                only for tests or intentionally unmanaged labs.
 
 --profile <name>
                 selects an orchestrator profile from
@@ -169,7 +179,9 @@ Use --from <phase> to resume from a specific phase.`,
 					ref.Orch = existing.Orch
 				} else if existing.Orch != "" && existing.Orch != ref.Orch {
 					fmt.Fprintf(cmd.ErrOrStderr(),
-						"⚠  Lab %q already exists with --type=%s\n   Omit --type to re-use the existing lab, or run: taxiway rm %s first.\n",
+						"⚠  Lab %q already exists with --type=%s\n"+
+							"   Omit --type to re-use the existing lab, or create another lab: taxiway up <new-lab> --type <type>\n"+
+							"   "+labDeletionWarning+"\n",
 						ref.Lab, existing.Orch, ref.Lab,
 					)
 					return fmt.Errorf(
@@ -182,8 +194,8 @@ Use --from <phase> to resume from a specific phase.`,
 				if existing.Workspace != nil && repo != "" && existing.Workspace.Repo != repo {
 					return fmt.Errorf(
 						"refusing to switch workspace repo for lab %q: existing=%q requested=%q\n"+
-							"  To change repos, run: taxiway rm %s && taxiway up %s --repo %s",
-						ref.Lab, existing.Workspace.Repo, repo, ref.Lab, ref.Lab, repo,
+							anotherRepositoryAdvice,
+						ref.Lab, existing.Workspace.Repo, repo, repo, ref.Lab,
 					)
 				}
 
@@ -216,6 +228,33 @@ Use --from <phase> to resume from a specific phase.`,
 				}
 			}
 
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			var fromP phases.Phase
+			if fromPhase != "" {
+				fromP, err = phases.ParsePhase(fromPhase)
+				if err != nil {
+					return err
+				}
+			}
+			opts := runUpOpts{
+				planName:             "up",
+				force:                force,
+				from:                 fromP,
+				prepareOnly:          prepareOnly,
+				skipGateway:          skipGateway,
+				skipWorkspace:        skipWorkspace,
+				dryRun:               state.Flags.DryRun,
+				out:                  cmd.OutOrStdout(),
+				skipAuthCheck:        skipAuthCheck,
+				showPrepareOnlySkips: true,
+				profileChanged:       profileSel.set || profileSel.clear,
+				settingsChanged:      len(settingsSel.values) > 0 || len(settingsSel.clears) > 0,
+				profileClear:         profileSel.clear,
+			}
+			if err := preflightWorkspaceWorkingDirectory(state, ref, id, stateDir, opts); err != nil {
+				return err
+			}
+
 			// B3/I1: Persist workspace config in the sidecar immediately after it
 			// is configured, regardless of which phase we start from (--from).
 			// This ensures ref.json always reflects the current workspace so that
@@ -234,40 +273,14 @@ Use --from <phase> to resume from a specific phase.`,
 					}
 				}
 			}
-			settingsChanged, err := applySettingsSelection(ctx, state, id, &ref, settingsSel)
-			if err != nil {
+			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
 				return err
 			}
-			profileChanged, err := applyProfileSelection(ctx, state, id, &ref, profileSel)
-			if err != nil {
+			if opts.profileChanged, err = applyProfileSelection(ctx, state, id, &ref, profileSel); err != nil {
 				return err
 			}
 
-			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-
-			var fromP phases.Phase
-			if fromPhase != "" {
-				fromP, err = phases.ParsePhase(fromPhase)
-				if err != nil {
-					return err
-				}
-			}
-
-			return runUp(context.Background(), state, ref, id, stateDir, runUpOpts{
-				planName:             "up",
-				force:                force,
-				from:                 fromP,
-				prepareOnly:          prepareOnly,
-				skipGateway:          skipGateway,
-				skipWorkspace:        skipWorkspace,
-				dryRun:               state.Flags.DryRun,
-				out:                  cmd.OutOrStdout(),
-				skipAuthCheck:        skipAuthCheck,
-				showPrepareOnlySkips: true,
-				profileChanged:       profileChanged,
-				settingsChanged:      settingsChanged,
-				profileClear:         profileSel.clear,
-			})
+			return runUp(context.Background(), state, ref, id, stateDir, opts)
 		},
 	}
 
@@ -418,16 +431,8 @@ func newRunCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			settingsChanged, err := applySettingsSelection(ctx, state, id, &ref, settingsSel)
-			if err != nil {
-				return err
-			}
-			profileChanged, err := applyProfileSelection(ctx, state, id, &ref, profileSel)
-			if err != nil {
-				return err
-			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-			return runUp(ctx, state, ref, id, stateDir, runUpOpts{
+			opts := runUpOpts{
 				planName:                "run",
 				force:                   force,
 				from:                    phases.PhaseGateway,
@@ -437,10 +442,22 @@ func newRunCmd(state *RootState) *cobra.Command {
 				dryRun:                  state.Flags.DryRun,
 				out:                     cmd.OutOrStdout(),
 				skipAuthCheck:           skipAuthCheck,
-				profileChanged:          profileChanged,
-				settingsChanged:         settingsChanged,
+				profileChanged:          profileSel.set || profileSel.clear,
+				settingsChanged:         len(settingsSel.values) > 0 || len(settingsSel.clears) > 0,
 				profileClear:            profileSel.clear,
-			})
+			}
+			if err := preflightWorkspaceWorkingDirectory(state, ref, id, stateDir, opts); err != nil {
+				return err
+			}
+			settingsBefore := ref.Settings
+			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
+				return err
+			}
+			opts.agentVersionChanged = agentVersionChanged(settingsBefore, ref.Settings)
+			if opts.profileChanged, err = applyProfileSelection(ctx, state, id, &ref, profileSel); err != nil {
+				return err
+			}
+			return runUp(ctx, state, ref, id, stateDir, opts)
 		},
 	}
 
@@ -460,6 +477,7 @@ type runUpOpts struct {
 	force                   bool
 	from                    phases.Phase
 	requirePrepareCompleted bool
+	agentVersionChanged     bool
 	prepareOnly             bool
 	skipGateway             bool
 	skipWorkspace           bool
@@ -470,6 +488,19 @@ type runUpOpts struct {
 	profileChanged          bool
 	settingsChanged         bool
 	profileClear            bool
+}
+
+// Check only a workspace phase that will execute, before callers persist flags
+// or invalidate phase markers. A cached workspace does not use the host cwd.
+func preflightWorkspaceWorkingDirectory(state *RootState, ref config.LabRef, id, stateDir string, opts runUpOpts) error {
+	if opts.dryRun || opts.prepareOnly || opts.skipWorkspace || !workspaceConfigured(ref) ||
+		opts.from == phases.PhaseAuth || opts.from == phases.PhaseStart {
+		return nil
+	}
+	if !opts.force && !opts.settingsChanged && !opts.profileChanged && phases.Done(stateDir, id, phases.PhaseWorkspace) {
+		return nil
+	}
+	return validateWorkspaceCloneWorkingDirectory(state, ref)
 }
 
 func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDir string, opts runUpOpts) error {
@@ -508,6 +539,15 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		if err != nil {
 			return err
 		}
+		if opts.requirePrepareCompleted && !inspectionAvailable {
+			// The markers may be left: prepare would then install nothing in a new lab.
+			plan.Step(opts.planName, "The lab does not exist: without --dry-run, this command saves nothing and stops")
+			plan.Detail("to create it from the beginning: " + resumeFromBeginningCommand(ref))
+		} else if opts.requirePrepareCompleted && (opts.agentVersionChanged || !phases.Done(stateDir, id, phases.PhaseVerify)) {
+			// A new version clears the marker of verify, which a dry run keeps.
+			plan.Step(opts.planName, "The lab must be prepared first: without --dry-run, this command saves its new settings, if any, and stops")
+			plan.Detail("then run: " + prepareCommand(ref) + ", and this command again")
+		}
 	}
 
 	startIdx := 0
@@ -525,7 +565,19 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		}
 	}
 
+	if !opts.dryRun && !opts.prepareOnly && !opts.skipAuthCheck {
+		if err := checkLoginsBeforeCreate(ctx, state, ref, id); err != nil {
+			return err
+		}
+	}
+
 	resumedStoppedLab := false
+	if startIdx > 0 && (!opts.dryRun || inspectionAvailable) {
+		var err error
+		if resumedStoppedLab, err = resumeStoppedLab(ctx, state, ref, id, stateDir, opts, startIdx, plan); err != nil {
+			return err
+		}
+	}
 	for i, phase := range phases.Order {
 		if i < startIdx {
 			continue
@@ -670,6 +722,63 @@ func preflightResumePrerequisites(ctx context.Context, state *RootState, id, sta
 		)
 	}
 	return nil
+}
+
+// resumeStoppedLab starts a stopped lab, or finishes an interrupted creation,
+// before phases that skip creation. When the gateway phase is skipped too, it
+// reconciles a gateway that is already set up: `taxiway down` stops it with the
+// lab, and an earlier resume may have failed before bringing it back. It reports
+// whether the lab was stopped.
+func resumeStoppedLab(ctx context.Context, state *RootState, ref config.LabRef, id, stateDir string, opts runUpOpts, startIdx int, plan *dryRunPlan) (bool, error) {
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return false, err
+	}
+	running, err := d.Running(ctx, id)
+	if err != nil {
+		return false, fmt.Errorf("check lab state: %w", err)
+	}
+	ready := running && phases.Done(stateDir, id, phases.PhaseCreate)
+	reconcileSkippedGateway := opts.from != phases.PhaseGateway && isRunPhase(phases.Order[startIdx]) &&
+		!opts.prepareOnly && !opts.skipGateway && phases.Done(stateDir, id, phases.PhaseGateway)
+	if opts.dryRun {
+		if !ready {
+			plan.Step("create", fmt.Sprintf("Starting existing %s lab runtime", driverDisplayName(d.Name())))
+		}
+		if reconcileSkippedGateway {
+			plan.Step("gateway", "Reconciling LiteLLM sidecar")
+			plan.Step("gateway", "Reloading shared gateway proxy")
+		}
+		return !running, nil
+	}
+	if !ready {
+		if running {
+			fmt.Fprintf(opts.out, "Lab %q is already running — checking its setup\n", ref.Lab)
+		} else {
+			fmt.Fprintf(opts.out, "Lab %q is stopped — starting it\n", ref.Lab)
+			if err := clearStoppedLabMarkers(state, stateDir, id); err != nil {
+				return false, err
+			}
+		}
+		// The lab mounts both directories, so they must exist before it starts.
+		for _, name := range []string{"git", "recordings"} {
+			if err := os.MkdirAll(filepath.Join(stateDir, ref.Lab, name), 0o755); err != nil {
+				return false, fmt.Errorf("create %s dir for %s: %w", name, id, err)
+			}
+		}
+		if err := d.Start(ctx, id); err != nil {
+			return false, err
+		}
+		if err := phases.Mark(stateDir, id, phases.PhaseCreate); err != nil {
+			return false, fmt.Errorf("phase %s: failed to write marker: %w", phases.PhaseCreate, err)
+		}
+	}
+	if reconcileSkippedGateway {
+		if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref); err != nil {
+			return false, fmt.Errorf("reconcile lab gateway: %w", err)
+		}
+	}
+	return !running, nil
 }
 
 func prepareCommand(ref config.LabRef) string {
@@ -1020,7 +1129,7 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 func newDownCmd(state *RootState) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "down <lab>",
-		Short:             "Stop a lab (preserves its state)",
+		Short:             "Stop a lab and its gateway (preserves their state)",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -1044,13 +1153,24 @@ func newDownCmd(state *RootState) *cobra.Command {
 				plan.Finish()
 				return nil
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "Stopping lab %q\n", args[0])
 			d, err := driverForRef(state, ref)
 			if err != nil {
 				return err
 			}
-			if err := d.Stop(ctx, id); err != nil {
+			exists, err := d.Exists(ctx, id)
+			if err != nil {
 				return err
+			}
+			if exists {
+				fmt.Fprintf(cmd.ErrOrStderr(), "Stopping lab %q\n", args[0])
+				if err := d.Stop(ctx, id); err != nil {
+					return err
+				}
+			} else {
+				fmt.Fprintf(cmd.ErrOrStderr(),
+					"Lab %q has no container or VM left; stopping its gateway\n"+
+						"  Delete what is left with: taxiway rm %s\n",
+					args[0], args[0])
 			}
 			return stopLabLiteLLMSidecarForDown(ctx, state, ref)
 		},
@@ -1115,14 +1235,23 @@ func newShellCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
+// shellInputEnterDelay separates the text from Enter. Codex (0.180.0) makes Enter a
+// new line for 120 ms after it handles fast input (PASTE_ENTER_SUPPRESS_WINDOW).
+// Claude Code also leaves some prompts unsent without a wait, for a reason not
+// known. This is a mitigation: no fixed wait is enough while the agent is busy.
+const shellInputEnterDelay = 300 * time.Millisecond
+
 func sendShellInput(ctx context.Context, d driver.Driver, id string, target shellTarget, input string) error {
 	if target.SessionName == "" || !target.RequiresTmux {
 		return fmt.Errorf("shell --input requires a tmux-backed shell target")
 	}
-	for _, argv := range [][]string{
-		{"tmux", "send-keys", "-l", "-t", target.SessionName, input},
+	for i, argv := range [][]string{
+		{"tmux", "send-keys", "-l", "-t", target.SessionName, "--", input},
 		{"tmux", "send-keys", "-t", target.SessionName, "Enter"},
 	} {
+		if i > 0 {
+			time.Sleep(shellInputEnterDelay)
+		}
 		var stdout, stderr strings.Builder
 		res, err := d.Exec(ctx, id, driver.ExecRequest{
 			Argv:   argv,

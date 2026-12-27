@@ -306,10 +306,14 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 	if m.ExecResponder != nil {
 		resp := m.ExecResponder(id, req)
 		if resp.Stdout != "" && req.Stdout != nil {
-			_, _ = io.WriteString(req.Stdout, resp.Stdout)
+			if _, err := io.WriteString(req.Stdout, resp.Stdout); err != nil {
+				return ExecResult{}, err
+			}
 		}
 		if resp.Stderr != "" && req.Stderr != nil {
-			_, _ = io.WriteString(req.Stderr, resp.Stderr)
+			if _, err := io.WriteString(req.Stderr, resp.Stderr); err != nil {
+				return ExecResult{}, err
+			}
 		}
 		return ExecResult{ExitCode: resp.ExitCode}, resp.Err
 	}
@@ -354,7 +358,7 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 
 	// Use real workdir for execution (not /lab which doesn't exist locally).
 	workdir := req.Workdir
-	if workdir == "/lab" && m.RepoDir != "" {
+	if (workdir == "" || workdir == "/lab") && m.RepoDir != "" {
 		workdir = m.RepoDir
 	}
 

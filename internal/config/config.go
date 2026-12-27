@@ -332,9 +332,12 @@ type AgentAuthCredentialFile struct {
 
 // OrchSetting documents one orchestrator-scoped --set key.
 type OrchSetting struct {
-	Name        string   `yaml:"name"`
-	Description string   `yaml:"description"`
-	Default     string   `yaml:"default,omitempty"`
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+	Default     string `yaml:"default,omitempty"`
+	// DefaultNote says what an omitted setting does when it has no fixed default,
+	// for example "unset (uses the underlying tool's behavior)".
+	DefaultNote string   `yaml:"default_note,omitempty"`
 	Examples    []string `yaml:"examples,omitempty"`
 	Phases      []string `yaml:"phases,omitempty"`
 }
@@ -379,6 +382,12 @@ func LoadOrchManifest(repoDir, orch string) (*OrchManifest, error) {
 	var m OrchManifest
 	if err := yaml.Unmarshal(data, &m); err != nil {
 		return nil, fmt.Errorf("config: cannot parse %s: %w", path, err)
+	}
+
+	for _, setting := range m.Settings {
+		if setting.Default != "" && setting.DefaultNote != "" {
+			return nil, fmt.Errorf("config: orchestrators/%s/manifest.yaml: setting %q has both default and default_note", orch, setting.Name)
+		}
 	}
 
 	// Validate shell.command: if shell: is present it must have a non-empty command.
