@@ -231,6 +231,51 @@ func injectAgentAuthEnv(repoDir, agent string, env map[string]string) (*config.A
 	return &cfg, nil
 }
 
+// checkLoginsBeforeCreate applies the auth phase's host checks to a lab that does
+// not exist yet, so that an auth mode that an agent does not declare, or a login
+// missing on the host, is reported before the lab is built. A login made inside
+// the lab is not checked here.
+func checkLoginsBeforeCreate(ctx context.Context, state *RootState, ref config.LabRef, id string) error {
+	loginErr := checkHostLogins(state, ref)
+	if loginErr == nil {
+		return nil
+	}
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return err
+	}
+	exists, err := d.Exists(ctx, id)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil // the phases report it
+	}
+	return loginErr
+}
+
+func checkHostLogins(state *RootState, ref config.LabRef) error {
+	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
+	if err != nil {
+		return err
+	}
+	baseEnv, err := buildBaseEnv(state.RepoDir, ref)
+	if err != nil {
+		return err
+	}
+	for _, agent := range manifestAgents(manifest) {
+		env := agentEnv(baseEnv, agent)
+		authMode, err := injectAgentAuthEnv(state.RepoDir, agent, env)
+		if err != nil {
+			return err
+		}
+		if err := validateAgentAuthReadiness(state, agent, env["TAXIWAY_AUTH_MODE"], authMode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func validateAgentAuthReadiness(state *RootState, agent, mode string, cfg *config.AgentAuthMode) error {
 	if cfg == nil || cfg.Scope != "litellm" || mode != "subscription" {
 		return nil

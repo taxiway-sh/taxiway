@@ -38,6 +38,5 @@ func TestPreparePortForwardExplainsStoppedLimaLab(t *testing.T) {
 
 	require.Error(t, err)
 	require.Contains(t, err.Error(), `lab "demo" is not running`)
-	require.Contains(t, err.Error(), "taxiway create demo")
-	require.Contains(t, err.Error(), "taxiway run demo")
+	require.Contains(t, err.Error(), "taxiway up demo")
 }
