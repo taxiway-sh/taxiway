@@ -66,9 +66,14 @@ cat > "$fake_bin/timeout" <<'EOF'
 shift
 exec "$@"
 EOF
+# $HUNG_SUPERVISOR: its process is there, but `gc supervisor status` gets no answer.
 cat > "$fake_bin/pgrep" <<'EOF'
 #!/usr/bin/env bash
-exit 1
+case "$*" in
+  *"gc supervisor run") [[ -n "${HUNG_SUPERVISOR:-}" ]] ;;
+  *"gc nudge poll") [[ -n "${POLLER_STAYS:-}" ]] ;;
+  *) exit 1 ;;
+esac
 EOF
 cat > "$fake_bin/tmux" <<'EOF'
 #!/usr/bin/env bash
@@ -196,6 +201,12 @@ else
 fi
 rm -f "$tmp/running"
 
+if ! out="$(run_stop env HUNG_SUPERVISOR=1 bash "$STOP_SH")" && [[ "$out" == *"nothing was deleted"*"the Gas City supervisor"* ]]; then
+  _pass "sees a supervisor that does not answer"
+else
+  _fail "sees a supervisor that does not answer" "$out"
+fi
+
 # 101 is found by its directory, 102 by its arguments alone, which can hold a key.
 _process 101 claude "$tmp/work/repo (deleted)"
 _process 102 dolt / --key sk-made-up --config "$city/.beads/dolt.yaml"
@@ -203,7 +214,7 @@ _process 103 less / "$tmp/work"
 _process 201 "tmux: server" "$tmp/work"
 _process 202 bash "$tmp/work-other"
 if ! out="$(run_stop env GC_STOP_WORKS_ON=9 TAXIWAY_LAB=demo bash "$STOP_SH")" && [[ "$out" == *"101 claude"* && "$out" == *"102 dolt"* && "$out" == *"103 less"* &&
-  "$out" != *"201 "* && "$out" != *"202 "* && "$out" == *"bead store is locked"* && "$out" == *"taxiway down demo; taxiway up demo"* ]]; then
+  "$out" != *"201 "* && "$out" != *"202 "* && "$out" == *"bead store is locked"* && "$out" == *"The city, or a part of it, is stopped"*"taxiway start demo"*"taxiway down demo; taxiway up demo --prepare-only"* ]]; then
   _pass "fails and names what does not stop"
 else
   _fail "fails and names what does not stop" "$out"
@@ -230,6 +241,33 @@ if ! out="$(run_stop env bash "$STOP_SH")" && [[ "$(_gc_stops)" == 1 && "$out" =
 else
   _fail "does not ask a second time for a process that gc stop leaves as it was" "$out" "$(cat "$tmp/gc.log")"
 fi
+rm -rf "$tmp/proc/"[0-9]*
+
+_process 101 claude "$city"
+_process 203 vim "$tmp/work/repo"
+if ! out="$(run_stop env bash "$STOP_SH")" && [[ "$(_gc_stops)" == 1 && "$out" == *"203 vim"* && "$out" != *"101 claude"* ]]; then
+  _pass "does not ask a second time when gc stop ended the rest"
+else
+  _fail "does not ask a second time when gc stop ended the rest" "$out" "$(cat "$tmp/gc.log")"
+fi
+rm -rf "$tmp/proc/"[0-9]*
+
+_process 204 gc "$city" nudge poll
+if ! out="$(run_stop env POLLER_STAYS=1 bash "$STOP_SH")" && [[ "$out" == *"204 gc"* ]]; then
+  _pass "fails and names a nudge poller that stays"
+else
+  _fail "fails and names a nudge poller that stays" "$out"
+fi
+rm -rf "$tmp/proc/"[0-9]*
+
+_process 101 claude "$city"
+mv "$city/city.toml" "$tmp/city.toml"
+if ! out="$(run_stop env bash "$STOP_SH")" && [[ "$(_gc_stops)" == 0 && "$out" == *"101 claude"* ]]; then
+  _pass "names what is left of a city without its file"
+else
+  _fail "names what is left of a city without its file" "$out" "$(cat "$tmp/gc.log")"
+fi
+mv "$tmp/city.toml" "$city/city.toml"
 rm -rf "$tmp/proc/"[0-9]*
 
 # A shell that launches the hook may name the workspace in its arguments.

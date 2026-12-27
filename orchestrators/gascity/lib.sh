@@ -95,24 +95,31 @@ gascity_stop_pollers() {
     done
 }
 
+# A supervisor that hangs does not answer `gc supervisor status`: look for its process too.
+gascity_supervisor_runs() {
+    gc supervisor status >/dev/null 2>&1 \
+        || pgrep -u "$(id -u)" -f '^[^ ]*gc supervisor run' >/dev/null 2>&1
+}
+
 # gascity_end_supervisor stops a supervisor that came back since gascity_stop_city. In
 # a Lima VM, systemd starts one that died again after 5 seconds. `gc supervisor stop`
 # does nothing in between, so stop its unit too: a start uses it again.
 gascity_end_supervisor() {
-    if gc supervisor status >/dev/null 2>&1; then
+    if gascity_supervisor_runs; then
         timeout 120 gc supervisor stop --wait >/dev/null 2>&1 || true
     fi
-    systemctl --user stop gascity-supervisor.service >/dev/null 2>&1 || true
+    timeout 120 systemctl --user stop gascity-supervisor.service >/dev/null 2>&1 || true
 }
 
 # gascity_still_running prints what must end before the workspace is deleted: the
 # supervisor, and the number and name of the lab user's processes whose directory is in
 # the workspace, deleted or not, or which name it in their arguments. These can hold the
-# gateway key: never print them. Left out are tmux servers, whose panes are listed, and,
-# as a precaution, the shells that run this script, which may name the workspace.
+# gateway key: never print them. Left out are tmux servers, since the processes in
+# their panes are listed and a server without a session does no work, and, as a
+# precaution, the shells that run this script, which may name the workspace.
 gascity_still_running() {
     local root="${GASCITY_PROC_DIR:-/proc}" work own=" " pid="$$" proc cwd name args
-    ! gc supervisor status >/dev/null 2>&1 || echo "the Gas City supervisor"
+    ! gascity_supervisor_runs || echo "the Gas City supervisor"
     work="$(dirname "$GASCITY_CITY_DIR")"
     while [[ "$pid" =~ ^[0-9]+$ ]] && ((pid > 1)); do
         own+="$pid "
@@ -171,7 +178,8 @@ gascity_finish_stop() {
         gascity_end_supervisor
         gascity_stop_pollers
         gascity_wait_until_ended && return 0
-        [[ -n "$stop_error" || "$GASCITY_LEFT" != "$before" || "$GASCITY_LEFT" == *supervisor* ]] || break
+        [[ -n "$stop_error" || "$GASCITY_LEFT" == *supervisor* ]] \
+            || grep -qvxF -- "$before" <<<"$GASCITY_LEFT" || break
     done
     printf 'ERROR: still running, so nothing was deleted in %s:\n%s\n' \
         "$(dirname "$GASCITY_CITY_DIR")" "$GASCITY_LEFT" >&2

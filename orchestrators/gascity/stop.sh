@@ -26,6 +26,8 @@ if taxiway_is_plan || ! command -v gc >/dev/null 2>&1; then
 fi
 agent_stop_tmux_session "gascity"
 if ! gascity_stop_city || ! gascity_finish_stop; then
-    taxiway_restart_lab_hint
+    printf '  The city, or a part of it, is stopped. To use it again instead: taxiway start %s\n' "${TAXIWAY_LAB:-<lab>}" >&2
+    printf '  To reset: end these processes, or run taxiway down %s; taxiway up %s --prepare-only. Then reset again.\n' \
+        "${TAXIWAY_LAB:-<lab>}" "${TAXIWAY_LAB:-<lab>}" >&2
     exit 1
 fi

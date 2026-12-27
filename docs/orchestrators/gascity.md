@@ -251,12 +251,13 @@ the stop. A city whose supervisor has died is stopped too, which takes about 45
 seconds.
 
 If something does not stop, reset names it and deletes nothing. A process of your
-own counts too, for example a shell that you opened in `/lab/work` in another way:
-end it, or restart the lab, then reset again.
+own counts too, for example a shell that you opened in `/lab/work` in another way.
+The city is stopped by then: `taxiway start <lab>` brings it back. To reset, end
+that process, or restart the lab without its city, then reset again.
 
 ```bash
 taxiway down <lab>
-taxiway up <lab>
+taxiway up <lab> --prepare-only
 taxiway reset <lab> --yes
 ```
 
