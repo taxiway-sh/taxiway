@@ -19,7 +19,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 log() { printf '\n\033[1;34m[gascity-stop]\033[0m %s\n' "$*"; }
 
-log "Stopping the Gas City city, supervisor and nudge pollers when present"
+log "Stopping the Gas City session, city, supervisor and nudge pollers when present"
+taxiway_plan_detail "nothing is deleted while a process still uses /lab/work"
 if taxiway_is_plan || ! command -v gc >/dev/null 2>&1; then
     exit 0
 fi

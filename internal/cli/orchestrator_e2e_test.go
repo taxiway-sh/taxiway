@@ -110,7 +110,8 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceTrustedBeforeStart: true, assertSessions: assertE2EGascitySessions,
 			checkHandoff: runE2EGascityHandoff, readinessActions: runE2EGascityReadinessActions,
 			upSettings: []string{"effort=high"}, settingsFile: true,
-			resetStopLabel:        "Stopping the Gas City city, supervisor and nudge pollers when present",
+			resetStopLabel:        "Stopping the Gas City session, city, supervisor and nudge pollers when present",
+			assertServicesRunning: assertE2EProcessInWorkspace,
 			assertServicesStopped: assertE2EGascityStopped,
 		}
 	default:

@@ -95,13 +95,24 @@ gascity_stop_pollers() {
     done
 }
 
-# gascity_work_processes prints the number and the name of the lab user's processes
-# whose directory is in the workspace, deleted or not, or which name it in their
-# arguments. These can hold the gateway key: never print them. Left out are tmux
-# servers, whose panes are listed, and the shells that run this script, which name the
-# workspace in a Lima VM.
-gascity_work_processes() {
-    local root="${GASCITY_PROC_DIR:-/proc}" work own=" " pid="$$" proc cwd name
+# gascity_end_supervisor stops a supervisor that came back since gascity_stop_city. In
+# a Lima VM, systemd starts one that died again after 5 seconds. `gc supervisor stop`
+# does nothing in between, so stop its unit too: a start uses it again.
+gascity_end_supervisor() {
+    if gc supervisor status >/dev/null 2>&1; then
+        timeout 120 gc supervisor stop --wait >/dev/null 2>&1 || true
+    fi
+    systemctl --user stop gascity-supervisor.service >/dev/null 2>&1 || true
+}
+
+# gascity_still_running prints what must end before the workspace is deleted: the
+# supervisor, and the number and name of the lab user's processes whose directory is in
+# the workspace, deleted or not, or which name it in their arguments. These can hold the
+# gateway key: never print them. Left out are tmux servers, whose panes are listed, and,
+# as a precaution, the shells that run this script, which may name the workspace.
+gascity_still_running() {
+    local root="${GASCITY_PROC_DIR:-/proc}" work own=" " pid="$$" proc cwd name args
+    ! gc supervisor status >/dev/null 2>&1 || echo "the Gas City supervisor"
     work="$(dirname "$GASCITY_CITY_DIR")"
     while [[ "$pid" =~ ^[0-9]+$ ]] && ((pid > 1)); do
         own+="$pid "
@@ -112,20 +123,23 @@ gascity_work_processes() {
         cwd="$(readlink "$proc/cwd" 2>/dev/null)" || cwd=""
         case "$cwd" in
           "$work"|"$work (deleted)"|"$work"/*) ;;
-          *) tr '\0' '\n' 2>/dev/null <"$proc/cmdline" | grep -F -- "$work/" >/dev/null || continue ;;
+          *)
+            args="$(tr '\0' '\n' 2>/dev/null <"$proc/cmdline")"$'\n' || continue
+            [[ "$args" == *"$work/"* || "$args" == *"$work"$'\n'* ]] || continue ;;
         esac
         name="$(cat "$proc/comm" 2>/dev/null)" || continue
         [[ "$name" == tmux* ]] || printf '%s %s\n' "${proc##*/}" "$name"
     done
 }
 
-# gascity_wait_for_work_processes fails when processes still use the workspace after
-# the time limit. One empty listing is not enough: a bead store can come back a few
-# seconds after the city has stopped.
-gascity_wait_for_work_processes() {
+# gascity_wait_until_ended fails when something is still running after the time limit,
+# and leaves its list in GASCITY_LEFT. One empty list is not enough: a bead store can
+# come back a few seconds after the city has stopped.
+gascity_wait_until_ended() {
     local empty=0 deadline=$((SECONDS + ${TAXIWAY_GASCITY_STOP_TIMEOUT_SECONDS:-15}))
     while true; do
-        if [[ -z "$(gascity_work_processes)" ]]; then
+        GASCITY_LEFT="$(gascity_still_running)"
+        if [[ -z "$GASCITY_LEFT" ]]; then
             ((empty == 0)) || return 0
             empty=1
             sleep 5
@@ -139,26 +153,28 @@ gascity_wait_for_work_processes() {
 
 # gascity_finish_stop runs after gascity_stop_city, before the workspace is deleted.
 # It stops what the city left behind, and fails with the names of what remains. A
-# second `gc stop` helps when the first one failed or when the bead store came back,
-# not for processes that a successful one left as they were.
+# second attempt helps when `gc stop` failed or when something came back, not for
+# processes that a successful one left as they were.
 gascity_finish_stop() {
-    local attempt before after stop_error=""
-    gascity_wait_for_work_processes && return 0
+    local attempt before status stop_error=""
+    gascity_end_supervisor
+    gascity_wait_until_ended && return 0
     for attempt in 1 2; do
-        echo "Processes still use the workspace; stopping the city without its supervisor ($attempt/2)"
-        before="$(gascity_work_processes)"
+        echo "Something still uses the workspace; stopping the city again ($attempt/2)"
+        before="$GASCITY_LEFT"
         gascity_stop_pollers
         if [[ -f "$GASCITY_CITY_DIR/city.toml" ]]; then
-            stop_error="$(cd "$GASCITY_CITY_DIR" && timeout 180 gc stop "$GASCITY_CITY_DIR" 2>&1 >/dev/null)" \
-                && stop_error="" || stop_error="${stop_error:-no message}"
+            status=0
+            stop_error="$(cd "$GASCITY_CITY_DIR" && timeout 180 gc stop "$GASCITY_CITY_DIR" 2>&1 >/dev/null)" || status=$?
+            if ((status == 0)); then stop_error=""; else stop_error="${stop_error:+$stop_error$'\n'}exit code $status"; fi
         fi
+        gascity_end_supervisor
         gascity_stop_pollers
-        gascity_wait_for_work_processes && return 0
-        after="$(gascity_work_processes)"
-        [[ -n "$stop_error" || "$after" != "$before" ]] || break
+        gascity_wait_until_ended && return 0
+        [[ -n "$stop_error" || "$GASCITY_LEFT" != "$before" || "$GASCITY_LEFT" == *supervisor* ]] || break
     done
-    printf 'ERROR: processes still use %s, so nothing was deleted:\n%s\n' \
-        "$(dirname "$GASCITY_CITY_DIR")" "$after" >&2
+    printf 'ERROR: still running, so nothing was deleted in %s:\n%s\n' \
+        "$(dirname "$GASCITY_CITY_DIR")" "$GASCITY_LEFT" >&2
     [[ -z "$stop_error" ]] || printf 'gc stop reported:\n%s\n' "$(tail -n 5 <<<"$stop_error")" >&2
     return 1
 }

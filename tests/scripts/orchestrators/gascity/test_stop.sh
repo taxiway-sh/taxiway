@@ -75,10 +75,22 @@ cat > "$fake_bin/tmux" <<'EOF'
 printf 'tmux %s\n' "$*" >> "$GC_LOG"
 [[ "$1" != list-panes ]] || echo 41
 EOF
+# In a Lima VM, systemd starts a dead supervisor again after 5 seconds, unless its unit
+# is stopped. $REVIVES is how many times it does so.
+cat > "$fake_bin/systemctl" <<'EOF'
+#!/usr/bin/env bash
+printf 'systemctl %s\n' "$*" >> "$GC_LOG"
+[[ -z "${NO_USER_MANAGER:-}" ]] || exit 1
+[[ "$*" != "--user stop gascity-supervisor.service" ]] || touch "$GC_LOG.unit-stopped"
+EOF
 # Between two empty listings, $COMES_BACK makes a process of the city appear once.
 cat > "$fake_bin/sleep" <<'EOF'
 #!/usr/bin/env bash
 printf 'sleep %s\n' "$*" >> "$GC_LOG"
+if [[ ! -e "$GC_LOG.unit-stopped" ]] && (( $(cat "$GC_LOG.revived" 2>/dev/null || echo 0) < ${REVIVES:-0} )); then
+  echo $(( $(cat "$GC_LOG.revived" 2>/dev/null || echo 0) + 1 )) > "$GC_LOG.revived"
+  touch "$GC_RUNNING"
+fi
 if [[ -n "${COMES_BACK:-}" && ! -e "$GC_LOG.back" ]]; then
   touch "$GC_LOG.back"
   cp -R "$COMES_BACK" "$GASCITY_PROC_DIR/150"
@@ -101,7 +113,7 @@ _gc_stops() { grep -c '^gc stop' "$tmp/gc.log" || true; }
 
 run_stop() {
   : > "$tmp/gc.log"
-  rm -f "$tmp/gc.log.back"
+  rm -f "$tmp/gc.log."*
   PATH="$fake_bin:$PATH" HOME="$home" GC_LOG="$tmp/gc.log" GC_RUNNING="$tmp/running" GASCITY_PROC_DIR="$tmp/proc" \
     TAXIWAY_GASCITY_STOP_TIMEOUT_SECONDS=0 TAXIWAY_CITY_DIR="$city" "$@" 2>&1
 }
@@ -163,12 +175,34 @@ else
 fi
 rm -rf "$tmp/proc/"1*
 
+# The supervisor died just before the reset, and the city left nothing.
+rm -f "$tmp/running"
+if out="$(run_stop env REVIVES=9 bash "$STOP_SH")" && [[ ! -f "$tmp/running" && "$(_gc_stops)" == 0 ]]; then
+  _pass "keeps systemd from starting a dead supervisor again"
+else
+  _fail "keeps systemd from starting a dead supervisor again" "$out" "$(cat "$tmp/gc.log")"
+fi
+rm -f "$tmp/running"
+if out="$(run_stop env REVIVES=1 NO_USER_MANAGER=1 bash "$STOP_SH")" && [[ ! -f "$tmp/running" ]]; then
+  _pass "stops a supervisor that comes back during the stop"
+else
+  _fail "stops a supervisor that comes back during the stop" "$out" "$(cat "$tmp/gc.log")"
+fi
+rm -f "$tmp/running"
+if ! out="$(run_stop env REVIVES=99 NO_USER_MANAGER=1 bash "$STOP_SH")" && [[ "$(_gc_stops)" == 2 && "$out" == *"nothing was deleted"*"the Gas City supervisor"* ]]; then
+  _pass "fails when the supervisor keeps coming back"
+else
+  _fail "fails when the supervisor keeps coming back" "$out" "$(cat "$tmp/gc.log")"
+fi
+rm -f "$tmp/running"
+
 # 101 is found by its directory, 102 by its arguments alone, which can hold a key.
 _process 101 claude "$tmp/work/repo (deleted)"
 _process 102 dolt / --key sk-made-up --config "$city/.beads/dolt.yaml"
+_process 103 less / "$tmp/work"
 _process 201 "tmux: server" "$tmp/work"
 _process 202 bash "$tmp/work-other"
-if ! out="$(run_stop env GC_STOP_WORKS_ON=9 TAXIWAY_LAB=demo bash "$STOP_SH")" && [[ "$out" == *"101 claude"* && "$out" == *"102 dolt"* &&
+if ! out="$(run_stop env GC_STOP_WORKS_ON=9 TAXIWAY_LAB=demo bash "$STOP_SH")" && [[ "$out" == *"101 claude"* && "$out" == *"102 dolt"* && "$out" == *"103 less"* &&
   "$out" != *"201 "* && "$out" != *"202 "* && "$out" == *"bead store is locked"* && "$out" == *"taxiway down demo; taxiway up demo"* ]]; then
   _pass "fails and names what does not stop"
 else
@@ -181,6 +215,14 @@ else
 fi
 rm -rf "$tmp/proc/"[0-9]*
 
+_process 101 claude "$city"
+if ! out="$(run_stop env GC_STOP_WORKS_ON=9 GC_STOP_SILENT=1 bash "$STOP_SH")" && [[ "$out" == *"exit code 1"* ]]; then
+  _pass "gives the exit code of a gc stop that fails without a message"
+else
+  _fail "gives the exit code of a gc stop that fails without a message" "$out"
+fi
+rm -rf "$tmp/proc/"[0-9]*
+
 # The city has stopped, and what is left is the user's own.
 _process 203 vim "$tmp/work/repo"
 if ! out="$(run_stop env bash "$STOP_SH")" && [[ "$(_gc_stops)" == 1 && "$out" == *"203 vim"* ]]; then
@@ -190,7 +232,7 @@ else
 fi
 rm -rf "$tmp/proc/"[0-9]*
 
-# In a Lima VM, the shell that launches the hook names the workspace in its arguments.
+# A shell that launches the hook may name the workspace in its arguments.
 cat > "$tmp/launch.sh" <<'EOF'
 mkdir -p "$GASCITY_PROC_DIR/$$"
 echo bash > "$GASCITY_PROC_DIR/$$/comm"
