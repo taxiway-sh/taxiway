@@ -39,7 +39,7 @@ GASTOWN_LITELLM_AGENT="claude-code-litellm"
 GASTOWN_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
 TAXIWAY_LITELLM_BASE_URL="${TAXIWAY_LITELLM_BASE_URL:-http://${TAXIWAY_LAB:-lab}.litellm.internal:4000}"
 
-PUSHED_WORK_NOTICE="Work that was pushed only to the lab's repository is replaced when the workspace phase adds the repository again: fetch it first."
+PUSHED_WORK_NOTICE="The workspace phase drops work that was pushed only to the lab's repository. Read it before that phase runs again: https://github.com/taxiway-sh/taxiway/blob/main/docs/reference/concepts.md#read-what-a-lab-pushed"
 
 confirm_reinitialize() {
     if [[ -n "${TAXIWAY_RIG_NAME:-}" && -d "$HQ_DIR" && -n "$(ls -A "$HQ_DIR")" ]]; then

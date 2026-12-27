@@ -314,6 +314,8 @@ _assert_contains "the plan of a confirmed command announces the new HQ" "$force_
 _assert_contains "the plan of a confirmed command stops the services" "$force_output" "Stopping the services of the Gas Town HQ"
 _assert_not_contains "the plan of a confirmed command starts no crew" "$force_output" "Starting crew workspace"
 _assert_contains "the plan of a confirmed command says how to add the repository back" "$force_output" "taxiway workspace demo"
+force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=unavailable)"
+_assert_contains "the plan of a stopped lab says that --yes is needed" "$force_output" "an existing HQ is deleted only with --yes"
 force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_RIG_NAME=)"
 _assert_not_contains "a lab without a repository has no such work" "$force_output" "pushed only to the lab's repository"
 
