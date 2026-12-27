@@ -191,8 +191,9 @@ func (l *LimaDriver) Delete(ctx context.Context, id string) error {
 	}
 	// Remove the entire lab state directory so work/, phases/, agent-lab.yaml, etc.
 	// do not linger.
-	if err := config.RemoveLabState(l.stateDir, id); err != nil {
-		return fmt.Errorf("lima: remove the state of %s: %w", id, err)
+	idDir := filepath.Join(l.stateDir, config.LabDirOf(id))
+	if err := os.RemoveAll(idDir); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("lima: remove id state dir %s: %w", idDir, err)
 	}
 	return nil
 }
