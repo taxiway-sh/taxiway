@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -139,12 +140,64 @@ func (l *LimaDriver) startInstance(ctx context.Context, id string, args ...strin
 	cmd.Stdout, cmd.Stderr = stream, stream
 	err := cmd.Run()
 	if err == nil {
-		return l.prepareInternalDirs(ctx, id)
+		return l.waitForGuest(ctx, id, timeout)
 	}
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
 	return fmt.Errorf("lima: start %s (timeout %s, last readiness stage: %s): %w\n%s\nInspect the instance with: limactl list %s", id, timeout, output.stage, err, strings.TrimSpace(string(output.tail)), id)
+}
+
+// waitForGuest prepares the guest once it has booted. "limactl start" waits for
+// a VM that it starts, but returns at once for one that is already running, and
+// an interrupted start leaves a VM that is still booting.
+func (l *LimaDriver) waitForGuest(ctx context.Context, id string, timeout time.Duration) error {
+	stage, reported := limaSSHPending, ""
+	for {
+		err := l.prepareInternalDirs(ctx, id)
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() == nil {
+			pending := limaBootStage(err)
+			if pending == "" {
+				return err
+			}
+			stage = pending
+			if stage != reported {
+				fmt.Fprintf(os.Stderr, "%s in %s; waiting (timeout %s)\n", stage, id, timeout)
+				reported = stage
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Second):
+				continue
+			}
+		}
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fmt.Errorf("lima: wait for %s: %w", id, ctx.Err())
+		}
+		lab := config.LabDirOf(id)
+		return fmt.Errorf("lima: %s is running but not ready (timeout %s): %s: %w\nThe VM is kept. Restart it with: taxiway down %s, then taxiway up %s\nOr remove the lab with: taxiway rm %s --yes", id, timeout, stage, ctx.Err(), lab, lab, lab)
+	}
+}
+
+const (
+	limaSSHPending  = "SSH does not answer yet"
+	limaBootPending = "Lima boot scripts have not finished"
+)
+
+// limaBootStage says what a guest that is still booting has not finished, or
+// returns "" for any other failure. ssh exits with 255 when it cannot connect.
+func limaBootStage(err error) string {
+	var exitErr *exec.ExitError
+	switch {
+	case errors.As(err, &exitErr) && exitErr.ExitCode() == 255:
+		return limaSSHPending
+	case strings.Contains(err.Error(), limaBootPending):
+		return limaBootPending
+	}
+	return ""
 }
 
 // Retain bounded failure context while forwarding native progress immediately.
@@ -385,9 +438,11 @@ func (l *LimaDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 	return ExecResult{ExitCode: code, Duration: dur}, nil
 }
 
+// prepareInternalDirs fails while the guest boots: Lima's own readiness check
+// reads the same file, which its boot script writes last, at every boot.
 func (l *LimaDriver) prepareInternalDirs(ctx context.Context, id string) error {
 	cmd := exec.CommandContext(ctx, "limactl", "shell", "--workdir=/", id, "--", "sh", "-c",
-		`test -s /run/lima-boot-done || { printf 'Lima boot scripts have not finished\n' >&2; exit 1; }; sudo mkdir -p /lab/work && sudo chown "$(id -u):$(id -g)" /lab/work`)
+		`test -s /run/lima-boot-done || { printf '`+limaBootPending+`\n' >&2; exit 1; }; sudo mkdir -p /lab/work && sudo chown "$(id -u):$(id -g)" /lab/work`)
 	cmd.WaitDelay = time.Second
 	if out, err := cmd.CombinedOutput(); err != nil {
 		if ctx.Err() != nil {

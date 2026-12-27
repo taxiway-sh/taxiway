@@ -412,6 +412,61 @@ esac
 	require.Less(t, time.Since(started), 2*time.Second)
 }
 
+func TestLimaStartWaitsForARunningVMToFinishBooting(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" = shell ] || exit 0
+if [ ! -f "$TAXIWAY_TEST_BOOT/ssh" ]; then
+  : > "$TAXIWAY_TEST_BOOT/ssh"
+  printf 'kex_exchange_identification: read: Connection reset by peer\n' >&2
+  exit 255
+fi
+if [ ! -f "$TAXIWAY_TEST_BOOT/scripts" ]; then
+  : > "$TAXIWAY_TEST_BOOT/scripts"
+  printf 'Lima boot scripts have not finished\n' >&2
+  exit 1
+fi
+`)
+	t.Setenv("TAXIWAY_TEST_BOOT", t.TempDir())
+
+	require.NoError(t, NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo"))
+
+	calls := readCommandLog(t, logPath)
+	require.Len(t, calls, 4, "one start, then the guest is tried until it is ready")
+	require.Equal(t, "start --timeout=15m0s taxiway-demo", calls[0])
+}
+
+func TestLimaStartSaysHowToRecoverAGuestThatNeverFinishesBooting(t *testing.T) {
+	installFakeLimactl(t, `#!/bin/sh
+[ "$1" = shell ] || exit 0
+printf 'Lima boot scripts have not finished\n' >&2
+exit 1
+`)
+	t.Setenv("TAXIWAY_LIMA_START_TIMEOUT", "3s")
+
+	err := NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "timeout 3s")
+	require.ErrorContains(t, err, "Lima boot scripts have not finished")
+	require.ErrorContains(t, err, "taxiway down demo, then taxiway up demo")
+	require.ErrorContains(t, err, "taxiway rm demo --yes")
+}
+
+func TestLimaStartDoesNotRetryAnotherGuestFailure(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" = shell ] || exit 0
+printf 'chown: read-only file system\n' >&2
+exit 1
+`)
+
+	err := NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
+
+	require.ErrorContains(t, err, "read-only file system")
+	require.Len(t, readCommandLog(t, logPath), 2)
+}
+
 func TestLimaStartStreamsProgressBeforeCompletion(t *testing.T) {
 	gate := filepath.Join(t.TempDir(), "complete-start")
 	installFakeLimactl(t, `#!/bin/sh
