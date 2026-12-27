@@ -199,7 +199,8 @@ func planRemove(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	if labGatewayStateExists(stateDir, ref) {
 		plan.Step("rm", "Removing LiteLLM sidecar")
-		plan.Step("rm", "Removing Langfuse project")
+		plan.Step("rm", "Removing the lab's Langfuse project")
+		plan.Detail("kept when nothing proves that it belongs to this lab alone")
 	}
 	plan.Step("rm", "Deleting lab runtime and storage")
 	plan.Step("rm", "Deleting the lab's local repository and recordings")

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -26,6 +27,9 @@ var langfuseClickHouseProjectTables = []string{
 	"scores",
 	"traces",
 }
+
+// langfuseKeyNotePrefix starts the note of each key that Taxiway gives a lab.
+const langfuseKeyNotePrefix = "Taxiway lab "
 
 type langfuseProjectProvision struct {
 	OrgID           string
@@ -206,30 +210,14 @@ select id from selected_project;
 		sqlLiteral(p.HashedSecretKey),
 		sqlLiteral(p.FastHash),
 		sqlLiteral(p.DisplaySecret),
-		sqlLiteral("Taxiway lab "+p.ProjectName),
+		sqlLiteral(langfuseKeyNotePrefix+p.ProjectName),
 	), nil
 }
 
 func runLangfuseProjectProvisionSQL(runtime observabilityRuntime, sql string) (string, error) {
-	cmd := exec.Command(
-		"docker",
-		"exec",
-		"-i",
-		runtime.PostgresContainer(),
-		"psql",
-		"-v",
-		"ON_ERROR_STOP=1",
-		"-U",
-		"postgres",
-		"-d",
-		"postgres",
-		"-tA",
-	)
-	cmd.Stdin = strings.NewReader(sql)
-	out, err := cmd.CombinedOutput()
-	text := strings.TrimSpace(string(out))
+	text, err := runLangfuseSQL(runtime, sql)
 	if err != nil {
-		return "", fmt.Errorf("provision Langfuse project in DB: %w\n%s", err, text)
+		return "", fmt.Errorf("provision Langfuse project: %w", err)
 	}
 	projectID := strings.TrimSpace(strings.Split(text, "\n")[0])
 	if projectID == "" {
@@ -238,50 +226,111 @@ func runLangfuseProjectProvisionSQL(runtime observabilityRuntime, sql string) (s
 	return projectID, nil
 }
 
+// removeLabLangfuseProject deletes the lab's traces, then its project, which goes
+// last so that a removal that failed halfway finds it again. A project that may
+// belong to someone else is kept, with a warning that names it.
 func removeLabLangfuseProject(state *RootState, stateDir string, ref config.LabRef) error {
 	values, err := readLabGatewayEnv(stateDir, ref)
 	if err != nil {
 		return err
 	}
-	if values[labLangfuseProjectIDEnv] == "" && values[labLangfuseProjectPublicKeyEnv] == "" && values[labLangfuseProjectSecretKeyEnv] == "" {
-		return nil
-	}
 	runtime := state.observabilityRuntime()
-	sql, err := langfuseProjectRemovalSQL(ref.Lab)
+	hasProject := values[labLangfuseProjectIDEnv] != "" || values[labLangfuseProjectPublicKeyEnv] != "" || values[labLangfuseProjectSecretKeyEnv] != ""
+	if !hasProject {
+		// Nothing says that the lab has a project, so Langfuse is not required.
+		if !fileExists(observabilityEnvPath(state)) {
+			return nil
+		}
+		if containerState(runtime.PostgresContainer()) != "running" {
+			fmt.Fprintf(os.Stderr, "Warning: Langfuse is not running; if it has traces of lab %q, they stay.\n", ref.Lab)
+			return nil
+		}
+	}
+	sql, err := langfuseProjectLookupSQL(ref.Lab, values[labLangfuseProjectIDEnv], values[labLangfuseProjectPublicKeyEnv])
 	if err != nil {
 		return err
 	}
-	projectIDs, err := runLangfuseProjectRemovalSQL(runtime, sql)
-	if err != nil {
-		return err
-	}
-	if len(projectIDs) == 0 {
+	projects, err := lookupLangfuseProjects(runtime, sql)
+	if err != nil && !hasProject {
+		// For example, Langfuse has not finished its first start.
+		fmt.Fprintf(os.Stderr, "Warning: Langfuse cannot be searched; if it has traces of lab %q, they stay.\n", ref.Lab)
 		return nil
 	}
-	sql, err = langfuseClickHouseProjectRemovalSQL(projectIDs)
 	if err != nil {
 		return err
 	}
-	return runLangfuseClickHouseProjectRemovalSQL(runtime, sql)
-}
-
-func langfuseProjectRemovalSQL(labName string) (string, error) {
-	if labName != "" {
-		return fmt.Sprintf(`
-with target_project as (
-  select id
-  from projects
-  where metadata->>'taxiway_lab' = %[1]s
-)
-delete from projects
-where id in (select id from target_project)
-returning id;
-`, sqlLiteral(labName)), nil
+	if len(projects) == 0 && hasProject {
+		fmt.Fprintf(os.Stderr, "Warning: no Langfuse project was found for lab %q; it is already deleted.\n", ref.Lab)
 	}
-	return "", fmt.Errorf("Langfuse project lab name is missing")
+	for _, project := range projects {
+		if !project.Owned {
+			fmt.Fprintf(os.Stderr, "Warning: Langfuse project %q (ID %s) is kept: nothing proves that it belongs to lab %q alone. If you do not need its traces, delete it in Langfuse.\n", project.Name, project.ID, ref.Lab)
+			continue
+		}
+		sql, err := langfuseClickHouseProjectRemovalSQL([]string{project.ID})
+		if err != nil {
+			return err
+		}
+		if err := runLangfuseClickHouseProjectRemovalSQL(runtime, sql); err != nil {
+			return err
+		}
+		if _, err := runLangfuseSQL(runtime, langfuseProjectRemovalSQL(project.ID)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func runLangfuseProjectRemovalSQL(runtime observabilityRuntime, sql string) ([]string, error) {
+type langfuseProject struct {
+	ID    string
+	Name  string
+	Owned bool // the lab's own, and of no other lab
+}
+
+// langfuseProjectLookupSQL lists the projects that may be the lab's, and tells
+// which one is proved to be its own. A gateway takes any project that has the
+// lab's name, so neither that name nor the ID in the gateway's files is a proof.
+// The project must have this ID, have been created by Taxiway for this lab, and
+// hold no key of another lab, as when two state directories use one Langfuse.
+func langfuseProjectLookupSQL(labName, projectID, publicKey string) (string, error) {
+	if labName == "" {
+		return "", fmt.Errorf("Langfuse project lab name is missing")
+	}
+	// A lab can have been used with and without the prefix.
+	short := config.LabDirOf(labName)
+	createdForLab := fmt.Sprintf("coalesce(metadata->>'taxiway_lab' in (%s, %s, %s), false)",
+		sqlLiteral(labName), sqlLiteral(short), sqlLiteral(config.DefaultPrefix+short))
+	return fmt.Sprintf(`
+select json_build_object('id', id, 'name', name, 'owned', id = %[1]s and %[2]s and not exists (
+  select 1 from api_keys
+  where api_keys.project_id = projects.id and api_keys.public_key <> %[3]s and api_keys.note like %[4]s
+))
+from projects
+where id = %[1]s or %[2]s;
+`, sqlLiteral(projectID), createdForLab, sqlLiteral(publicKey), sqlLiteral(langfuseKeyNotePrefix+"%")), nil
+}
+
+func lookupLangfuseProjects(runtime observabilityRuntime, sql string) ([]langfuseProject, error) {
+	text, err := runLangfuseSQL(runtime, sql)
+	if err != nil || text == "" {
+		return nil, err
+	}
+	var projects []langfuseProject
+	for _, line := range strings.Split(text, "\n") {
+		var project langfuseProject
+		if err := json.Unmarshal([]byte(line), &project); err != nil {
+			return nil, fmt.Errorf("read Langfuse projects: unexpected answer %q: %w", line, err)
+		}
+		projects = append(projects, project)
+	}
+	return projects, nil
+}
+
+func langfuseProjectRemovalSQL(projectID string) string {
+	return "delete from projects where id = " + sqlLiteral(projectID) + ";\n"
+}
+
+func runLangfuseSQL(runtime observabilityRuntime, sql string) (string, error) {
 	cmd := exec.Command(
 		"docker",
 		"exec",
@@ -297,22 +346,13 @@ func runLangfuseProjectRemovalSQL(runtime observabilityRuntime, sql string) ([]s
 		"-tA",
 	)
 	cmd.Stdin = strings.NewReader(sql)
-	out, err := cmd.CombinedOutput()
-	text := strings.TrimSpace(string(out))
-	if err != nil {
-		return nil, fmt.Errorf("remove Langfuse project in DB: %w\n%s", err, text)
+	// psql can print a warning on a query that succeeds.
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("query Langfuse projects in DB: %w\n%s", err, strings.TrimSpace(stderr.String()))
 	}
-	if text == "" {
-		return nil, nil
-	}
-	var ids []string
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, "DELETE ") {
-			ids = append(ids, line)
-		}
-	}
-	return ids, nil
+	return strings.TrimSpace(stdout.String()), nil
 }
 
 func langfuseClickHouseProjectRemovalSQL(projectIDs []string) (string, error) {
