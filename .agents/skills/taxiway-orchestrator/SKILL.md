@@ -98,9 +98,9 @@ every adapter)
   [E2E scenario rule](../taxiway-testing/SKILL.md#e2e-scenarios) requires, in
   `internal/cli/orchestrator_e2e_test.go` and `Makefile` (`.PHONY`, the
   per-scenario targets and a timeout variable when the default is too short).
-- `.github/workflows/e2e.yml` and `.github/workflows/release.yml`: the
-  orchestrator in the matrix, and the job `timeout-minutes` when its scenarios
-  run longer.
+- `.github/workflows/release.yml`: the orchestrator in the matrix; `e2e.yml`
+  finds it by its manifest. In both, the job `timeout-minutes` when its
+  scenarios run longer.
 - `tests/release/qualify.py`: the `e2e-<name>` and `live-<name>` items.
 - `.github/workflows/install.yml`: only when the guest runtime contract
   changes (#185 added its checks after `taxiway create`).

@@ -113,8 +113,8 @@ LAB_NO_DOCKER=1 make test-e2e-only
 
 A skipped test is not evidence that the lifecycle works.
 
-The GitHub E2E workflow runs on a schedule or manual dispatch, not on pull
-requests; the [E2E scenario rule](https://github.com/taxiway-sh/taxiway/blob/main/.agents/skills/taxiway-testing/SKILL.md#e2e-scenarios) says which
+The GitHub E2E workflow runs every night, on demand, and on pull requests as
+[CI structure](#ci-structure) says; the [E2E scenario rule](https://github.com/taxiway-sh/taxiway/blob/main/.agents/skills/taxiway-testing/SKILL.md#e2e-scenarios) says which
 scenarios a change must run before merging. In a cloud session, read its
 [environment notes](https://github.com/taxiway-sh/taxiway/blob/main/.agents/skills/taxiway-testing/references/cloud-environment.md)
 first.
@@ -225,13 +225,33 @@ depends on external accounts and interactive state and is outside this suite.
 |---|---|---|
 | `ci.yml` | Push, pull request, or manual | `core-checks`: build, Go unit tests, shell tests, and lints; `site-checks`: site tests and build |
 | `pages.yml` | Push to `main` that changes `site/`, `docs/` or the workflow itself, or manual | Site tests and build, then deployment of the site |
-| `e2e.yml` | Daily at 22:17 UTC, or manual | Source-tree orchestrator lifecycles through Docker |
+| `e2e.yml` | Daily at 22:17 UTC, manual, or a pull request that needs it | Source-tree orchestrator lifecycles through Docker |
 
 End-to-end tests run separately from the fast core checks. Their matrix uses
 `fail-fast: false`, so one failure does not cancel the other orchestrators.
 
 The end-to-end workflow has one Ubuntu job per orchestrator. Each job runs
-`up`, `prepare-run`, and `phase-by-phase` in that order.
+`up`, `prepare-run`, and `phase-by-phase` in that order; the last two also run
+when the one before failed.
+
+On a pull request:
+
+- [`scripts/select-e2e.sh`](https://github.com/taxiway-sh/taxiway/blob/main/scripts/select-e2e.sh) chooses the orchestrators from the changed files.
+  An adapter selects its orchestrator, and an agent those whose manifest lists
+  it. `infra/`, the Go code of the CLI and the scenarios themselves select all.
+  Documentation, the site and other tests select none.
+- A pull request uses four runners at most at the same time, one per
+  orchestrator, after a short selection job. A new push cancels the former run.
+- Nothing runs on a draft, on a pull request from a fork, or while the pull
+  request conflicts with its base. For a draft, start the workflow by hand on its
+  branch: this runs every orchestrator.
+- **A skipped job is not a passed scenario**, although GitHub counts it as
+  successful. Open the run to see which orchestrators ran.
+- The jobs test the merge of the pull request into its base, not its head alone.
+
+No workflow runs these scenarios on Lima. `install.yml` only checks that a
+published release creates a Lima lab; the rest is
+[live validation](live-tests.md#lima-driver-and-recording-recipes).
 
 Run the site checks locally for documentation and frontend changes; the
 `site-checks` job of `ci.yml` runs them again on every branch push and on pull

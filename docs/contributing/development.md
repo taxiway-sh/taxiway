@@ -51,8 +51,8 @@ make test-unit
 make lint
 ```
 
-Docker-backed end-to-end tests require Docker and are intended for local,
-scheduled, or manually triggered validation:
+Docker-backed end-to-end tests require Docker. GitHub also runs them, as
+[CI structure](testing.md#ci-structure) says. Locally:
 
 ```bash
 make test-e2e
