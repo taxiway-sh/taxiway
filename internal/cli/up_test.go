@@ -1849,6 +1849,9 @@ func TestCreateKeepsWhatIsSavedForARemovedLab(t *testing.T) {
 			root, state, mock, stdout, stderr := buildUpTestRoot(t)
 			id := idName("mylab")
 			require.NoError(t, mock.WriteLabRef(testCtx(t), id, saved))
+			// The next creation clears this marker, and may fail.
+			require.NoError(t, phases.Mark(state.Flags.StateDir, id, phases.PhaseCreate))
+			require.NoError(t, phases.Clear(state.Flags.StateDir, id, phases.PhaseCreate))
 			absent := false
 			selected := &namedTestDriver{MockDriver: mock, name: "docker", exists: &absent}
 			if tc.driverFlag != "" {
@@ -1871,6 +1874,51 @@ func TestCreateKeepsWhatIsSavedForARemovedLab(t *testing.T) {
 			got, _, err := mock.ReadLabRef(testCtx(t), id)
 			require.NoError(t, err)
 			require.Equal(t, saved, got)
+		})
+	}
+}
+
+// The first creation, on Docker, never succeeded.
+func TestCreateTriesAnotherDriverOnlyWhenNothingWasCreated(t *testing.T) {
+	for _, tc := range []struct {
+		name, inspect string
+		accepted      bool
+	}{
+		{"nothing created", "echo 'Error: No such object: taxiway-mylab' >&2; exit 1", true},
+		{"container left", "echo taxiway-mylab", false},
+		{"Docker does not answer", "echo 'daemon unavailable' >&2; exit 1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			id := idName("mylab")
+			saved := config.LabRef{
+				Lab: "mylab", Orch: "gastown", Driver: "docker",
+				Workspace: &config.Workspace{Repo: "https://github.com/org/proj", Ref: "main"},
+				Settings:  map[string]string{"model": "test-model"},
+			}
+			require.NoError(t, mock.WriteLabRef(testCtx(t), id, saved))
+			binDir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(binDir, "docker"), []byte("#!/bin/sh\n"+tc.inspect+"\n"), 0o755))
+			t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+			absent := false
+			selected := &namedTestDriver{MockDriver: mock, name: "lima", exists: &absent}
+			state.Driver = selected
+			state.Flags.DriverName = "lima"
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, "create", "mylab")
+
+			want := saved
+			if tc.accepted {
+				require.NoError(t, err)
+				require.Equal(t, []string{id}, selected.createCalls)
+				want.Driver = "lima"
+			} else {
+				require.ErrorContains(t, err, `lab "mylab" already exists with driver "docker" (requested "lima")`)
+				require.Empty(t, selected.createCalls)
+			}
+			got, _, err := mock.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
 		})
 	}
 }

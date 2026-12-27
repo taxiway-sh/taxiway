@@ -4,12 +4,14 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
 	"github.com/taxiway-sh/taxiway/internal/discover"
+	"github.com/taxiway-sh/taxiway/internal/phases"
 )
 
 const defaultOrchType = "claude-code"
@@ -48,8 +50,8 @@ func makeLabRef(lab, orchType string) (config.LabRef, error) {
 }
 
 // keepSavedLab replaces ref with what is saved for its lab, if anything, and
-// refuses another explicit driver or type. LAB_DRIVER is only a default for new
-// labs.
+// refuses another explicit driver or type. Another driver is accepted for a lab
+// whose creation left nothing. LAB_DRIVER is only a default for new labs.
 func keepSavedLab(ctx context.Context, state *RootState, ref *config.LabRef, typeExplicit bool, errOut io.Writer) error {
 	saved, ok, err := state.Driver.ReadLabRef(ctx, idName(ref.Lab))
 	if err != nil {
@@ -61,7 +63,11 @@ func keepSavedLab(ctx context.Context, state *RootState, ref *config.LabRef, typ
 	if saved.Driver == "" {
 		return fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
 	}
-	if requested := state.Flags.DriverName; requested != "" && requested != saved.Driver {
+	requested := state.Flags.DriverName
+	if requested != "" && requested != saved.Driver && neverCreated(ctx, state, saved) {
+		saved.Driver = requested
+	}
+	if requested != "" && requested != saved.Driver {
 		fmt.Fprintf(errOut,
 			"⚠  Lab %q already exists with --driver=%s\n"+
 				"   Omit --driver to re-use it, or create another lab: taxiway up <new-lab> --driver %s\n"+
@@ -78,6 +84,23 @@ func keepSavedLab(ctx context.Context, state *RootState, ref *config.LabRef, typ
 	saved.Lab = ref.Lab
 	*ref = saved
 	return nil
+}
+
+// neverCreated reports whether the create phase of a saved lab never ended well
+// and left no container or VM. When in doubt, it says no.
+func neverCreated(ctx context.Context, state *RootState, saved config.LabRef) bool {
+	id := idName(saved.Lab)
+	// The first create phase that ends well makes this directory. A phase that
+	// must run again only loses its file in it.
+	if _, err := os.Stat(phases.Dir(config.StateDir(state.Flags.StateDir, state.RepoDir), id)); !os.IsNotExist(err) {
+		return false
+	}
+	d, err := driverForRef(state, saved)
+	if err != nil {
+		return false
+	}
+	exists, err := d.Exists(ctx, id)
+	return err == nil && !exists
 }
 
 // refuseOtherType says how to go on when a lab was made with another type.
