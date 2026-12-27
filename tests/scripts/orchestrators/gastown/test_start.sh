@@ -384,7 +384,7 @@ _assert_contains "says it again at the end" "${force_output##*tmux session}" "no
 _assert_contains "says how to add the repository back" "$force_output" "taxiway workspace demo"
 
 : > "$tmp/force-gt.log"
-force_output="$(run_force env TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false GT_RIG_LIST="🟢 demo_rig")"
+force_output="$(run_force env TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false GT_RIG_LIST='[{"name": "demo_rig"}]')"
 _assert_contains "a known rig whose directory is missing is not passed over" "$(cat "$tmp/force-gt.log")" "gt crew start --rig demo_rig"
 
 : > "$tmp/force-gt.log"
