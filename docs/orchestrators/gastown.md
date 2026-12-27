@@ -70,6 +70,10 @@ Example:
 taxiway up mylab --type gastown --set version=1.2.1 --set model=claude-sonnet-5-5
 ```
 
+A Gas Town release that is not in the
+[compatibility matrix](https://github.com/taxiway-sh/taxiway/blob/main/orchestrators/gastown/install.sh) also needs
+`beads-version`: without it, the installation stops.
+
 For Gas Town 1.2.1, Taxiway builds the pinned release source with the
 [upstream self-sling correction](https://github.com/gastownhall/gastown/pull/4050).
 This lets Deacon attach its initial patrol without interrupting its own Claude
