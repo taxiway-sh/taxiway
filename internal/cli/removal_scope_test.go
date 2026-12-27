@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,9 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 	write("taxiway-demo", "git", "pushed")
 	require.NoError(t, config.EnsureCreatedAt(labStateDir, "unfinished"))
 	require.NoError(t, config.EnsureCreatedAt(labStateDir, "not a lab"))
+	// Without its ref.json, nothing links the lab to the directory of a full name.
+	require.NoError(t, config.EnsureCreatedAt(labStateDir, "lost"))
+	pushed := write("taxiway-lost", "git", "pushed")
 	foreignDate := write("api", "created_at")
 	foreignRef := write("site", "ref.json")
 	require.NoError(t, os.WriteFile(foreignRef, []byte("{}"), 0o644))
@@ -51,18 +55,33 @@ func TestDestroyKeepsWhatIsNotALab(t *testing.T) {
 	require.DirExists(t, filepath.Join(labStateDir, "demo"))
 	for _, text := range []string{"Labs to delete: taxiway-demo", labDeletionScope, filepath.Join(labStateDir, "demo") + "\n", filepath.Join(labStateDir, "taxiway-demo") + "\n",
 		filepath.Join(labStateDir, "unfinished") + "\n", proxyDir, observabilityDir,
-		"Kept in " + labStateDir + ", because Taxiway does not recognize them as a lab's: \"api\", \"not a lab\", \"notes\", \"project\", \"report.pdf\", \"site\"\n",
+		"Kept in " + labStateDir + ", because Taxiway does not recognize them as a lab's: \"api\", \"not a lab\", \"notes\", \"project\", \"report.pdf\", \"site\", \"taxiway-lost\"\n",
 	} {
 		require.Contains(t, stdout.String(), text)
 	}
 
+	before, err := os.ReadDir(labStateDir)
+	require.NoError(t, err)
+	stdout.Reset()
 	root.SetArgs([]string{"destroy", "--yes"})
 	require.NoError(t, root.Execute())
 
-	for _, lab := range []string{"demo", "taxiway-demo", "unfinished"} {
+	// Each entry is announced once, and what happens to it is what was said.
+	_, list, found := strings.Cut(stdout.String(), "Directories to delete:\n")
+	require.True(t, found)
+	deleted, kept, found := strings.Cut(list, "Kept in ")
+	require.True(t, found)
+	kept, _, _ = strings.Cut(kept, "\n")
+	for _, entry := range before {
+		path := filepath.Join(labStateDir, entry.Name())
+		_, err := os.Lstat(path)
+		require.Equal(t, os.IsNotExist(err), strings.Contains(deleted, "  "+path+"\n"), entry.Name())
+		require.Equal(t, err == nil, strings.Contains(kept, `"`+entry.Name()+`"`), entry.Name())
+	}
+	for _, lab := range []string{"demo", "taxiway-demo", "unfinished", "lost"} {
 		require.NoDirExists(t, filepath.Join(labStateDir, lab))
 	}
-	for _, path := range []string{notes, file, nested, foreignDate, foreignRef} {
+	for _, path := range []string{notes, file, nested, foreignDate, foreignRef, pushed} {
 		require.FileExists(t, path)
 	}
 }
