@@ -270,6 +270,24 @@ exit 0
 	require.FileExists(t, filepath.Join(stateDir, "demo", "created_at"))
 }
 
+func TestLimaStatusKeepsLimaState(t *testing.T) {
+	installFakeLimactl(t, `#!/bin/sh
+case "$2" in
+  *Status*) printf 'taxiway-up Running\ntaxiway-down Stopped\ntaxiway-broken Broken\ntaxiway-blank \n' ;;
+  *) printf 'taxiway-up\ntaxiway-down\ntaxiway-broken\ntaxiway-blank\n' ;;
+esac
+`)
+	d := NewLimaDriver(t.TempDir())
+
+	for id, want := range map[string]string{"taxiway-up": "running", "taxiway-down": "stopped", "taxiway-broken": "broken", "taxiway-gone": "absent"} {
+		st, err := d.Status(context.Background(), id)
+		require.NoError(t, err)
+		require.Equal(t, want, st.State, id)
+	}
+	_, err := d.Status(context.Background(), "taxiway-blank")
+	require.ErrorContains(t, err, "no state reported")
+}
+
 func TestLimaListParsesManagedLabsOnly(t *testing.T) {
 	logPath := installFakeLimactl(t, `#!/bin/sh
 printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
@@ -277,6 +295,7 @@ if [ "$1" = "list" ]; then
   printf 'taxiway-alpha Running\n'
   printf 'unmanaged Running\n'
   printf 'taxiway-beta Stopped\n'
+  printf 'taxiway-gamma \n'
 fi
 exit 0
 `)
@@ -288,13 +307,14 @@ exit 0
 	got, err := d.List(context.Background())
 
 	require.NoError(t, err)
-	require.Len(t, got, 2)
+	require.Len(t, got, 3)
 	require.Equal(t, Status{Name: "taxiway-alpha", State: "running", Driver: "lima", Created: got[0].Created}, got[0])
 	require.Equal(t, "taxiway-beta", got[1].Name)
 	require.Equal(t, "stopped", got[1].State)
 	require.Equal(t, "lima", got[1].Driver)
 	require.False(t, got[0].Created.IsZero())
 	require.True(t, got[1].Created.IsZero())
+	require.Equal(t, Status{Name: "taxiway-gamma", State: "unknown", Driver: "lima"}, got[2])
 	require.Equal(t, []string{"list --format={{.Name}} {{.Status}}"}, readCommandLog(t, logPath))
 }
 
@@ -409,7 +429,178 @@ esac
 	err := NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
 	require.Len(t, readCommandLog(t, logPath), 2, "start succeeds before guest preparation blocks")
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "the first try got no answer")
 	require.Less(t, time.Since(started), 2*time.Second)
+}
+
+func TestLimaStartWaitsForARunningVMToFinishBooting(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" = shell ] || exit 0
+if [ ! -f "$TAXIWAY_TEST_BOOT/ssh" ]; then
+  : > "$TAXIWAY_TEST_BOOT/ssh"
+  printf 'kex_exchange_identification: read: Connection reset by peer\n' >&2
+  exit 255
+fi
+if [ ! -f "$TAXIWAY_TEST_BOOT/scripts" ]; then
+  : > "$TAXIWAY_TEST_BOOT/scripts"
+  printf 'Lima boot scripts have not finished\n' >&2
+  exit 1
+fi
+`)
+	t.Setenv("TAXIWAY_TEST_BOOT", t.TempDir())
+
+	require.NoError(t, NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo"))
+
+	calls := readCommandLog(t, logPath)
+	require.Len(t, calls, 4, "one start, then the guest is tried until it is ready")
+	require.Equal(t, "start --timeout=15m0s taxiway-demo", calls[0])
+}
+
+func TestLimaStartSaysHowToRecoverAGuestThatNeverFinishesBooting(t *testing.T) {
+	installFakeLimactl(t, `#!/bin/sh
+[ "$1" = shell ] || exit 0
+printf 'Lima boot scripts have not finished\n' >&2
+exit 1
+`)
+	t.Setenv("TAXIWAY_LIMA_START_TIMEOUT", "3s")
+
+	err := NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "timeout 3s")
+	require.ErrorContains(t, err, "Lima boot scripts have not finished")
+	require.ErrorContains(t, err, "wait again with: taxiway up demo")
+	require.ErrorContains(t, err, "TAXIWAY_LIMA_START_TIMEOUT")
+	require.ErrorContains(t, err, "taxiway down demo, then taxiway up demo")
+	require.ErrorContains(t, err, "taxiway rm demo --yes")
+}
+
+func setLimaRefusalLimit(t *testing.T, limit time.Duration) {
+	t.Helper()
+	previous := limaRefusalLimit
+	limaRefusalLimit = limit
+	t.Cleanup(func() { limaRefusalLimit = previous })
+}
+
+func TestLimaStartStopsWhenTheSSHLoginStaysRefused(t *testing.T) {
+	for _, refusal := range []string{
+		"lab@127.0.0.1: Permission denied (publickey).",
+		"Host key verification failed.",
+	} {
+		t.Run(refusal, func(t *testing.T) {
+			installFakeLimactl(t, `#!/bin/sh
+[ "$1" = shell ] || exit 0
+printf '`+refusal+`\n' >&2
+exit 255
+`)
+			setLimaRefusalLimit(t, 2*time.Second)
+			sink, err := os.CreateTemp(t.TempDir(), "progress")
+			require.NoError(t, err)
+			previous := os.Stderr
+			os.Stderr = sink
+			t.Cleanup(func() { os.Stderr = previous; _ = sink.Close() })
+			started := time.Now()
+
+			err = NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
+
+			require.ErrorContains(t, err, refusal)
+			require.ErrorContains(t, err, "taxiway down demo, then taxiway up demo")
+			require.NotErrorIs(t, err, context.DeadlineExceeded)
+			require.Less(t, time.Since(started), time.Minute, "well before the start limit of 15 minutes")
+			progress, err := os.ReadFile(sink.Name())
+			require.NoError(t, err)
+			require.Equal(t, 1, strings.Count(string(progress), refusal), "said once, at the first try")
+		})
+	}
+}
+
+func TestLimaStartGoesOnWhenARefusedSSHLoginClears(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" = shell ] || exit 0
+[ ! -f "$TAXIWAY_TEST_BOOT/refused" ] || exit 0
+: > "$TAXIWAY_TEST_BOOT/refused"
+printf 'lab@127.0.0.1: Permission denied (publickey).\n' >&2
+exit 255
+`)
+	t.Setenv("TAXIWAY_TEST_BOOT", t.TempDir())
+
+	require.NoError(t, NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo"))
+	require.Len(t, readCommandLog(t, logPath), 3)
+}
+
+func TestLimaStartWaitsForAResetConnectionUntilTheLimit(t *testing.T) {
+	installFakeLimactl(t, `#!/bin/sh
+[ "$1" = shell ] || exit 0
+printf 'kex_exchange_identification: read: Connection reset by peer\n' >&2
+exit 255
+`)
+	setLimaRefusalLimit(t, 0)
+	t.Setenv("TAXIWAY_LIMA_START_TIMEOUT", "4s")
+
+	err := NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "SSH does not answer yet")
+	require.ErrorContains(t, err, "Connection reset by peer")
+}
+
+func TestLimaStartStopsWaitingWhenCancelled(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" = shell ] || exit 0
+exit 255
+`)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- NewLimaDriver(t.TempDir()).Start(ctx, "taxiway-demo") }()
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(logPath)
+		return err == nil && strings.Count(string(data), "shell ") >= 2
+	}, 10*time.Second, 10*time.Millisecond, "the guest is being tried again")
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("a cancelled start must stop waiting")
+	}
+}
+
+func TestLimaStartStopsWaitingWhenTheVMStops(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" = shell ] || exit 0
+if [ ! -f "$TAXIWAY_TEST_BOOT/tried" ]; then
+  : > "$TAXIWAY_TEST_BOOT/tried"
+  exit 255
+fi
+printf 'instance "taxiway-demo" is stopped\n' >&2
+exit 1
+`)
+	t.Setenv("TAXIWAY_TEST_BOOT", t.TempDir())
+
+	err := NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
+
+	require.ErrorContains(t, err, "is stopped")
+	require.NotErrorIs(t, err, context.DeadlineExceeded)
+	require.Len(t, readCommandLog(t, logPath), 3)
+}
+
+func TestLimaStartDoesNotRetryAnotherGuestFailure(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" = shell ] || exit 0
+printf 'chown: read-only file system\n' >&2
+exit 1
+`)
+
+	err := NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
+
+	require.ErrorContains(t, err, "read-only file system")
+	require.Len(t, readCommandLog(t, logPath), 2)
 }
 
 func TestLimaStartStreamsProgressBeforeCompletion(t *testing.T) {

@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -140,22 +142,32 @@ func (d *namedTestDriver) Start(ctx context.Context, id string) error {
 	return d.MockDriver.Start(ctx, id)
 }
 
+// installFakeWorkspaceGit replaces Git on the host and in the lab.
 func installFakeWorkspaceGit(t *testing.T, commands *[]string) {
 	t.Helper()
-	origRunWorkspaceGit := runWorkspaceGit
-	runWorkspaceGit = func(_ context.Context, dir string, args ...string) error {
+	origHost, origLab := runWorkspaceGit, runInWorkspaceLab
+	t.Cleanup(func() { runWorkspaceGit, runInWorkspaceLab = origHost, origLab })
+	record := func(where string, args []string) {
 		if commands != nil {
-			*commands = append(*commands, strings.TrimSpace(dir+" git "+strings.Join(args, " ")))
+			*commands = append(*commands, where+" "+strings.Join(args, " "))
 		}
-		if len(args) >= 4 && args[0] == "clone" && args[1] == "--mirror" {
-			require.NoError(t, os.MkdirAll(filepath.Join(args[3], "objects"), 0o755))
-		}
-		if len(args) >= 5 && args[0] == "-c" && args[2] == "clone" {
-			require.NoError(t, os.MkdirAll(filepath.Join(args[4], ".git"), 0o755))
-		}
-		return nil
 	}
-	t.Cleanup(func() { runWorkspaceGit = origRunWorkspaceGit })
+	runWorkspaceGit = func(_ context.Context, _, repo string, args ...string) (string, error) {
+		record("host "+repo+" git", args)
+		switch {
+		case args[0] == "clone":
+			return "", os.MkdirAll(args[len(args)-1], 0o755)
+		case args[0] == "for-each-ref":
+			return "ref\n", nil
+		case slices.Contains(args, "bundle"):
+			return "", os.WriteFile(args[len(args)-2], nil, 0o600)
+		}
+		return "", nil
+	}
+	runInWorkspaceLab = func(_ context.Context, _ *RootState, _ config.LabRef, argv ...string) (string, error) {
+		record("lab", argv)
+		return "taxiway-mirror=absent\n", nil
+	}
 }
 
 func installFakeDockerForStoppedLab(t *testing.T) string {
@@ -176,7 +188,7 @@ case "$1" in
     esac
     exit 0
     ;;
-  start)
+  start|exec)
     exit 0
     ;;
 esac
@@ -812,6 +824,243 @@ func TestUp_RestartsSidecarWhenResumingStoppedCachedLab(t *testing.T) {
 	require.Equal(t, "gastown", ensured[1].Lab)
 }
 
+// TestResumeRestartsStoppedLab covers the commands that skip the create phase
+// and the documented create-then-start restart.
+func TestResumeRestartsStoppedLab(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		commands [][]string
+	}{
+		{"up --from start", [][]string{{"up", "gastown", "--from", "start"}}},
+		{"run", [][]string{{"run", "gastown"}}},
+		{"create then start", [][]string{{"create", "gastown", "--type", "gastown"}, {"start", "gastown"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			var gatewayStarts, startsBeforeGateway int
+			orig := ensureLabLiteLLMSidecarForUp
+			ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef) error {
+				gatewayStarts++
+				startsBeforeGateway = countStr(mock.ExecLog, "start.sh")
+				return nil
+			}
+			t.Cleanup(func() { ensureLabLiteLLMSidecarForUp = orig })
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+			require.NoError(t, err)
+			_, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+			require.NoError(t, err)
+			starts := countStr(mock.ExecLog, "start.sh")
+			gatewayStarts = 0
+
+			for _, args := range tc.commands {
+				_, _, err = execUpRoot(t, root, stdout, stderr, args...)
+				require.NoError(t, err)
+			}
+
+			running, err := state.Driver.Running(testCtx(t), idName("gastown"))
+			require.NoError(t, err)
+			require.True(t, running)
+			require.Equal(t, 1, gatewayStarts)
+			require.Equal(t, starts, startsBeforeGateway, "the gateway comes back before the agents")
+			require.Equal(t, starts+1, countStr(mock.ExecLog, "start.sh"))
+		})
+	}
+}
+
+func TestResumeWithSkipGatewayLeavesTheGatewayAlone(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	gatewayStarts := 0
+	orig := ensureLabLiteLLMSidecarForUp
+	ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef) error {
+		gatewayStarts++
+		return nil
+	}
+	t.Cleanup(func() { ensureLabLiteLLMSidecarForUp = orig })
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+	require.NoError(t, err)
+	require.True(t, phases.Done(state.Flags.StateDir, idName("gastown"), phases.PhaseGateway))
+	_, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+	require.NoError(t, err)
+	starts := countStr(mock.ExecLog, "start.sh")
+	gatewayStarts = 0
+
+	_, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "start", "--skip-gateway")
+
+	require.NoError(t, err)
+	require.Zero(t, gatewayStarts)
+	require.Equal(t, starts+1, countStr(mock.ExecLog, "start.sh"))
+}
+
+func TestResumeRetryStartsAgentsAfterGatewayFailure(t *testing.T) {
+	for _, command := range [][]string{{"up", "gastown"}, {"up", "gastown", "--from", "start"}, {"run", "gastown"}} {
+		t.Run(strings.Join(command, " "), func(t *testing.T) {
+			root, _, mock, stdout, stderr := buildUpTestRoot(t)
+			fail, gatewayStarts := false, 0
+			orig := ensureLabLiteLLMSidecarForUp
+			ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef) error {
+				if fail {
+					return errors.New("gateway refused")
+				}
+				gatewayStarts++
+				return nil
+			}
+			t.Cleanup(func() { ensureLabLiteLLMSidecarForUp = orig })
+			_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+			require.NoError(t, err)
+			_, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+			require.NoError(t, err)
+			starts := countStr(mock.ExecLog, "start.sh")
+
+			fail = true
+			_, _, err = execUpRoot(t, root, stdout, stderr, command...)
+			require.ErrorContains(t, err, "gateway refused")
+			require.Equal(t, starts, countStr(mock.ExecLog, "start.sh"))
+			fail, gatewayStarts = false, 0
+			_, _, err = execUpRoot(t, root, stdout, stderr, command...)
+			require.NoError(t, err)
+
+			require.Equal(t, 1, gatewayStarts, "the lab already runs, but its gateway does not")
+			require.Equal(t, starts+1, countStr(mock.ExecLog, "start.sh"))
+		})
+	}
+}
+
+// interruptedSetupDriver counts the calls that finish an interrupted creation.
+// It can lose its container or VM, and can stop Create and Start before the end
+// of their setup, which leaves the lab running.
+type interruptedSetupDriver struct {
+	*driver.MockDriver
+	starts    int
+	removed   bool
+	interrupt bool
+}
+
+func (d *interruptedSetupDriver) setupError() error {
+	if d.interrupt {
+		return errors.New("setup interrupted")
+	}
+	return nil
+}
+
+func (d *interruptedSetupDriver) Exists(ctx context.Context, id string) (bool, error) {
+	if d.removed {
+		return false, nil
+	}
+	return d.MockDriver.Exists(ctx, id)
+}
+
+func (d *interruptedSetupDriver) Running(ctx context.Context, id string) (bool, error) {
+	if d.removed {
+		return false, nil
+	}
+	return d.MockDriver.Running(ctx, id)
+}
+
+func (d *interruptedSetupDriver) Create(ctx context.Context, id string, opts driver.CreateOptions) error {
+	d.removed = false
+	if err := d.MockDriver.Create(ctx, id, opts); err != nil {
+		return err
+	}
+	return d.setupError()
+}
+
+func (d *interruptedSetupDriver) Start(ctx context.Context, id string) error {
+	d.starts++
+	if err := d.MockDriver.Start(ctx, id); err != nil {
+		return err
+	}
+	return d.setupError()
+}
+
+// The create marker of an earlier success must not hide an interrupted setup.
+func TestUpFinishesInterruptedSetupOfLabCreatedBefore(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		removed bool
+		command []string
+	}{
+		{"removed outside Taxiway", true, []string{"up", "gastown"}},
+		{"stopped", false, []string{"up", "gastown"}},
+		{"stopped, --from start", false, []string{"up", "gastown", "--from", "start"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			lab := &interruptedSetupDriver{MockDriver: mock}
+			state.Driver = lab
+			_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+			require.NoError(t, err)
+			if tc.removed {
+				lab.removed = true
+			} else {
+				_, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+				require.NoError(t, err)
+			}
+
+			lab.interrupt = true
+			_, _, err = execUpRoot(t, root, stdout, stderr, tc.command...)
+			require.ErrorContains(t, err, "setup interrupted")
+			require.False(t, phases.Done(state.Flags.StateDir, idName("gastown"), phases.PhaseCreate))
+
+			lab.interrupt, lab.starts = false, 0
+			_, _, err = execUpRoot(t, root, stdout, stderr, tc.command...)
+			require.NoError(t, err)
+			require.Equal(t, 1, lab.starts)
+			require.True(t, phases.Done(state.Flags.StateDir, idName("gastown"), phases.PhaseCreate))
+		})
+	}
+}
+
+func TestUpFromFinishesInterruptedCreationOfRunningLab(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	lab := &interruptedSetupDriver{MockDriver: mock}
+	state.Driver = lab
+	_, _, err := execUpRoot(t, root, stdout, stderr, "create", "gastown", "--type", "gastown")
+	require.NoError(t, err)
+	id := idName("gastown")
+	require.NoError(t, phases.Clear(state.Flags.StateDir, id, phases.PhaseCreate))
+	lab.starts = 0
+
+	_, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "bootstrap")
+
+	require.NoError(t, err)
+	require.Equal(t, 1, lab.starts)
+	require.True(t, phases.Done(state.Flags.StateDir, id, phases.PhaseCreate))
+}
+
+func TestResumeDryRunShowsStoppedLabRestart(t *testing.T) {
+	root, state, _, stdout, stderr := buildUpTestRoot(t)
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+	require.NoError(t, err)
+	_, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+	require.NoError(t, err)
+
+	out, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "start", "--dry-run")
+	require.NoError(t, err)
+	require.Contains(t, out, "Starting existing Mock lab runtime")
+	require.Contains(t, out, "Reconciling LiteLLM sidecar")
+	require.Contains(t, out, "Reloading shared gateway proxy")
+	running, err := state.Driver.Running(testCtx(t), idName("gastown"))
+	require.NoError(t, err)
+	require.False(t, running)
+
+	out, _, err = execUpRoot(t, root, stdout, stderr, "create", "gastown", "--type", "gastown", "--dry-run")
+	require.NoError(t, err)
+	require.Contains(t, out, "Reconciling LiteLLM sidecar")
+	require.Contains(t, out, "Reloading shared gateway proxy")
+}
+
+func TestPhaseCommandOnStoppedLabSaysHowToStartIt(t *testing.T) {
+	root, _, _, stdout, stderr := buildUpTestRoot(t)
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+	require.NoError(t, err)
+	_, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+	require.NoError(t, err)
+
+	_, _, err = execUpRoot(t, root, stdout, stderr, "start", "gastown")
+	require.ErrorContains(t, err, `lab "gastown" is not running; start it with: taxiway up gastown`)
+}
+
 func TestUp_ReconcilesSidecarWhenGatewayCached(t *testing.T) {
 	root, _, _, stdout, stderr := buildUpTestRoot(t)
 
@@ -1440,6 +1689,35 @@ func TestDown_StopsLabLiteLLMSidecar(t *testing.T) {
 	require.Equal(t, "gastown", stopped[0].Lab)
 }
 
+func TestDown_StopsGatewayOfLabWithoutRuntime(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	require.NoError(t, mock.Create(testCtx(t), idName("gastown"), driver.CreateOptions{}))
+	require.NoError(t, mock.WriteLabRef(testCtx(t), idName("gastown"), config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "docker"}))
+	bin := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\necho 'Error: No such object: "+idName("gastown")+"' >&2\nexit 1\n"), 0o755))
+	t.Setenv("PATH", bin)
+	state.Driver = driver.NewDockerDriver(state.Flags.StateDir)
+
+	stopped := 0
+	orig := stopLabLiteLLMSidecarForDown
+	stopLabLiteLLMSidecarForDown = func(context.Context, *RootState, config.LabRef) error {
+		stopped++
+		return nil
+	}
+	t.Cleanup(func() { stopLabLiteLLMSidecarForDown = orig })
+
+	_, errOut, err := execUpRoot(t, root, stdout, stderr, "down", "gastown")
+
+	require.NoError(t, err)
+	require.Equal(t, 1, stopped)
+	require.Contains(t, errOut, "taxiway rm gastown")
+
+	out, _, err := execUpRoot(t, root, stdout, stderr, "down", "gastown", "--dry-run")
+	require.NoError(t, err)
+	require.NotContains(t, out, "Stopping lab runtime")
+	require.Contains(t, out, "Stopping LiteLLM sidecar")
+}
+
 func TestDownDryRunKeepsLabAndSidecarRunning(t *testing.T) {
 	root, state, _, stdout, stderr := buildUpTestRoot(t)
 
@@ -1586,24 +1864,30 @@ func TestShellInputWritesLiteralInputToTmuxSession(t *testing.T) {
 		config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "mock"},
 	))
 
-	var commands [][]string
+	var commands, sent [][]string
+	var sentAt []time.Time
 	mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
-		commands = append(commands, append([]string(nil), req.Argv...))
-		if len(req.Argv) >= 2 && req.Argv[0] == "tmux" && req.Argv[1] == "has-session" {
-			return driver.MockExecResponse{ExitCode: 0}
+		argv := append([]string(nil), req.Argv...)
+		commands = append(commands, argv)
+		if len(argv) >= 2 && argv[0] == "tmux" && argv[1] == "send-keys" {
+			sent = append(sent, argv)
+			sentAt = append(sentAt, time.Now())
 		}
 		return driver.MockExecResponse{ExitCode: 0}
 	}
 
-	out, _, err := execUpRoot(t, root, stdout, stderr, "shell", "gastown", "--input", "gt status")
+	out, _, err := execUpRoot(t, root, stdout, stderr, "shell", "gastown", "--input", "- gt status")
 
 	require.NoError(t, err)
 	require.Contains(t, out, "Sent to shell target:")
 	require.Empty(t, mock.ShellExecLog, "shell --input must not open the interactive shell")
-	joined := joinedCommands(commands)
-	require.Contains(t, joined, "tmux has-session -t gastown")
-	require.Contains(t, joined, "tmux send-keys -l -t gastown gt status")
-	require.Contains(t, joined, "tmux send-keys -t gastown Enter")
+	require.Contains(t, joinedCommands(commands), "tmux has-session -t gastown")
+	require.Equal(t, [][]string{
+		{"tmux", "send-keys", "-l", "-t", "gastown", "--", "- gt status"},
+		{"tmux", "send-keys", "-t", "gastown", "Enter"},
+	}, sent)
+	require.GreaterOrEqual(t, sentAt[1].Sub(sentAt[0]), shellInputEnterDelay, "Enter must not reach the agent with the text")
+	require.Greater(t, shellInputEnterDelay, 120*time.Millisecond, "Codex takes an earlier Enter for a new line")
 }
 
 // TestShell_TmuxSessionMissing: when tmux has-session fails, an error is returned
@@ -1994,8 +2278,8 @@ func TestUp_PreparesLocalWorkspaceRepositoryBeforeWorkspaceScript(t *testing.T) 
 	require.Equal(t, "file:///lab/git/proj.git", wsEnv["TAXIWAY_REPO_FORK_URL"])
 	require.Equal(t, "/lab/work/proj", wsEnv["TAXIWAY_WORKSPACE_DIR"])
 
-	require.True(t, containsSubstring(gitCommands, "clone --mirror https://github.com/acme/proj"), "workspace preparation must mirror the source repo: %v", gitCommands)
-	require.True(t, containsSubstring(gitCommands, "proj.git"), "workspace preparation must use the lab-local bare repo: %v", gitCommands)
+	require.True(t, containsSubstring(gitCommands, "host  git clone --quiet --mirror https://github.com/acme/proj "), "workspace preparation must clone the source repo on the host: %v", gitCommands)
+	require.True(t, containsSubstring(gitCommands, "clone --quiet --mirror /lab/work/taxiway-proj.bundle /lab/git/proj.git.partial"), "workspace preparation must create the lab's bare repo from the lab: %v", gitCommands)
 	require.False(t, containsSubstring(gitCommands, "work/proj"), "workspace preparation must not clone the working tree: %v", gitCommands)
 }
 
@@ -2340,6 +2624,81 @@ func TestDryRunOfAVersionChangeKeepsPhaseMarkers(t *testing.T) {
 	saved, _, err := mock.ReadLabRef(context.Background(), id)
 	require.NoError(t, err)
 	require.Equal(t, "0.159.0", saved.Settings["codex-version"])
+}
+
+func TestDryRunOfRunSaysThatTheLabNeedsPrepare(t *testing.T) {
+	for _, tc := range []struct {
+		version  string
+		verified bool
+		dryRun   bool
+		stops    bool
+	}{
+		{"0.160.0", true, true, true},
+		{"0.160.0", true, false, true},
+		{"0.159.0", true, true, false},
+		// The real command has already saved this version, or prepare is not finished.
+		{"0.159.0", false, true, true},
+		{"0.159.0", false, false, true},
+	} {
+		root, state, mock, out, errOut := buildUpTestRoot(t)
+		ref := config.LabRef{Lab: "pinned", Orch: "gastown", Driver: "mock", Settings: map[string]string{"codex-version": "0.159.0"}}
+		id := idName(ref.Lab)
+		require.NoError(t, mock.Create(context.Background(), id, driver.CreateOptions{}))
+		require.NoError(t, mock.WriteLabRef(context.Background(), id, ref))
+		for _, phase := range phases.Order {
+			require.NoError(t, phases.Mark(state.Flags.StateDir, id, phase))
+		}
+		if !tc.verified {
+			require.NoError(t, phases.Clear(state.Flags.StateDir, id, phases.PhaseVerify))
+		}
+		if tc.dryRun {
+			state.Driver = driver.NewDryRun(mock)
+		}
+
+		plan, _, err := execUpRoot(t, root, out, errOut, "run", ref.Lab, "--set", "codex-version="+tc.version, fmt.Sprintf("--dry-run=%v", tc.dryRun))
+
+		if !tc.dryRun {
+			require.ErrorContains(t, err, "taxiway prepare pinned")
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, tc.stops, strings.Contains(plan, "taxiway prepare pinned"), plan)
+	}
+}
+
+// missingLabDriver has the state of a lab whose container or VM is gone.
+type missingLabDriver struct{ driver.Driver }
+
+func (missingLabDriver) Exists(context.Context, string) (bool, error) { return false, nil }
+
+func TestRunOfAMissingLabSaysToStartFromTheBeginning(t *testing.T) {
+	for _, dryRun := range []bool{true, false} {
+		root, state, mock, out, errOut := buildUpTestRoot(t)
+		ref := config.LabRef{Lab: "pinned", Orch: "gastown", Driver: "mock", Settings: map[string]string{"codex-version": "0.159.0"}}
+		id := idName(ref.Lab)
+		require.NoError(t, mock.WriteLabRef(context.Background(), id, ref))
+		for _, phase := range phases.Order {
+			require.NoError(t, phases.Mark(state.Flags.StateDir, id, phase))
+		}
+		state.Driver = missingLabDriver{mock}
+		if dryRun {
+			state.Driver = driver.NewDryRun(state.Driver)
+		}
+
+		plan, _, err := execUpRoot(t, root, out, errOut, "run", ref.Lab, "--set", "codex-version=0.160.0", fmt.Sprintf("--dry-run=%v", dryRun))
+
+		advice := "taxiway up pinned --type gastown --force"
+		if dryRun {
+			require.NoError(t, err)
+			require.Contains(t, plan, advice)
+			require.NotContains(t, plan, "taxiway prepare")
+		} else {
+			require.ErrorContains(t, err, advice)
+		}
+		saved, _, err := config.ReadLabRef(state.Flags.StateDir, id)
+		require.NoError(t, err)
+		require.Equal(t, "0.159.0", saved.Settings["codex-version"])
+	}
 }
 
 func TestVersionChangeUsesPersistedLabDriver(t *testing.T) {
