@@ -201,6 +201,9 @@ class Home:
             if before_the_end:
                 before_the_end()
 
+    def left_copies(self):
+        return list(self.path.glob(".claude.json.tmp.*"))
+
     def trusts(self, workspace="/lab/work"):
         return json.loads(self.config.read_text()).get("projects", {}).get(workspace, {}).get("hasTrustDialogAccepted") is True
 
@@ -349,6 +352,7 @@ def leaves_a_lock_taken_while_holding():
     finish(process)
     data = json.loads(home.config.read_text())
     assert process.returncode == 0 and home.trusts() and data["saved"] == "by the other session"
+    assert not home.left_copies(), "left a copy of the file behind"
 
 
 def starts_again_after_a_long_hold():
@@ -363,6 +367,7 @@ def starts_again_after_a_long_hold():
     finish(process)
     data = json.loads(home.config.read_text())
     assert process.returncode == 0 and home.trusts() and data["read"] == "in time", "wrote after a long hold"
+    assert not home.left_copies(), "left a copy of the file behind"
     assert not home.lock.exists(), "left the lock behind"
 
 
