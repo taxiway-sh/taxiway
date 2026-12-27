@@ -2405,8 +2405,6 @@ while True:
 `)
 }
 
-// After reset, the stop hook left no Gas City supervisor or deferred-nudge
-// poller running in the guest.
 // assertE2EGastownStopped requires Taxiway's sessions to be closed and no process to
 // work in the HQ, deleted or not. gt down keeps the town's tmux server on purpose.
 func assertE2EGastownStopped(t *testing.T, state *RootState, id string) {
@@ -2434,6 +2432,8 @@ exit "$left"`}, Stdout: &stdout, Stderr: &stderr})
 	require.Zero(t, res.ExitCode, "Gas Town still runs:\n%s%s", stdout.String(), stderr.String())
 }
 
+// After reset, the stop hook left no Gas City supervisor or deferred-nudge
+// poller running in the guest.
 func assertE2EGascityStopped(t *testing.T, state *RootState, id string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

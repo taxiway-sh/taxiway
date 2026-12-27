@@ -126,7 +126,14 @@ post-sanitization collision.
 `taxiway reset` stops the services of the HQ, its agents and the lab's tmux
 sessions, then waits for every process that works in the HQ before it clears
 `/lab/work`. An open `taxiway shell` is closed, and a recording ends. If a process
-does not stop, reset names it and deletes nothing.
+does not stop, reset names it and deletes nothing, but the other services are
+stopped. To keep the HQ and start them again:
+
+```bash
+taxiway up <lab> --from start --force
+```
+
+If you restarted the lab in between, run `taxiway gateway <lab>` first.
 
 ## Inspect the Adapter
 
