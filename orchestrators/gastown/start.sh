@@ -5,8 +5,15 @@ export PATH="$HOME/.local/bin:$PATH"
 
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
+# shellcheck source=../../infra/workspace/reinitialize.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/workspace/reinitialize.sh"
 
 log() { printf '\n\033[1;34m[gastown-start]\033[0m %s\n' "$*"; }
+
+# Only the current command may ask for a deletion and confirm it. Its values are
+# read before the lab's env file, which cannot change them.
+readonly _TAXIWAY_COMMAND_FORCE="${TAXIWAY_FORCE:-false}"
+readonly _TAXIWAY_COMMAND_FORCE_CONFIRMED="${TAXIWAY_FORCE_CONFIRMED:-false}"
 
 if [ -f "${HOME}/.config/taxiway/env" ]; then
     set -a
@@ -22,11 +29,27 @@ if ! taxiway_is_plan; then
 fi
 
 HQ_DIR="${TAXIWAY_HQ_DIR:-/lab/work/gt}"
-FORCE="${TAXIWAY_FORCE:-false}"
+FORCE="$_TAXIWAY_COMMAND_FORCE"
+TAXIWAY_FORCE_CONFIRMED="$_TAXIWAY_COMMAND_FORCE_CONFIRMED"
 MARKER="$HQ_DIR/.taxiway-hq-initialized"
 GASTOWN_LITELLM_AGENT="claude-code-litellm"
 GASTOWN_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
 TAXIWAY_LITELLM_BASE_URL="${TAXIWAY_LITELLM_BASE_URL:-http://${TAXIWAY_LAB:-lab}.litellm.internal:4000}"
+
+PUSHED_WORK_NOTICE="The workspace phase drops work that was pushed only to the lab's repository. Read it before that phase runs again: https://github.com/taxiway-sh/taxiway/blob/main/docs/reference/concepts.md#read-what-a-lab-pushed"
+SERVICES_NOTICE="Known defect: the services of this HQ are not stopped first. While they run, this HQ is deleted and creating the new one fails. Use a new lab instead: https://github.com/taxiway-sh/taxiway/blob/main/docs/orchestrators/gastown.md#recreate-the-hq"
+
+confirm_reinitialize() {
+    if [[ -d "$HQ_DIR" && -n "$(ls -A "$HQ_DIR")" ]]; then
+        printf '\n%s\n' "$SERVICES_NOTICE"
+        if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
+            # Git counts this work as pushed, so the list of lost work leaves it out.
+            printf '\n%s\n' "$PUSHED_WORK_NOTICE"
+        fi
+    fi
+    taxiway_confirm_reinitialize "Gas Town HQ" "$HQ_DIR" \
+        "every rig with its clones, crews and worktrees, and all tasks and mail"
+}
 
 if taxiway_is_plan; then
     log "Configuring Claude Code tool search and MCP settings"
@@ -34,6 +57,19 @@ if taxiway_is_plan; then
     taxiway_plan_detail "Claude AI MCP servers: ${TAXIWAY_SET_CLAUDEAI_MCP_SERVERS:-false}"
     log "Configuring Gas Town for the Taxiway LiteLLM gateway"
     taxiway_plan_detail "model: $GASTOWN_MODEL"
+    if [[ "$FORCE" == "true" ]]; then
+        log "Removing the Gas Town HQ at $HQ_DIR when there is one"
+        if taxiway_can_inspect; then
+            confirm_reinitialize
+            if taxiway_reinitialize_refused "$HQ_DIR"; then
+                exit 0
+            fi
+        else
+            taxiway_plan_detail "an existing HQ is deleted only with --yes"
+            taxiway_plan_detail "$SERVICES_NOTICE"
+            [[ -z "${TAXIWAY_RIG_NAME:-}" ]] || taxiway_plan_detail "$PUSHED_WORK_NOTICE"
+        fi
+    fi
     if taxiway_can_inspect && [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
         log "Gas Town HQ already initialized at $HQ_DIR"
     else
@@ -296,6 +332,10 @@ wait_for_gastown_daemon_heartbeat() {
     return 1
 }
 
+if [[ "$FORCE" == "true" ]]; then
+    confirm_reinitialize
+fi
+
 source "$(dirname "$0")/../../infra/trace/events.sh" 2>/dev/null || true
 lab_emit_event phase start
 
@@ -303,7 +343,7 @@ require_litellm_env
 
 # Idempotence check
 if [[ -f "$MARKER" ]] && [[ "$FORCE" != "true" ]]; then
-    echo "HQ already initialized at $HQ_DIR (use --force to reinitialize)"
+    echo "HQ already initialized at $HQ_DIR"
 else
     # Force: remove existing HQ
     if [[ "$FORCE" == "true" ]] && [[ -d "$HQ_DIR" ]]; then

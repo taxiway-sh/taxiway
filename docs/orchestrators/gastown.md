@@ -95,6 +95,25 @@ From this shell:
 
 Without `--repo`, the shell opens in `$HOME`.
 
+## Recreate the HQ
+
+`taxiway start <lab> --force --yes` deletes `/lab/work/gt` and creates a new HQ.
+Every rig is lost with its clones, crews and worktrees, and so are all tasks and
+mail. Without `--yes`, the command lists the Git work it would delete and stops.
+`taxiway up --force` keeps the HQ, but its workspace phase drops
+[work pushed only to the lab's repository](../reference/concepts.md#read-what-a-lab-pushed).
+
+> **Known defect:** the command does not stop the services of the HQ first. While
+> they run, the HQ is deleted and creating the new one fails. A plain
+> `taxiway start` then fails too, while `taxiway up` and `taxiway shell --check`
+> report success although there is no HQ.
+
+Until this is fixed, use a new lab instead, also when the command has failed. Before
+you delete the HQ or remove the lab, push your work to a remote outside the lab.
+The list does not show work that was pushed only to the lab's repository, because
+Git counts it as pushed: see
+[Read what a lab pushed](../reference/concepts.md#read-what-a-lab-pushed).
+
 ## Rig And Crew Name Sanitization
 
 Gas Town rejects hyphens, dots, spaces, and path separators in rig and crew

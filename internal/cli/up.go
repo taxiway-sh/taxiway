@@ -273,7 +273,7 @@ Use --from <phase> to resume from a specific phase.`,
 	}
 
 	addTypeFlag(cmd, state, &orchType)
-	cmd.Flags().BoolVar(&force, "force", false, "re-run all phases even if already done")
+	cmd.Flags().BoolVar(&force, "force", false, "re-run all phases even if already done; keeps the Gas Town HQ or Gas City city")
 	cmd.Flags().StringVar(&fromPhase, "from", "", "resume from phase: create, bootstrap, install, verify, gateway, workspace, auth, start")
 	cmd.Flags().BoolVar(&prepareOnly, "prepare-only", false, "run only prepare phases: create, bootstrap, install, verify")
 	cmd.Flags().BoolVar(&skipGateway, "skip-gateway", false, "skip the gateway phase")
@@ -449,7 +449,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().BoolVar(&force, "force", false, "re-run run phases even if already done")
+	cmd.Flags().BoolVar(&force, "force", false, "re-run run phases even if already done; keeps the Gas Town HQ or Gas City city")
 	cmd.Flags().BoolVar(&skipGateway, "skip-gateway", false, "skip the gateway phase")
 	cmd.Flags().BoolVar(&skipWorkspace, "skip-workspace", false, "skip the workspace phase")
 	cmd.Flags().BoolVar(&skipAuthCheck, "skip-auth-check", false, "skip declared agent authentication checks before start")
@@ -760,6 +760,10 @@ func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) 
 		"TAXIWAY_ORCH": orch,
 		"TAXIWAY_LAB":  ref.Lab,
 		"TAXIWAY_ID":   idName(ref.Lab),
+		// Always sent, so that no value left in the lab can ask for a deletion.
+		// Only "taxiway start" sets them to true.
+		"TAXIWAY_FORCE":           "false",
+		"TAXIWAY_FORCE_CONFIRMED": "false",
 	}
 	if hqDir := os.Getenv("TAXIWAY_HQ_DIR"); hqDir != "" {
 		env["TAXIWAY_HQ_DIR"] = hqDir

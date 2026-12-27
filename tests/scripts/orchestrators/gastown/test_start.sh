@@ -119,6 +119,10 @@ case "${1:-}" in
   doctor)
     exit 0
     ;;
+  install)
+    mkdir -p "$2/mayor"
+    exit 0
+    ;;
 esac
 EOF
   chmod +x "$fake_bin/gt"
@@ -235,6 +239,74 @@ PY
     _fail "restart applies MCP settings (${value:-defaults})"
   fi
 done
+
+echo "=== gastown start --force deletes the HQ only when confirmed ==="
+force_hq="$tmp/force-hq"
+mkdir -p "$force_hq/demo_rig/crew/demo_crew" "$force_hq/mayor"
+touch "$force_hq/.taxiway-hq-initialized"
+git init -q "$force_hq/demo_rig/crew/demo_crew"
+# Lines left in the lab's env file must not ask for the deletion or confirm it.
+force_home="$tmp/force-home"
+mkdir -p "$force_home/.config/taxiway"
+for name in TAXIWAY_FORCE TAXIWAY_FORCE_CONFIRMED FORCE FORCE_CONFIRMED; do
+  echo "$name=true"
+done > "$force_home/.config/taxiway/env"
+echo work > "$force_hq/demo_rig/crew/demo_crew/unsaved.txt"
+
+run_force() {
+  PATH="$fake_bin:$PATH" HOME="$force_home" GT_LOG="$tmp/force-gt.log" TMUX_LOG="$tmux_log" \
+  GT_DAEMON_STATUS_AFTER_START_OUTPUT="Daemon is running. Last heartbeat: now" \
+  GT_DAEMON_LOGS_OUTPUT="Heartbeat complete (#1)" \
+  TAXIWAY_HQ_DIR="$force_hq" TAXIWAY_LAB=demo TAXIWAY_LITELLM_API_KEY="test-key" \
+  TAXIWAY_SET_MODEL="test-selected-claude-model" TAXIWAY_FORCE=true \
+  TAXIWAY_RIG_NAME=demo_rig TAXIWAY_CREW_NAME=demo_crew \
+  "$@" bash "$START_SH" 2>&1
+}
+
+force_output="$(run_force env TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false)"
+if [[ -f "$force_hq/demo_rig/crew/demo_crew/unsaved.txt" ]]; then
+  _pass "a plain start keeps the HQ whatever the env file says"
+else
+  _fail "a plain start keeps the HQ whatever the env file says" "$force_output"
+fi
+
+: > "$tmp/force-gt.log"
+set +e
+force_output="$(run_force env)"
+force_status=$?
+set -e
+if [[ "$force_status" != 0 && -f "$force_hq/demo_rig/crew/demo_crew/unsaved.txt" ]]; then
+  _pass "keeps the HQ without --yes"
+else
+  _fail "keeps the HQ without --yes" "status $force_status" "$force_output"
+fi
+_assert_contains "names the directory" "$force_output" "--force deletes the Gas Town HQ at $force_hq"
+_assert_contains "names the repository with work" "$force_output" "$force_hq/demo_rig/crew/demo_crew: uncommitted files: 1, commits not pushed: 0, stashes: 0"
+_assert_contains "says how to confirm" "$force_output" "taxiway start demo --force --yes"
+_assert_contains "the refusal advises a new lab" "$force_output" "creating the new one fails. Use a new lab instead"
+_assert_contains "the refusal names the work pushed only to the lab's repository" "$force_output" "pushed only to the lab's repository"
+_assert_not_contains "runs no gt command before the confirmation" "$(cat "$tmp/force-gt.log")" "gt"
+
+force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan)"
+_assert_contains "the plan names the repository with work" "$force_output" "$force_hq/demo_rig/crew/demo_crew:"
+_assert_contains "the plan says that --yes is needed" "$force_output" "Without --yes, nothing is deleted"
+_assert_contains "the plan advises a new lab" "$force_output" "creating the new one fails. Use a new lab instead"
+_assert_contains "the plan names the work pushed only to the lab's repository" "$force_output" "pushed only to the lab's repository"
+_assert_not_contains "the plan of a refused command announces no new HQ" "$force_output" "Initializing Gas Town HQ"
+force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE_CONFIRMED=true)"
+_assert_contains "the plan of a confirmed command announces the new HQ" "$force_output" "Initializing Gas Town HQ"
+force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=unavailable)"
+_assert_contains "the plan of a stopped lab says that --yes is needed" "$force_output" "an existing HQ is deleted only with --yes"
+force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_RIG_NAME=)"
+_assert_not_contains "a lab without a repository has no such work" "$force_output" "pushed only to the lab's repository"
+
+force_output="$(run_force env TAXIWAY_FORCE_CONFIRMED=true)"
+if [[ ! -e "$force_hq/demo_rig" ]]; then
+  _pass "deletes the HQ with --yes"
+else
+  _fail "deletes the HQ with --yes" "$force_output"
+fi
+_assert_contains "creates the HQ again" "$(cat "$tmp/force-gt.log")" "gt install $force_hq --git"
 
 echo "=== gastown start logs daemon output when gt up fails ==="
 
