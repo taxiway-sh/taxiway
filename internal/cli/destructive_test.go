@@ -72,11 +72,11 @@ type failingDeleteDriver struct {
 	err error
 }
 
-func (d *failingDeleteDriver) Delete(ctx context.Context, id string) error {
+func (d *failingDeleteDriver) Delete(ctx context.Context, id string, dirs []config.LabDir) error {
 	if d.err != nil {
 		return d.err
 	}
-	return d.MockDriver.Delete(ctx, id)
+	return d.MockDriver.Delete(ctx, id, dirs)
 }
 
 // A removal that fails half-way must leave a lab that can be removed again.

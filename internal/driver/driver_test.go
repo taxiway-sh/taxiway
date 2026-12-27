@@ -59,7 +59,7 @@ func TestMock_LifecycleRoundTrip(t *testing.T) {
 	require.True(t, running)
 
 	// Delete
-	require.NoError(t, m.Delete(ctx, id))
+	require.NoError(t, deleteLab(m, m.stateDir, id))
 
 	exists, err = m.Exists(ctx, id)
 	require.NoError(t, err)
@@ -188,7 +188,7 @@ func TestDryRun_WritesDoNotModifyState(t *testing.T) {
 
 	// dry-run stop on non-existent — should not error
 	require.NoError(t, dr.Stop(ctx, id))
-	require.NoError(t, dr.Delete(ctx, id))
+	require.NoError(t, dr.Delete(ctx, id, nil))
 }
 
 func TestDryRun_PreservesDriverIdentityAndWrappingIsIdempotent(t *testing.T) {
@@ -257,7 +257,7 @@ func TestDryRunMutationsAreSilent(t *testing.T) {
 		if _, err := dryRun.Exec(ctx, "taxiway-demo", ExecRequest{Argv: []string{"true"}}); err != nil {
 			return err
 		}
-		return dryRun.Delete(ctx, "taxiway-demo")
+		return dryRun.Delete(ctx, "taxiway-demo", nil)
 	})
 
 	require.Empty(t, stdout)

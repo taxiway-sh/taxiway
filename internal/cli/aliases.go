@@ -93,7 +93,7 @@ func newListCmd(state *RootState) *cobra.Command {
 const labDeletionScope = "This deletes the workspace with its unpushed work, the work pushed to the lab's local repository, the host's copy of the source, the recordings, and the lab's Langfuse project."
 
 // warnKeptFullNameDirs names what is left under the lab's full name: Taxiway
-// deletes no file there that it does not recognize.
+// deletes there only the files that it listed.
 func warnKeptFullNameDirs(w io.Writer, stateDir, id string, ref config.LabRef) {
 	key := config.LabDirOf(id)
 	names := []string{config.DefaultPrefix + key}
@@ -103,7 +103,7 @@ func warnKeptFullNameDirs(w io.Writer, stateDir, id string, ref config.LabRef) {
 	for _, name := range names {
 		dir := filepath.Join(stateDir, name)
 		if _, err := os.Lstat(dir); err == nil {
-			fmt.Fprintf(w, "Warning: %s is kept, because it holds files that Taxiway does not recognize. The lab's local repository and recordings may still be in it.\n", dir)
+			fmt.Fprintf(w, "Warning: %s is kept: Taxiway deletes there only the files of the lab that it found when the command started. The lab's local repository and recordings may still be in it.\n", dir)
 		}
 	}
 }
@@ -147,6 +147,11 @@ func newRmCmd(state *RootState) *cobra.Command {
 				plan.Finish()
 				return nil
 			}
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			dirs, err := config.LabStateDirs(stateDir, id)
+			if err != nil {
+				return err
+			}
 			if !yes && !state.Flags.DryRun {
 				fmt.Fprintf(cmd.OutOrStdout(), "%s\nDelete lab %q? [y/N] ", labDeletionScope, lab)
 				scanner := bufio.NewScanner(os.Stdin)
@@ -161,7 +166,6 @@ func newRmCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 			if !state.Flags.DryRun && labGatewayStateExists(stateDir, ref) {
 				fmt.Fprintf(cmd.ErrOrStderr(), "\nStopping LiteLLM sidecar for lab %q\n", lab)
 				if err := stopLabLiteLLMSidecarForRm(ctx, state, ref); err != nil {
@@ -177,7 +181,7 @@ func newRmCmd(state *RootState) *cobra.Command {
 				}
 				fmt.Fprintln(cmd.ErrOrStderr())
 			}
-			if err := d.Delete(ctx, id); err != nil {
+			if err := d.Delete(ctx, id, dirs); err != nil {
 				return err
 			}
 			warnKeptFullNameDirs(cmd.ErrOrStderr(), stateDir, id, ref)
