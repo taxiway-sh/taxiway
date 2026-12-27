@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/taxiway-sh/taxiway/internal/config"
 	"github.com/taxiway-sh/taxiway/internal/driver"
+	"github.com/taxiway-sh/taxiway/internal/phases"
 )
 
 // workspaceRemotes is a source repository and the lab's mirror prepared from
@@ -27,6 +29,7 @@ type workspaceRemotes struct {
 	host    string // the host's copy of it
 	mirror  string // the host side of the lab's mirror
 	labWork string
+	agent   string // a clone that pushes to the mirror
 }
 
 func gitOutput(t *testing.T, dir string, args ...string) string {
@@ -78,6 +81,7 @@ func newWorkspaceRemotes(t *testing.T, repoRef string) *workspaceRemotes {
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Dir = r.labWork
 		cmd.Env = append(os.Environ(), "LAB_MOCK=1")
+		cmd.Stdin = req.Stdin
 		var stdout, stderr strings.Builder
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		err := cmd.Run()
@@ -96,6 +100,21 @@ func newWorkspaceRemotes(t *testing.T, repoRef string) *workspaceRemotes {
 		return os.WriteFile(strings.ReplaceAll(dst, LabWorkRoot, r.labWork), data, 0o600)
 	}
 	require.NoError(t, r.mock.Create(testCtx(t), idName(r.ref.Lab), driver.CreateOptions{}))
+	return r
+}
+
+// newPushedWorkspaceRemotes also prepares the mirror from a first commit, and
+// gives it an agent.
+func newPushedWorkspaceRemotes(t *testing.T, repoRef string) *workspaceRemotes {
+	t.Helper()
+	r := newWorkspaceRemotes(t, repoRef)
+	// Pruning is a common setting, and must not reach the refs the lab pushed.
+	gitOutput(t, r.source, "config", "--global", "fetch.prune", "true")
+	gitOutput(t, r.source, "config", "--global", "fetch.pruneTags", "true")
+	commitFile(t, r.source, "first")
+	r.prepare(t)
+	r.agent = filepath.Join(t.TempDir(), "agent")
+	gitOutput(t, r.source, "clone", "-q", r.mirror, r.agent)
 	return r
 }
 
@@ -175,7 +194,7 @@ func TestWorkspaceHostGitIgnoresWhatTheLabWrites(t *testing.T) {
 		require.NoError(t, os.Symlink(other, r.mirror))
 		respond := r.mock.ExecResponder
 		r.mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
-			if strings.Contains(strings.Join(req.Argv, " "), "+refs/*:refs/*") {
+			if slices.Contains(req.Argv, "fetch") && slices.Contains(req.Argv, "--stdin") {
 				return driver.MockExecResponse{ExitCode: 1}
 			}
 			return respond(id, req)
@@ -221,7 +240,7 @@ func TestWorkspaceMirrorFollowsTheSource(t *testing.T) {
 	}
 	require.Equal(t, "refs/heads/main", gitOutput(t, r.source, "--git-dir="+r.mirror, "symbolic-ref", "HEAD"))
 	require.NotContains(t, gitOutput(t, r.source, "--git-dir="+r.mirror, "config", "--list", "--local"), r.source,
-		"the source address stays on the host")
+		"the mirror does not record the source address")
 	info, err := os.Stat(filepath.Dir(r.host))
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o700), info.Mode().Perm())
@@ -282,8 +301,10 @@ func TestWorkspaceLabAnswers(t *testing.T) {
 	}
 	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "unexpected answer")
 
-	var output labOutput
-	_, err := output.Write(make([]byte, 17<<20))
+	output := labOutput{limit: labOutputLimit}
+	_, err := output.Write(make([]byte, 15<<20))
+	require.NoError(t, err)
+	_, err = output.Write(make([]byte, 2<<20))
 	require.Error(t, err)
 }
 
@@ -304,14 +325,18 @@ func TestWorkspaceMirrorHasTheRequestedRef(t *testing.T) {
 }
 
 func TestWorkspaceMirrorOfAnUnusualSource(t *testing.T) {
-	t.Run("empty", func(t *testing.T) {
-		r := newWorkspaceRemotes(t, "")
-		r.prepare(t)
-		gitOutput(t, r.source, "clone", "-q", r.mirror, filepath.Join(t.TempDir(), "clone"))
-		first := commitFile(t, r.source, "first")
-		r.prepare(t)
-		require.Equal(t, first, r.mirrorRef(t, "refs/heads/main"))
-	})
+	for _, format := range []string{"sha1", "sha256"} {
+		t.Run("empty, "+format, func(t *testing.T) {
+			r := newWorkspaceRemotes(t, "")
+			require.NoError(t, os.RemoveAll(r.source))
+			gitOutput(t, filepath.Dir(r.source), "init", "-q", "-b", "main", "--object-format="+format, r.source)
+			r.prepare(t)
+			gitOutput(t, r.source, "clone", "-q", r.mirror, filepath.Join(t.TempDir(), "clone"))
+			first := commitFile(t, r.source, "first")
+			r.prepare(t)
+			require.Equal(t, first, r.mirrorRef(t, "refs/heads/main"))
+		})
+	}
 	t.Run("empty after a first preparation", func(t *testing.T) {
 		r := newWorkspaceRemotes(t, "")
 		first := commitFile(t, r.source, "first")
@@ -434,7 +459,7 @@ func TestWorkspacePreparationReplacesFilesOfAnInterruptedRun(t *testing.T) {
 
 func TestWorkspaceLabErrorsLeaveOutTheScript(t *testing.T) {
 	r := newWorkspaceRemotes(t, "")
-	_, err := runInWorkspaceLabCommand(testCtx(t), r.state, r.ref, "sh", "-c", "echo the reason >&2; exit 3 # its text", "sh", "an-argument")
+	_, err := runInWorkspaceLabCommand(testCtx(t), r.state, r.ref, "", "sh", "-c", "echo the reason >&2; exit 3 # its text", "sh", "an-argument")
 	require.EqualError(t, err, "[script an-argument]: exit code 3\nthe reason\n")
 }
 
@@ -445,5 +470,695 @@ func TestWorkspaceGitErrorsHideCredentials(t *testing.T) {
 		err := prepareWorkspaceRepository(testCtx(t), r.state, &r.ref)
 		require.ErrorContains(t, err, "http://***@127.0.0.1:1/proj")
 		require.NotContains(t, err.Error(), "secret")
+	}
+}
+
+func TestWorkspaceRefreshKeepsRefsCreatedByTheLab(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	gitOutput(t, r.agent, "checkout", "-q", "-b", "feature")
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "tag", "lab-tag")
+	gitOutput(t, r.agent, "push", "-q", "origin", "feature", "lab-tag")
+
+	r.prepare(t)
+
+	require.Equal(t, pushed, r.mirrorRef(t, "refs/heads/feature"))
+	require.Equal(t, pushed, r.mirrorRef(t, "refs/tags/lab-tag"))
+}
+
+func TestWorkspaceRefreshKeepsCommitsTheLabPushedToASourceBranch(t *testing.T) {
+	for _, repoRef := range []string{"", "main", "refs/heads/main"} {
+		t.Run("ref="+repoRef, func(t *testing.T) {
+			r := newPushedWorkspaceRemotes(t, repoRef)
+			pushed := commitFile(t, r.agent, "agent-work")
+			gitOutput(t, r.agent, "push", "-q", "origin", "main")
+
+			r.prepare(t)
+			require.Equal(t, pushed, r.mirrorRef(t, "refs/heads/main"), "source unchanged")
+
+			updated := commitFile(t, r.source, "source-work")
+			r.prepare(t)
+			require.Equal(t, pushed, r.mirrorRef(t, "refs/heads/main"), "source diverged")
+			gitOutput(t, r.agent, "fetch", "-q", "origin", "refs/taxiway/source/heads/main")
+			require.Equal(t, updated, gitOutput(t, r.agent, "rev-parse", "FETCH_HEAD"), "source version available")
+
+			gitOutput(t, r.source, "checkout", "-q", "-b", "other")
+			gitOutput(t, r.source, "branch", "-D", "main")
+			r.prepare(t)
+			require.Equal(t, pushed, r.mirrorRef(t, "refs/heads/main"), "source deleted the branch")
+		})
+	}
+}
+
+// Without its marker, a plain up runs the workspace phase again.
+func TestUpWithoutTheWorkspaceMarkerKeepsWhatTheLabPushed(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	onMain := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "checkout", "-q", "-b", "lab-only")
+	onLabOnly := commitFile(t, r.agent, "more-agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "main", "lab-only")
+	updated := commitFile(t, r.source, "source-work")
+	run := r.mock.ExecResponder
+	r.mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
+		if strings.Contains(strings.Join(req.Argv, " "), "trust-mirror.sh") {
+			return driver.MockExecResponse{} // It is not part of this test's lab.
+		}
+		return run(id, req)
+	}
+	stateDir, id := r.state.Flags.StateDir, idName(r.ref.Lab)
+	for _, phase := range phases.Order {
+		if phase != phases.PhaseWorkspace {
+			require.NoError(t, phases.Mark(stateDir, id, phase))
+		}
+	}
+
+	var out strings.Builder
+	require.NoError(t, runUp(testCtx(t), r.state, r.ref, id, stateDir, runUpOpts{out: &out, skipGateway: true, skipAuthCheck: true}))
+
+	require.True(t, phases.Done(stateDir, id, phases.PhaseWorkspace), "the phase must have run: %s", out.String())
+	require.Equal(t, updated, r.mirrorRef(t, "refs/taxiway/source/heads/main"))
+	require.Equal(t, onMain, r.mirrorRef(t, "refs/heads/main"))
+	require.Equal(t, onLabOnly, r.mirrorRef(t, "refs/heads/lab-only"))
+}
+
+func TestWorkspaceRefreshFastForwardsALabBranchMergedInTheSource(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "main")
+	gitOutput(t, r.source, "pull", "-q", r.agent, "main")
+	merged := commitFile(t, r.source, "source-work")
+
+	r.prepare(t)
+
+	require.Equal(t, merged, r.mirrorRef(t, "refs/heads/main"))
+}
+
+func TestWorkspaceRefreshKeepsABranchTheLabMovedBack(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	kept := gitOutput(t, r.source, "rev-parse", "HEAD")
+	dropped := commitFile(t, r.source, "to-drop")
+	r.prepare(t)
+	require.Equal(t, dropped, r.mirrorRef(t, "refs/heads/main"))
+	gitOutput(t, r.agent, "push", "-q", "--force", "origin", kept+":refs/heads/main")
+	updated := commitFile(t, r.source, "source-work")
+
+	warnings := captureProxyNetworkWarnings(t, func() { r.prepare(t) })
+
+	require.Equal(t, kept, r.mirrorRef(t, "refs/heads/main"))
+	require.Equal(t, updated, r.mirrorRef(t, "refs/taxiway/source/heads/main"))
+	require.Contains(t, warnings, "git fetch origin 'refs/taxiway/source/heads/main'")
+}
+
+func TestSourceVersionHintQuotesTheRef(t *testing.T) {
+	require.Equal(t, `to get the source version in the lab: git fetch origin 'refs/heads/$(é)'`, sourceVersionHint("refs/heads/$(é)"))
+	require.Equal(t, `to get the source version in the lab: git fetch origin 'refs/heads/it'\''s'`, sourceVersionHint("refs/heads/it's"))
+	for ref, want := range map[string]string{
+		"refs/heads/a\u009bb": `the source version is "refs/heads/a\u009bb"`,
+		"refs/heads/a\x9bb":   `the source version is "refs/heads/a\x9bb"`,
+	} {
+		require.Equal(t, want, sourceVersionHint(ref))
+	}
+}
+
+func TestWorkspaceRefreshChangesOnlyTheAliasTheLabMade(t *testing.T) {
+	t.Run("deleted by the source", func(t *testing.T) {
+		r := newPushedWorkspaceRemotes(t, "")
+		first := gitOutput(t, r.source, "rev-parse", "HEAD")
+		gitOutput(t, r.source, "branch", "old")
+		r.prepare(t)
+		gitOutput(t, r.agent, "push", "-q", "origin", "HEAD:refs/heads/lab-only")
+		gitOutput(t, r.source, "--git-dir="+r.mirror, "symbolic-ref", "refs/heads/old", "refs/heads/lab-only")
+		gitOutput(t, r.source, "branch", "-D", "old")
+
+		r.prepare(t)
+
+		require.Empty(t, r.mirrorRef(t, "refs/heads/old"))
+		require.Equal(t, first, r.mirrorRef(t, "refs/heads/lab-only"))
+	})
+	t.Run("moved by the source with its target", func(t *testing.T) {
+		r := newPushedWorkspaceRemotes(t, "")
+		gitOutput(t, r.source, "branch", "same")
+		r.prepare(t)
+		gitOutput(t, r.source, "--git-dir="+r.mirror, "symbolic-ref", "refs/heads/same", "refs/heads/main")
+		updated := commitFile(t, r.source, "source-work")
+		gitOutput(t, r.source, "branch", "-f", "same")
+
+		r.prepare(t)
+
+		require.Equal(t, updated, r.mirrorRef(t, "refs/heads/main"))
+		require.Equal(t, updated, r.mirrorRef(t, "refs/heads/same"))
+	})
+}
+
+func TestWorkspaceRefreshWarnsOnceAboutTheRequestedRef(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "main")
+	pushed := commitFile(t, r.agent, "lab-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "HEAD:refs/heads/main")
+	commitFile(t, r.source, "source-work")
+
+	warnings := captureProxyNetworkWarnings(t, func() { r.prepare(t) })
+
+	require.Equal(t, 1, strings.Count(warnings, "WARN: did not update the lab's"), warnings)
+	require.Equal(t, pushed, r.mirrorRef(t, "refs/heads/main"))
+}
+
+func TestWorkspaceRefreshListsManyRefs(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	for i := range 20 {
+		gitOutput(t, r.source, "branch", fmt.Sprintf("branch-%02d", i))
+	}
+	output, refs := labOutputLimit, labRefsOutputLimit
+	t.Cleanup(func() { labOutputLimit, labRefsOutputLimit = output, refs })
+	labOutputLimit = 1024
+	r.prepare(t)
+	require.NotEmpty(t, r.mirrorRef(t, "refs/heads/branch-19"))
+	r.prepare(t)
+
+	labRefsOutputLimit = 1024
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "printed more than 1024 bytes")
+}
+
+func TestWorkspaceRefreshBringsSourceUpdates(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "main")
+	for _, branch := range []string{"moved", "rewritten", "deleted", "topic"} {
+		gitOutput(t, r.source, "branch", branch)
+	}
+	gitOutput(t, r.source, "tag", "latest")
+	r.prepare(t)
+	// A branch the lab moved must not hold back the others.
+	gitOutput(t, r.agent, "checkout", "-q", "-b", "moved")
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "moved")
+
+	gitOutput(t, r.source, "branch", "-D", "deleted", "topic")
+	gitOutput(t, r.source, "checkout", "-q", "--orphan", "unrelated")
+	rewritten := commitFile(t, r.source, "rewritten-history")
+	gitOutput(t, r.source, "branch", "-f", "rewritten")
+	gitOutput(t, r.source, "checkout", "-q", "main")
+	updated := commitFile(t, r.source, "source-work")
+	for _, branch := range []string{"new", "topic/a"} {
+		gitOutput(t, r.source, "branch", branch)
+	}
+	gitOutput(t, r.source, "tag", "-f", "latest")
+	gitOutput(t, r.source, "branch", "-f", "moved")
+	r.prepare(t)
+
+	for _, ref := range []string{"refs/heads/main", "refs/heads/new", "refs/heads/topic/a", "refs/tags/latest"} {
+		require.Equal(t, updated, r.mirrorRef(t, ref), ref)
+	}
+	require.Equal(t, rewritten, r.mirrorRef(t, "refs/heads/rewritten"))
+	require.Empty(t, r.mirrorRef(t, "refs/heads/deleted"))
+	require.Equal(t, pushed, r.mirrorRef(t, "refs/heads/moved"))
+}
+
+func TestWorkspaceRefreshKeepsALabBranchThatBlocksASourceBranch(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	gitOutput(t, r.agent, "checkout", "-q", "-b", "topic")
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "topic")
+	updated := commitFile(t, r.source, "source-work")
+	gitOutput(t, r.source, "branch", "topic/a")
+
+	r.prepare(t)
+
+	require.Equal(t, pushed, r.mirrorRef(t, "refs/heads/topic"))
+	require.Equal(t, updated, r.mirrorRef(t, "refs/heads/main"))
+
+	gitOutput(t, r.agent, "push", "-q", "origin", ":topic")
+	r.prepare(t)
+	require.Equal(t, updated, r.mirrorRef(t, "refs/heads/topic/a"), "no longer blocked")
+}
+
+// A lab push that also reaches the source is still the lab's: what the source
+// does with it later must not remove it from the lab.
+func TestWorkspaceRefreshKeepsLabPushesTheSourceHeldForAWhile(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	first := gitOutput(t, r.source, "rev-parse", "HEAD")
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "main", "main:feature")
+	gitOutput(t, r.source, "pull", "-q", r.agent, "main")
+	gitOutput(t, r.source, "branch", "feature")
+	r.prepare(t)
+
+	gitOutput(t, r.source, "branch", "-D", "feature")
+	gitOutput(t, r.source, "reset", "-q", "--hard", first)
+	commitFile(t, r.source, "source-work")
+	r.prepare(t)
+
+	require.Equal(t, pushed, r.mirrorRef(t, "refs/heads/feature"))
+	require.Equal(t, pushed, r.mirrorRef(t, "refs/heads/main"))
+}
+
+func TestWorkspaceRefreshRecoversFromAnInterruptedRun(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	gitOutput(t, r.source, "branch", "deleted")
+	gitOutput(t, r.source, "tag", "latest")
+	r.prepare(t)
+	gitOutput(t, r.source, "branch", "-D", "deleted")
+	updated := commitFile(t, r.source, "source-work")
+	gitOutput(t, r.source, "tag", "-f", "latest")
+
+	respond := r.mock.ExecResponder
+	r.mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
+		if req.Stdin != nil {
+			return driver.MockExecResponse{ExitCode: 1, Stderr: "interrupted"}
+		}
+		return respond(id, req)
+	}
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "interrupted")
+	r.mock.ExecResponder = respond
+	r.prepare(t)
+
+	require.Equal(t, updated, r.mirrorRef(t, "refs/heads/main"))
+	require.Equal(t, updated, r.mirrorRef(t, "refs/tags/latest"))
+	require.Empty(t, r.mirrorRef(t, "refs/heads/deleted"))
+}
+
+func TestWorkspaceRefreshLeavesABranchTheLabDeleted(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	gitOutput(t, r.source, "branch", "topic")
+	r.prepare(t)
+	gitOutput(t, r.agent, "push", "-q", "origin", ":topic")
+	commitFile(t, r.source, "source-work")
+	gitOutput(t, r.source, "branch", "-f", "topic")
+
+	r.prepare(t)
+
+	require.Empty(t, r.mirrorRef(t, "refs/heads/topic"))
+}
+
+func TestWorkspaceRefBringsBackABranchTheLabDeleted(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	gitOutput(t, r.source, "branch", "topic")
+	r.ref.Workspace.Ref = "topic"
+	r.prepare(t)
+	gitOutput(t, r.agent, "push", "-q", "origin", ":topic")
+
+	r.prepare(t)
+
+	require.Equal(t, gitOutput(t, r.source, "rev-parse", "topic"), r.mirrorRef(t, "refs/heads/topic"))
+}
+
+func TestWorkspaceRefreshFollowsTheDefaultBranch(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	gitOutput(t, r.source, "branch", "-m", "main", "trunk")
+	updated := commitFile(t, r.source, "source-work")
+
+	r.prepare(t)
+
+	clone := filepath.Join(t.TempDir(), "clone")
+	gitOutput(t, "", "clone", "-q", r.mirror, clone)
+	require.Equal(t, "trunk", gitOutput(t, clone, "symbolic-ref", "--short", "HEAD"))
+	require.Equal(t, updated, gitOutput(t, clone, "rev-parse", "HEAD"))
+}
+
+func TestWorkspaceRefreshFollowsARenameThatOnlyChangesCase(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	gitOutput(t, r.source, "branch", "Feature")
+	r.prepare(t)
+	gitOutput(t, r.mirror, "config", "core.ignorecase", "true")
+	updated := commitFile(t, r.source, "source-work")
+	gitOutput(t, r.source, "branch", "-D", "Feature")
+	gitOutput(t, r.source, "branch", "feature")
+
+	r.prepare(t)
+
+	names := gitOutput(t, r.mirror, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
+	require.Contains(t, names, "refs/heads/feature "+updated)
+	require.NotContains(t, names, "refs/heads/Feature ")
+}
+
+func TestWorkspaceIgnoresTheUsersRemoteName(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	require.NoError(t, os.RemoveAll(r.mirror))
+	gitOutput(t, r.source, "config", "--global", "clone.defaultRemoteName", "upstream")
+	r.prepare(t)
+	updated := commitFile(t, r.source, "source-work")
+
+	r.prepare(t)
+
+	require.Equal(t, updated, r.mirrorRef(t, "refs/heads/main"))
+}
+
+// A mirror without applied refs, as v0.4.0 made it: nothing shows which refs the
+// lab changed, so none may lose commits.
+func TestWorkspaceRefreshOnlyAddsCommitsToAPlainMirror(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	for _, branch := range []string{"rewritten", "deleted"} {
+		gitOutput(t, r.source, "branch", branch)
+	}
+	first := gitOutput(t, r.source, "rev-parse", "HEAD")
+	require.NoError(t, os.RemoveAll(r.mirror))
+	gitOutput(t, "", "clone", "-q", "--mirror", r.source, r.mirror)
+	gitOutput(t, r.source, "checkout", "-q", "--orphan", "unrelated")
+	commitFile(t, r.source, "rewritten-history")
+	gitOutput(t, r.source, "branch", "-f", "rewritten")
+	gitOutput(t, r.source, "branch", "-D", "deleted")
+	gitOutput(t, r.source, "checkout", "-q", "main")
+	updated := commitFile(t, r.source, "source-work")
+
+	r.prepare(t)
+
+	require.Equal(t, updated, r.mirrorRef(t, "refs/heads/main"))
+	require.Equal(t, first, r.mirrorRef(t, "refs/heads/rewritten"))
+	require.Equal(t, first, r.mirrorRef(t, "refs/heads/deleted"))
+}
+
+func TestWorkspaceRefreshLeavesNamesTheFilesystemConfuses(t *testing.T) {
+	for _, names := range [][2]string{{"Fix", "fix"}, {"Fix/a", "fix/b"}, {"Topic", "topic/a"}} {
+		t.Run(names[0]+" "+names[1], func(t *testing.T) {
+			r := newPushedWorkspaceRemotes(t, "")
+			first := gitOutput(t, r.source, "rev-parse", "HEAD")
+			// Packed refs hold both names whatever the filesystem of this machine;
+			// the files of reflogs would not.
+			gitOutput(t, r.source, "config", "core.logAllRefUpdates", "false")
+			for _, name := range names {
+				gitOutput(t, r.source, "branch", name)
+				gitOutput(t, r.source, "pack-refs", "--all")
+			}
+			require.NoError(t, os.RemoveAll(r.mirror))
+			r.prepare(t)
+			gitOutput(t, r.mirror, "config", "core.ignorecase", "true")
+			updated := commitFile(t, r.source, "source-work")
+			gitOutput(t, r.source, "branch", "-f", names[1])
+
+			r.prepare(t)
+
+			require.Equal(t, updated, r.mirrorRef(t, "refs/heads/main"))
+			for _, name := range names {
+				require.Equal(t, first, r.mirrorRef(t, "refs/heads/"+name), name)
+			}
+		})
+	}
+}
+
+func TestWorkspaceRefreshLeavesASourceNameTheLabUsesInAnotherCase(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	gitOutput(t, r.mirror, "config", "core.ignorecase", "true")
+	gitOutput(t, r.agent, "checkout", "-q", "-b", "Fix")
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "Fix")
+	updated := commitFile(t, r.source, "source-work")
+	gitOutput(t, r.source, "branch", "fix")
+
+	r.prepare(t)
+
+	require.Equal(t, updated, r.mirrorRef(t, "refs/heads/main"))
+	require.Equal(t, pushed, r.mirrorRef(t, "refs/heads/Fix"))
+	require.Empty(t, r.mirrorRef(t, "refs/heads/fix"))
+}
+
+// The lab's "fix" and the source's "Fix" can be the same file or not, and can
+// hold the same commit or not.
+func TestWorkspaceRefreshDeletesANameTheLabUsesInAnotherCase(t *testing.T) {
+	for _, sameCommit := range []bool{true, false} {
+		t.Run(fmt.Sprintf("same commit=%v", sameCommit), func(t *testing.T) {
+			r := newPushedWorkspaceRemotes(t, "")
+			gitOutput(t, r.source, "branch", "Fix")
+			r.prepare(t)
+			gitOutput(t, r.mirror, "config", "core.ignorecase", "true")
+			gitOutput(t, r.agent, "checkout", "-q", "-b", "fix")
+			if !sameCommit {
+				commitFile(t, r.agent, "agent-work")
+			}
+			pushed := gitOutput(t, r.agent, "rev-parse", "HEAD")
+			// What a push from a Linux lab leaves: "Fix" packed, "fix" in a file.
+			gitOutput(t, r.agent, "push", "-q", "origin", "HEAD:refs/heads/other")
+			require.NoError(t, os.WriteFile(filepath.Join(r.mirror, "refs", "heads", "fix"), []byte(pushed+"\n"), 0o644))
+			gitOutput(t, r.source, "branch", "-D", "Fix")
+			updated := commitFile(t, r.source, "source-work")
+
+			r.prepare(t)
+			r.prepare(t)
+
+			names := gitOutput(t, r.mirror, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
+			require.Contains(t, names, "refs/heads/fix "+pushed)
+			require.NotContains(t, names, "refs/heads/Fix ")
+			require.Contains(t, names, "refs/heads/main "+updated)
+		})
+	}
+}
+
+func TestWorkspaceRefreshFollowsPullRequestsAndNotes(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	first := gitOutput(t, r.source, "rev-parse", "HEAD")
+	for _, ref := range []string{"refs/pull/1/head", "refs/pull/2/head", "refs/pull/3/head"} {
+		gitOutput(t, r.source, "update-ref", ref, first)
+	}
+	gitOutput(t, r.source, "notes", "add", "-m", "one", first)
+	r.prepare(t)
+	require.Equal(t, first, r.mirrorRef(t, "refs/pull/1/head"), "opened after the first clone")
+
+	// The lab changes pull request 2 and the source changes everything.
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "HEAD:refs/pull/2/head")
+	gitOutput(t, r.source, "checkout", "-q", "--orphan", "rewritten")
+	rewritten := commitFile(t, r.source, "rewritten-history")
+	gitOutput(t, r.source, "checkout", "-q", "main")
+	for _, ref := range []string{"refs/pull/1/head", "refs/pull/2/head", "refs/pull/4/head"} {
+		gitOutput(t, r.source, "update-ref", ref, rewritten)
+	}
+	gitOutput(t, r.source, "update-ref", "-d", "refs/pull/3/head")
+	gitOutput(t, r.source, "notes", "append", "-m", "two", first)
+
+	r.prepare(t)
+
+	require.Equal(t, rewritten, r.mirrorRef(t, "refs/pull/1/head"), "rewritten")
+	require.Equal(t, pushed, r.mirrorRef(t, "refs/pull/2/head"), "changed by the lab")
+	require.Equal(t, rewritten, r.mirrorRef(t, "refs/taxiway/source/pull/2/head"), "source version available")
+	require.Empty(t, r.mirrorRef(t, "refs/pull/3/head"), "deleted")
+	require.Equal(t, rewritten, r.mirrorRef(t, "refs/pull/4/head"), "opened later")
+	require.Equal(t, gitOutput(t, r.source, "rev-parse", "refs/notes/commits"), r.mirrorRef(t, "refs/notes/commits"))
+}
+
+// A source can hold Taxiway's own refs, if a lab's repository was copied to it.
+func TestWorkspaceIgnoresTaxiwayRefsOfTheSource(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	first := gitOutput(t, r.source, "rev-parse", "HEAD")
+	gitOutput(t, r.source, "update-ref", "refs/taxiway/source/heads/main", first)
+	gitOutput(t, r.source, "update-ref", "refs/taxiway/applied/heads/main", first)
+	updated := commitFile(t, r.source, "source-work")
+	require.NoError(t, os.RemoveAll(r.mirror))
+	r.prepare(t)
+	require.Equal(t, updated, r.mirrorRef(t, "refs/taxiway/source/heads/main"))
+
+	updated = commitFile(t, r.source, "more-source-work")
+	r.prepare(t)
+
+	require.Equal(t, updated, r.mirrorRef(t, "refs/heads/main"))
+	require.Empty(t, r.mirrorRef(t, "refs/taxiway/source/taxiway/source/heads/main"))
+}
+
+func TestWorkspaceRefreshSucceedsWhenRefsCannotBePacked(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	updated := commitFile(t, r.source, "source-work")
+	require.NoError(t, os.WriteFile(filepath.Join(r.mirror, "packed-refs.lock"), nil, 0o600))
+
+	warnings := captureProxyNetworkWarnings(t, func() { r.prepare(t) })
+
+	for _, line := range strings.Split(strings.TrimSpace(warnings), "\n") {
+		require.Contains(t, line, "WARN: could not pack the refs")
+	}
+	require.Equal(t, updated, r.mirrorRef(t, "refs/heads/main"))
+}
+
+func TestWorkspaceCloneInterruptedBeforeRecordingStartsAgain(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	require.NoError(t, os.RemoveAll(r.mirror))
+	respond := r.mock.ExecResponder
+	r.mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
+		if req.Stdin != nil {
+			return driver.MockExecResponse{ExitCode: 1, Stderr: "interrupted"}
+		}
+		return respond(id, req)
+	}
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "interrupted")
+	r.mock.ExecResponder = respond
+	r.prepare(t)
+
+	gitOutput(t, r.source, "checkout", "-q", "--orphan", "rewritten")
+	rewritten := commitFile(t, r.source, "rewritten-history")
+	gitOutput(t, r.source, "branch", "-f", "main")
+	r.prepare(t)
+
+	require.Equal(t, rewritten, r.mirrorRef(t, "refs/heads/main"))
+}
+
+func TestWorkspaceRefCanBeAPullRequest(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	head := gitOutput(t, r.source, "rev-parse", "HEAD")
+	gitOutput(t, r.source, "update-ref", "refs/pull/1/head", head)
+	r.ref.Workspace.Ref = "pull/1/head"
+	r.prepare(t)
+	r.prepare(t)
+
+	require.Equal(t, head, r.mirrorRef(t, "refs/heads/pull/1/head"))
+}
+
+func TestWorkspacePullRequestFollowsARewriteUnlessTheLabChangedIt(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	const branch = "refs/heads/pull/1/head"
+	rewrite := func(name string) string {
+		gitOutput(t, r.source, "checkout", "-q", "--orphan", name)
+		id := commitFile(t, r.source, name)
+		gitOutput(t, r.source, "update-ref", "refs/pull/1/head", id)
+		gitOutput(t, r.source, "checkout", "-q", "main")
+		return id
+	}
+	rewrite("one")
+	r.ref.Workspace.Ref = "pull/1/head"
+	r.prepare(t)
+
+	second := rewrite("two")
+	r.prepare(t)
+	require.Equal(t, second, r.mirrorRef(t, branch), "untouched by the lab")
+
+	gitOutput(t, r.agent, "fetch", "-q", "origin", branch)
+	gitOutput(t, r.agent, "checkout", "-q", "FETCH_HEAD")
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "origin", "HEAD:"+branch)
+	rewrite("three")
+	r.prepare(t)
+	require.Equal(t, pushed, r.mirrorRef(t, branch), "changed by the lab")
+
+	gitOutput(t, r.source, "update-ref", "-d", "refs/pull/1/head")
+	r.prepare(t)
+	require.Equal(t, pushed, r.mirrorRef(t, branch), "gone from the source")
+}
+
+func TestWorkspaceRefKeepsATagTheLabMovedAndTheSourceDeleted(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	gitOutput(t, r.source, "tag", "v1")
+	r.ref.Workspace.Ref = "v1"
+	r.prepare(t)
+	pushed := commitFile(t, r.agent, "agent-work")
+	gitOutput(t, r.agent, "push", "-q", "-f", "origin", "HEAD:refs/tags/v1")
+	gitOutput(t, r.source, "tag", "-d", "v1")
+
+	r.prepare(t)
+
+	require.Equal(t, pushed, r.mirrorRef(t, "refs/tags/v1"))
+}
+
+func TestWorkspaceRefCanBeATagOrACommit(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	first := gitOutput(t, r.source, "rev-parse", "HEAD")
+	gitOutput(t, r.source, "tag", "-a", "-m", "release", "v1")
+	second := commitFile(t, r.source, "source-work")
+	for name, want := range map[string]string{"v1": first, first: first, second: second} {
+		r.ref.Workspace.Ref = name
+		r.prepare(t)
+		r.prepare(t)
+		clone := filepath.Join(t.TempDir(), "clone")
+		gitOutput(t, "", "clone", "-q", "--branch", name, r.mirror, clone)
+		require.Equal(t, want, gitOutput(t, clone, "rev-parse", "HEAD"), name)
+	}
+	require.Empty(t, r.mirrorRef(t, "refs/heads/v1"), "a branch would hide later moves of the tag")
+}
+
+func TestWorkspaceRefreshFailsWhenTheSourceIsUnreachable(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	require.NoError(t, os.RemoveAll(r.source))
+
+	err := prepareWorkspaceRepository(testCtx(t), r.state, &r.ref)
+
+	require.ErrorContains(t, err, "fetch workspace source")
+}
+
+// The lab's answers stay in the lab: nothing it says reaches a host command.
+func TestWorkspaceHostGitIgnoresTheLabsRefs(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "main")
+	gitOutput(t, r.agent, "push", "-q", "origin", "main:lab-name", "main:Fix")
+	gitOutput(t, r.source, "--git-dir="+r.mirror, "config", "core.ignorecase", "true")
+	commitFile(t, r.source, "second")
+	gitOutput(t, r.source, "branch", "fix")
+	runGit := runWorkspaceGit
+	t.Cleanup(func() { runWorkspaceGit = runGit })
+	calls := 0
+	runWorkspaceGit = func(ctx context.Context, dir, repo string, args ...string) (string, error) {
+		calls++
+		for _, name := range []string{"lab-name", "heads/Fix"} {
+			require.NotContains(t, strings.Join(args, " "), name)
+		}
+		return runGit(ctx, dir, repo, args...)
+	}
+	r.prepare(t)
+	require.NotZero(t, calls)
+	require.NotEmpty(t, r.mirrorRef(t, "refs/heads/lab-name"))
+	require.Empty(t, gitOutput(t, r.source, "--git-dir="+r.host, "for-each-ref", "refs/heads/lab-name"))
+}
+
+func TestWorkspaceRequestedRefStaysApartFromTheSourceRefs(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	first := gitOutput(t, r.source, "rev-parse", "HEAD")
+	gitOutput(t, r.source, "update-ref", "refs/pull/1/head", first)
+	r.ref.Workspace.Ref = "pull/1/head"
+	r.prepare(t)
+	require.Empty(t, r.mirrorRef(t, "refs/taxiway/source/heads/pull/1/head"))
+	require.Equal(t, first, r.mirrorRef(t, "refs/taxiway/requested/source/heads/pull/1/head"))
+
+	r.ref.Workspace.Ref = ""
+	r.prepare(t)
+	require.Equal(t, first, r.mirrorRef(t, "refs/heads/pull/1/head"), "still in the lab")
+	require.Empty(t, gitOutput(t, r.source, "--git-dir="+r.host, "for-each-ref", "refs/taxiway"))
+}
+
+func TestWorkspaceRefThatTheSourceDoesNotHave(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	r.ref.Workspace.Ref = "nowhere"
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "fetch the requested ref")
+	require.NoError(t, os.RemoveAll(r.mirror))
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "fetch the requested ref")
+	require.NoDirExists(t, r.mirror)
+}
+
+func TestWorkspaceRefOfAnEmptySource(t *testing.T) {
+	r := newWorkspaceRemotes(t, "nowhere")
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "fetch the requested ref")
+	require.NoDirExists(t, r.mirror)
+	r.ref.Workspace.Ref = ""
+	r.prepare(t)
+	r.ref.Workspace.Ref = "nowhere"
+	require.ErrorContains(t, prepareWorkspaceRepository(testCtx(t), r.state, &r.ref), "fetch the requested ref")
+}
+
+func TestWorkspaceHostCopyKeepsNamesTheFilesystemConfuses(t *testing.T) {
+	r := newPushedWorkspaceRemotes(t, "")
+	first := gitOutput(t, r.source, "rev-parse", "HEAD")
+	gitOutput(t, r.source, "config", "core.logAllRefUpdates", "false")
+	for _, name := range []string{"Topic", "topic/a", "Fix", "fix"} {
+		gitOutput(t, r.source, "branch", name)
+		gitOutput(t, r.source, "pack-refs", "--all")
+	}
+	r.prepare(t)
+	gitOutput(t, r.source, "--git-dir="+r.host, "config", "core.ignorecase", "true")
+	updated := commitFile(t, r.source, "source-work")
+	gitOutput(t, r.source, "branch", "-f", "topic/a")
+	gitOutput(t, r.source, "pack-refs", "--all")
+
+	r.prepare(t)
+
+	listed := gitOutput(t, r.source, "--git-dir="+r.host, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads")
+	for name, want := range map[string]string{"Topic": first, "topic/a": updated, "Fix": first, "fix": first, "main": updated} {
+		require.Contains(t, listed, "refs/heads/"+name+" "+want)
+	}
+}
+
+func TestWorkspaceLabGitAnswers(t *testing.T) {
+	answer := func(out string) workspaceLabGit {
+		return func(string, ...string) (string, error) { return out, nil }
+	}
+	id := strings.Repeat("a", 40)
+	refs, err := workspaceRefs(answer("a line of the profile\nrefs/heads/main " + id + "\nrefs/heads/bad\x1bname " + id + "\nrefs/heads/short abc\n"))
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"refs/heads/main": id}, refs)
+	for out, want := range map[string]bool{"0\n": true, "1\n": false} {
+		got, err := workspaceIsAncestor(answer(out), id, id)
+		require.NoError(t, err)
+		require.Equal(t, want, got)
+	}
+	for _, out := range []string{"", "2\n", "0\n1\n"} {
+		_, err := workspaceIsAncestor(answer(out), id, id)
+		require.Error(t, err)
 	}
 }

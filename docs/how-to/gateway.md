@@ -286,6 +286,7 @@ gateway has exported them.
 | Symptom | Check |
 |---|---|
 | Gateway URL unavailable | Run `taxiway status`; verify Docker, the shared proxy, and the lab gateway containers |
+| `taxiway status` shows the proxy as `not responding` | The proxy's container runs, but its port gave no answer within 2 seconds. Run `taxiway status` again: a busy machine can be slow. If it persists, run the `docker restart` command that it prints. It cuts the model responses in progress in every lab: do it when no agent works, if you can |
 | LiteLLM UI auth fails | Use `admin` and the `Password/API key` printed by `taxiway access` |
 | `taxiway up` stops with `Codex credentials are not configured`, or at the `gateway` phase of a Codex lab with `ChatGPT credentials are missing` | Run `codex login`, then `taxiway credentials codex`, then the same `taxiway up` command again |
 | Codex route of a started lab fails auth | Run `codex login`, then `taxiway credentials codex`, then `docker restart taxiway-<lab>-gateway-litellm-1`, then `taxiway gateway <lab>`. LiteLLM can wait up to 15 minutes for a login of its own without reading the new one: the restart ends that wait, and any model call in progress in this lab |

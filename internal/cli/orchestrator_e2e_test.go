@@ -482,7 +482,6 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		}
 		before := generation()
 		output := runE2ECommand(t, root, tb, "init")
-		runE2ECommand(t, root, tb, "status")
 		runE2EAssert(t, "assert:untraced-gateway-warning", func(t *testing.T) {
 			require.Contains(t, output, fmt.Sprintf("lab %q gateway is not configured to send Langfuse traces", lab))
 			require.Contains(t, output, "taxiway --state-dir "+shellQuote(state.Flags.StateDir)+" gateway -- '"+lab+"'")
@@ -496,6 +495,13 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			values, err := readLabGatewayEnv(stateDir, ref)
 			require.NoError(t, err)
 			require.Empty(t, values[labLangfuseProjectPublicKeyEnv], "startup must not silently reconcile the gateway")
+		})
+	})
+
+	runE2EStep(t, e2eCommandStepAt("after-init", "status"), func(t *testing.T) {
+		output := runE2ECommand(t, root, tb, "status")
+		runE2EAssert(t, "assert:proxy-answers", func(t *testing.T) {
+			require.Contains(t, output, "Proxy:\n  Status: running\n")
 		})
 	})
 
@@ -1709,10 +1715,14 @@ func refreshE2EMirrorWithHook(t *testing.T, state *RootState, id string) (hostMa
 	const marker = "/tmp/taxiway-e2e-mirror-hook"
 	hostDir := t.TempDir() // Does not exist in the lab.
 	t.Cleanup(func() {
-		runE2EMirrorScript(t, state, id, `rm -f "$1/hooks/reference-transaction" "$2"; git --git-dir="$1" update-ref -d refs/heads/taxiway-e2e-gone`, marker)
+		runE2EMirrorScript(t, state, id, `rm -f "$1/hooks/reference-transaction" "$2"; git --git-dir="$1" update-ref -d refs/heads/taxiway-e2e-kept`, marker)
 	})
-	// The refresh deletes this branch, so it changes at least one ref.
-	runE2EMirrorScript(t, state, id, `git --git-dir="$1" update-ref refs/heads/taxiway-e2e-gone HEAD
+	// The refresh brings back the source's version of a ref, so it changes at least
+	// one, and keeps the lab's own branch.
+	kept := runE2EMirrorScript(t, state, id, `git --git-dir="$1" update-ref refs/heads/taxiway-e2e-kept HEAD
+git --git-dir="$1" rev-parse refs/heads/taxiway-e2e-kept
+source="$(git --git-dir="$1" for-each-ref --count=1 --format='%(refname)' refs/taxiway/source/)"
+git --git-dir="$1" update-ref -d "$source"
 mkdir -p "$1/hooks"
 printf '#!/bin/sh\ntouch %s\n[ ! -d "%s" ] || touch "%s/marker"\n' "$2" "$3" "$3" > "$1/hooks/reference-transaction"
 chmod +x "$1/hooks/reference-transaction"`, marker, hostDir)
@@ -1720,6 +1730,7 @@ chmod +x "$1/hooks/reference-transaction"`, marker, hostDir)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	require.NoError(t, prepareWorkspaceRepository(ctx, state, &ref))
+	require.Equal(t, kept, runE2EMirrorScript(t, state, id, `git --git-dir="$1" rev-parse --verify refs/heads/taxiway-e2e-kept`))
 	seen := runE2EMirrorScript(t, state, id, `if [ -e "$2" ]; then echo yes; else echo no; fi`, marker)
 	return filepath.Join(hostDir, "marker"), seen == "yes"
 }
@@ -3696,15 +3707,16 @@ func assertE2ENodeToolchain(t *testing.T, state *RootState, id string) {
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	result, err := state.Driver.Exec(ctx, id, driver.ExecRequest{
-		Argv:   []string{"bash", "-lc", "set -e; node --version; npm --version"},
+		Argv:   []string{"bash", "-lc", "set -e; node --version; npm --version; corepack --version; command -v pnpm; command -v yarn"},
 		Stdout: &stdout, Stderr: &stderr,
 	})
 	require.NoError(t, err)
-	require.Zero(t, result.ExitCode, "Node.js/npm toolchain: %s", stderr.String())
+	require.Zero(t, result.ExitCode, "Node.js, npm and Corepack toolchain: %s", stderr.String())
 	versions := strings.Fields(stdout.String())
-	require.Len(t, versions, 2)
-	require.Regexp(t, `^v22\.[0-9]+\.[0-9]+$`, versions[0])
+	require.Len(t, versions, 5)
+	require.Regexp(t, `^v24\.[0-9]+\.[0-9]+$`, versions[0])
 	require.Regexp(t, `^[0-9]+\.[0-9]+\.[0-9]+`, versions[1])
+	require.Regexp(t, `^[0-9]+\.[0-9]+\.[0-9]+`, versions[2])
 }
 
 func assertE2EGatewayModels(t *testing.T, state *RootState, id, orch string) {
