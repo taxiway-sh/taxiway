@@ -174,7 +174,7 @@ _expect_install "only the release that differs is reported, with the warning" 0 
   Not applied: Dolt 2.1.7
   $warning" 2.2.0 TAXIWAY_SET_VERSION=1.5.0
 _expect_install "an explicit dolt-version moves Dolt" 22 "Installing Dolt 2.6.0" 2.2.0 TAXIWAY_SET_DOLT_VERSION=2.6.0
-_expect_install "an unknown Dolt release under data is refused" 1 "name the release that wrote it: taxiway up demo --set dolt-version=<version>" ""
+_expect_install "an unknown Dolt release under data is refused" 1 "its Dolt release is unknown; name the release that wrote it: taxiway up demo" ""
 _expect_install "a plan announces the kept set" 0 "$kept 2.2.0" 2.2.0 TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=available
 _expect_install "an explicit beads-version still applies" 22 "Installing Beads 1.4.0" 2.2.0 TAXIWAY_SET_BEADS_VERSION=1.4.0
 _expect_install "another explicit version applies on the current Dolt" 22 "Installing Gas City 9.9.9" 2.2.0 \
@@ -187,15 +187,20 @@ printf '#!/usr/bin/env bash\necho "bd version 1.2.9 (test)"\n' > "$bin/bd"
 _expect_install "an older installed set is kept whole" 0 "Keeping Gas City 1.4.9, Beads 1.2.9, Dolt 2.0.0" 2.0.0
 _expect_install "the default release is reported as not applied" 0 "Not applied: Gas City 1.5.3, Beads 1.3.2, Dolt 2.6.0" 2.0.0 TAXIWAY_SET_VERSION=1.5.3
 _expect_install "another explicit version is refused" 1 "holds data used with Dolt 2.0.0: use a new lab for it." 2.0.0 TAXIWAY_SET_VERSION=1.5.0
-# The command in the refusal must leave every release as it is, whatever was saved.
-_expect_way_back() { # <test name> <Gas City> <Beads> <Dolt> [VAR=value...]
-  local test_name="$1" gascity="$2" beads="$3" dolt="$4" out command setting name
+# The command in a refusal must leave every release as it is, whatever was saved.
+_expect_way_back() { # <test name> <Gas City> <Beads> <Dolt> [unreadable-dolt] [VAR=value...]
+  local test_name="$1" gascity="$2" beads="$3" dolt="$4" out command setting name shown="$4"
   local settings=()
   shift 4
+  if [[ "${1:-}" == unreadable-dolt ]]; then
+    shown=""
+    shift
+  fi
   printf '#!/usr/bin/env bash\necho %s\n' "$gascity" > "$bin/gc"
   printf '#!/usr/bin/env bash\necho "bd version %s (test)"\n' "$beads" > "$bin/bd"
-  out="$(run_install "$dolt" "$@")" || true
+  out="$(run_install "$shown" "$@")" || true
   command="$(sed -n 's/.*: \(taxiway up demo --set .*\)$/\1/p' <<<"$out")"
+  command="${command//<version>/$dolt}" # the user names the Dolt release
   for setting in $(grep -oE '[a-z-]+=[^ ]+' <<<"$command"); do
     name="$(tr 'a-z-' 'A-Z_' <<<"${setting%%=*}")"
     settings+=("TAXIWAY_SET_$name=${setting#*=}")
@@ -213,6 +218,18 @@ _expect_way_back "the way back keeps a newer Beads that was asked for" 1.5.3 1.4
   TAXIWAY_SET_VERSION=1.5.0 TAXIWAY_SET_BEADS_VERSION=1.4.0
 _expect_way_back "the way back keeps a newer Beads when another one is saved" 1.5.3 1.4.0 2.6.0 \
   TAXIWAY_SET_VERSION=1.5.0 TAXIWAY_SET_BEADS_VERSION=1.3.1
+_expect_way_back "naming an unknown Dolt release moves nothing else" 1.5.0 1.3.1 2.1.7 unreadable-dolt
+_expect_way_back "naming an unknown Dolt release keeps a newer Beads" 1.5.3 1.4.0 2.6.0 unreadable-dolt \
+  TAXIWAY_SET_BEADS_VERSION=1.3.1
+printf '#!/usr/bin/env bash\nexit 1\n' > "$bin/bd"
+_expect_install "a release that will not be kept is announced" 1 "Its Beads release is unknown too: the saved release, or else the default one, will be installed" ""
+printf '#!/usr/bin/env bash\nexit 1\n' > "$bin/gc"
+printf '#!/usr/bin/env bash\necho "bd version 1.3.1 (test)"\n' > "$bin/bd"
+_expect_install "another explicit version is refused when Gas City is unknown" 1 "use a new lab for it" 2.0.0 TAXIWAY_SET_VERSION=1.5.0
+printf '#!/usr/bin/env bash\necho 1.5.0\n' > "$bin/gc"
+_expect_install "a saved dolt-version alone moves Beads" 22 "Installing Beads 1.3.2" 2.1.7 TAXIWAY_SET_DOLT_VERSION=2.1.7
+printf '#!/usr/bin/env bash\necho "bd version 1.3.2 (test)"\n' > "$bin/bd"
+_expect_install "a saved dolt-version alone moves Gas City" 22 "Installing Gas City 1.5.3" 2.1.7 TAXIWAY_SET_DOLT_VERSION=2.1.7
 printf '#!/usr/bin/env bash\necho 1.4.9\n' > "$bin/gc"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$bin/bd"
 out="$(run_install 2.0.0 TAXIWAY_SET_VERSION=1.5.0)" || true
