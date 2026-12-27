@@ -2098,6 +2098,35 @@ func TestCreateLeavesAnUnreadableSavedLabUntouched(t *testing.T) {
 	}
 }
 
+// Lima is selected, while the lab is saved on Docker.
+func TestUpAndPrepareLeaveAnUnreadableSavedLabUntouched(t *testing.T) {
+	for _, args := range [][]string{
+		{"up", "gastown", "--type", "gastown"},
+		{"up", "gastown", "--type", "gastown", "--dry-run"},
+		{"prepare", "gastown", "--type", "gastown"},
+		{"prepare", "gastown", "--type", "gastown", "--dry-run"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			require.NoError(t, mock.WriteLabRef(testCtx(t), idName("gastown"), config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "docker"}))
+			path := filepath.Join(state.Flags.StateDir, "gastown", "ref.json")
+			require.NoError(t, os.WriteFile(path, []byte("{damaged"), 0o600))
+			absent := false
+			selected := &namedTestDriver{MockDriver: mock, name: "lima", exists: &absent}
+			state.Driver = selected
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, args...)
+
+			require.ErrorContains(t, err, "read lab ref for gastown")
+			require.ErrorContains(t, err, path)
+			require.Empty(t, selected.createCalls)
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, "{damaged", string(data))
+		})
+	}
+}
+
 // TestCreate_Createslab: taxiway create gastown calls Create + Start.
 func TestCreate_CreatesLab(t *testing.T) {
 	root, state, _, stdout, stderr := buildUpTestRoot(t)

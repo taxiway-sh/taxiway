@@ -170,7 +170,11 @@ Use --from <phase> to resume from a specific phase.`,
 			typeExplicit := cmd.Flags().Changed("type")
 			ctx := context.Background()
 			id := idName(ref.Lab)
-			if existing, ok, rErr := state.Driver.ReadLabRef(ctx, id); ok && rErr == nil {
+			existing, ok, err := state.Driver.ReadLabRef(ctx, id)
+			if err != nil {
+				return fmt.Errorf("read lab ref for %s: %w", ref.Lab, err)
+			}
+			if ok {
 				if existing.Driver == "" {
 					return fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
 				}
@@ -350,7 +354,11 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 			}
 			ctx := context.Background()
 			id := idName(ref.Lab)
-			if existing, ok, rErr := state.Driver.ReadLabRef(ctx, id); ok && rErr == nil {
+			existing, ok, err := state.Driver.ReadLabRef(ctx, id)
+			if err != nil {
+				return fmt.Errorf("read lab ref for %s: %w", ref.Lab, err)
+			}
+			if ok {
 				if existing.Driver == "" {
 					return fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
 				}
