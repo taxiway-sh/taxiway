@@ -58,12 +58,12 @@ Public documents can lag a rollout, so skipped candidates need a manual look.
    scenarios, which the PR reports as "Gateway protocol". It records each
    result in the PR body; when any check fails, the run then fails after
    updating the draft PR, so a red run with an open draft PR is the expected
-   signal of a failed check (as with #167). Marking the PR ready starts the
-   E2E scenarios of every orchestrator, since it changes `infra/`. A
+   signal of a failed check (as with #167). A
    failed check is a finding: read the step's log and find its root cause
    before proposing a fix.
 5. The tool never marks the PR ready or merges it; neither does the reviewer
-   without the maintainer's approval.
+   without the maintainer's approval. Marking it ready starts the E2E scenarios
+   of every orchestrator, since the PR changes `infra/`.
 
 ## Output
 
