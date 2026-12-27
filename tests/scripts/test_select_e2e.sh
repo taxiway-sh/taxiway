@@ -60,6 +60,10 @@ _expect "no file" '[]' "$(TAXIWAY_SELECT_ROOT="$TMPDIR" bash "$SELECT" </dev/nul
 echo "=== this repository ==="
 _expect "a Docker driver change runs a real up of every orchestrator" \
   '["claude-code","codex","gascity","gastown"]' "$(printf 'internal/driver/docker.go\0' | bash "$SELECT")"
+# An adapter left out here lists its agent in a way that the script does not read.
+_expect "the adapters that use Claude Code" '["claude-code","gascity","gastown"]' "$(printf 'agents/claude-code/env.sh\0' | bash "$SELECT")"
+_expect "the adapters that use Codex" '["codex"]' "$(printf 'agents/codex/env.sh\0' | bash "$SELECT")"
+_expect "the agents checked above are all of them" "claude-code codex" "$(cd "$REPO_DIR/agents" && printf '%s\n' */ | tr -d / | xargs)"
 for manifest in "$REPO_DIR"/orchestrators/*/manifest.yaml; do
   name="$(basename "$(dirname "$manifest")")"
   for scenario in up prepare-run phase-by-phase; do
@@ -85,6 +89,11 @@ _expect "no checkout keeps its credentials" "$(_count 'uses: actions/checkout@')
 _expect "every job has a time limit" "$(_count '^    runs-on:')" "$(_count '^    timeout-minutes:')"
 _expect "forks are left out" 1 "$(_count 'pull_request\.head\.repo\.full_name == github\.repository')"
 _expect "drafts are left out" 1 "$(_count '!github\.event\.pull_request\.draft')"
+_expect "the scenarios wait for the selection" 1 "$(_count '^    needs: select$')"
+_expect "they run unless the selection is empty" 1 "$(_count "^    if: needs\.select\.outputs\.orchestrators != '\[\]'$")"
+_expect "the selection has the base to compare with" 1 "$(_count '^          fetch-depth: 2$')"
+_expect "one group per pull request, and one per other run" 1 \
+  "$(_count '^  group: e2e-\$\{\{ github\.event\.pull_request\.number \|\| github\.run_id \}\}$')"
 _expect "a new push cancels the former run" 1 "$(_count '^  cancel-in-progress: true$')"
 _expect "the matrix is the selection" 1 "$(_count 'orchestrator: \$\{\{ fromJSON\(needs\.select\.outputs\.orchestrators\) \}\}')"
 _expect "the last two scenarios run after a failure" 2 "$(_count "if: \\$\\{\\{ !cancelled\\(\\) && steps\\.docker\\.outcome == 'success' \\}\\}$")"
