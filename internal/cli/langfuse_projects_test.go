@@ -156,7 +156,7 @@ sql=
 while IFS= read -r line; do sql="$sql$line"; done
 case "$*$sql" in
   *psql*"delete from projects"*|*clickhouse-client*) printf '%s\n' "$sql" >> "$FAKE_DIR/deletions" ;;
-  *psql*) printf '%s\n' "$ANSWER" ;;
+  *psql*) echo "WARNING: collation version mismatch" >&2; printf '%s\n' "$ANSWER" ;;
 esac
 `)
 			state := &RootState{RepoDir: tmp}

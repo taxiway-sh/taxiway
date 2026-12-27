@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -361,12 +362,13 @@ func runLangfuseSQL(runtime observabilityRuntime, sql string) (string, error) {
 		"-tA",
 	)
 	cmd.Stdin = strings.NewReader(sql)
-	out, err := cmd.CombinedOutput()
-	text := strings.TrimSpace(string(out))
-	if err != nil {
-		return "", fmt.Errorf("query Langfuse projects in DB: %w\n%s", err, text)
+	// psql can print a warning on a query that succeeds.
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("query Langfuse projects in DB: %w\n%s", err, strings.TrimSpace(stderr.String()))
 	}
-	return text, nil
+	return strings.TrimSpace(stdout.String()), nil
 }
 
 func langfuseClickHouseProjectRemovalSQL(projectIDs []string) (string, error) {
