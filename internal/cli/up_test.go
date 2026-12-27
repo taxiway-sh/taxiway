@@ -1587,12 +1587,14 @@ func TestShellInputWritesLiteralInputToTmuxSession(t *testing.T) {
 		config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "mock"},
 	))
 
-	var commands [][]string
-	var sent []time.Time
+	var commands, sent [][]string
+	var sentAt []time.Time
 	mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
-		commands = append(commands, append([]string(nil), req.Argv...))
-		if len(req.Argv) >= 2 && req.Argv[0] == "tmux" && req.Argv[1] == "send-keys" {
-			sent = append(sent, time.Now())
+		argv := append([]string(nil), req.Argv...)
+		commands = append(commands, argv)
+		if len(argv) >= 2 && argv[0] == "tmux" && argv[1] == "send-keys" {
+			sent = append(sent, argv)
+			sentAt = append(sentAt, time.Now())
 		}
 		return driver.MockExecResponse{ExitCode: 0}
 	}
@@ -1602,12 +1604,13 @@ func TestShellInputWritesLiteralInputToTmuxSession(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "Sent to shell target:")
 	require.Empty(t, mock.ShellExecLog, "shell --input must not open the interactive shell")
-	joined := joinedCommands(commands)
-	require.Contains(t, joined, "tmux has-session -t gastown")
-	require.Contains(t, joined, "tmux send-keys -l -t gastown gt status")
-	require.Contains(t, joined, "tmux send-keys -t gastown Enter")
-	require.Len(t, sent, 2)
-	require.GreaterOrEqual(t, sent[1].Sub(sent[0]), shellInputEnterDelay, "Enter must not reach the agent with the text")
+	require.Contains(t, joinedCommands(commands), "tmux has-session -t gastown")
+	require.Equal(t, [][]string{
+		{"tmux", "send-keys", "-l", "-t", "gastown", "gt status"},
+		{"tmux", "send-keys", "-t", "gastown", "Enter"},
+	}, sent)
+	require.GreaterOrEqual(t, sentAt[1].Sub(sentAt[0]), shellInputEnterDelay, "Enter must not reach the agent with the text")
+	require.Greater(t, shellInputEnterDelay, 120*time.Millisecond, "Codex takes an earlier Enter for a new line")
 }
 
 // TestShell_TmuxSessionMissing: when tmux has-session fails, an error is returned
