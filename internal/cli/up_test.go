@@ -1588,7 +1588,7 @@ func TestWorkspacePhaseTellsAGivenRefFromASavedOne(t *testing.T) {
 	const repo = "https://github.com/acme/proj"
 	for _, command := range [][]string{
 		{"workspace", "claude-code"},
-		{"up", "claude-code", "--from", "workspace"},
+		{"up", "claude-code"},
 	} {
 		t.Run(command[0], func(t *testing.T) {
 			root, state, mock, stdout, stderr := buildWorkspaceTestRoot(t)
@@ -1599,6 +1599,8 @@ func TestWorkspacePhaseTellsAGivenRefFromASavedOne(t *testing.T) {
 				Workspace: &config.Workspace{Repo: repo, Ref: "main"},
 			}))
 			workspaceEnv := func(args ...string) map[string]string {
+				// A phase that is marked done does not run again.
+				require.NoError(t, phases.Clear(state.Flags.StateDir, id, phases.PhaseWorkspace))
 				mock.ExecLog, mock.ExecEnvLog = nil, nil
 				_, _, err := execUpRoot(t, root, stdout, stderr, args...)
 				require.NoError(t, err)

@@ -54,6 +54,12 @@ git init -q "$ORIGIN"
 )
 REPO="$tmp_dir/repo"
 
+cat >"$tmp_dir/phase.sh" <<'EOF'
+set -euo pipefail
+source "$1"
+workspace_clone
+EOF
+
 # A Git that cannot tell the state of the clone, for one case.
 mkdir "$tmp_dir/bin"
 cat >"$tmp_dir/bin/git" <<EOF
@@ -74,14 +80,11 @@ _clone() { # _clone: a new clone, on main, which becomes the current directory
 _run() { # _run <ref> [given]: the phase; OUT and STATUS are its result
     STATUS=0
     # The address only allows Git's file protocol: the clone's origin is used.
-    OUT="$(
-        set -euo pipefail
-        PATH="$PHASE_PATH"
-        # shellcheck source=../../../../infra/workspace/clone.sh
-        source "$LIB"
-        TAXIWAY_LAB=demo TAXIWAY_REPO_URL=file:///lab/git/repo.git TAXIWAY_WORKSPACE_DIR="$REPO" \
-            TAXIWAY_REPO_REF="$1" TAXIWAY_REPO_REF_GIVEN="${2:+true}" workspace_clone 2>&1
-    )" || STATUS=$?
+    # A script of its own, as the adapters have: `set -e` must be in force. The
+    # address only allows Git's file protocol: the clone's origin is used.
+    OUT="$(PATH="$PHASE_PATH" TAXIWAY_LAB=demo TAXIWAY_WORKSPACE_DIR="$REPO" \
+        TAXIWAY_REPO_URL=file:///lab/git/repo.git TAXIWAY_REPO_REF="$1" TAXIWAY_REPO_REF_GIVEN="${2:+true}" \
+        bash "$tmp_dir/phase.sh" "$LIB" 2>&1)" || STATUS=$?
 }
 
 _state() { # _state: what the user would find in the clone
@@ -117,7 +120,6 @@ _make_deleted_pushed_branch() {
 }
 _make_untracked_in_the_way() { echo mine >new.txt; }
 _make_ignored_in_the_way() { echo mine >local.env; }
-_make_unreadable() { git checkout -q -b mine && PHASE_PATH="$tmp_dir/bin:$PATH"; }
 
 # <case>|<saved ref>|<another ref, given by the command>|<reason>
 while IFS='|' read -r case saved given reason; do
@@ -148,7 +150,6 @@ own_branch_commit|main|release|it has commits that are not on origin
 deleted_pushed_branch|v1|release|it has commits that are not on origin
 untracked_in_the_way|release|release|Git refused, as said above
 ignored_in_the_way|release|release|Git refused, as said above
-unreadable|main|release|Git cannot tell whether it holds work
 CASES
 
 echo ""
@@ -183,6 +184,36 @@ _run mine given
 _check "work on it does not make the phase fail" "$STATUS" 0
 
 echo ""
+echo "=== a clone that Git cannot read ==="
+for damage in status empty_head empty_branch no_git_files; do
+    for given in "" given; do
+        _clone
+        case "$damage" in
+            status) PHASE_PATH="$tmp_dir/bin:$PATH" ;;
+            empty_head) : >.git/HEAD ;;
+            empty_branch) : >.git/refs/heads/main ;;
+            no_git_files) rm -rf .git && mkdir .git ;;
+        esac
+        before="$(cat ./* .git/HEAD 2>&1 || true)"
+        _run release "$given"
+        _check "$damage: the phase fails${given:+, ref given}" "$([[ "$STATUS" != 0 ]] && echo yes)" yes
+        _check "$damage: nothing changes${given:+, ref given}" "$(cat ./* .git/HEAD 2>&1 || true)" "$before"
+    done
+done
+
+echo ""
+echo "=== a clone without a commit ==="
+for given in "" given; do
+    _clone
+    rm -rf ./* ./.git* && git init -q . && git remote add origin "$ORIGIN"
+    _run main "$given"
+    _check "gets the files${given:+, ref given}" "$STATUS $(cat file)" "0 $(cat "$ORIGIN/file")"
+    rm -rf ./* ./.git* && git init -q . && git remote add origin "$ORIGIN"
+    _run nowhere "$given"
+    _check "fails when the ref does not exist${given:+, ref given}" "$([[ "$STATUS" != 0 ]] && echo yes)" yes
+done
+
+echo ""
 echo "=== remotes ==="
 _clone
 git remote add other "$tmp_dir/missing"
@@ -190,8 +221,8 @@ _run ""
 _check "another remote that does not answer is not asked" "$STATUS" 0
 git remote remove origin
 _run main
-_check "a clone without origin is kept" "$STATUS" 0
-_check_says "says that origin is missing" "it has no remote named origin"
+_check "a clone without origin is not an error" "$STATUS" 0
+_check_says "says that origin is missing" "has no remote named origin; nothing was fetched"
 _clone
 mv "$ORIGIN" "$ORIGIN.away"
 _run main

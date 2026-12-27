@@ -26,39 +26,53 @@ _git_protocol_opts_for_url() {
     fi
 }
 
+# _workspace_has_commit <dir> succeeds when HEAD is a commit.
+_workspace_has_commit() {
+    git -C "$1" rev-parse --verify --quiet 'HEAD^{commit}' >/dev/null
+}
+
 # _workspace_work <dir> prints what a move of the clone could hide or lose, as the
-# end of a sentence, and nothing when there is no such work. In doubt, there is.
+# end of a sentence, and nothing when there is no such work. It fails when Git
+# cannot tell. An adapter can define workspace_changes_are_from_tool <dir>, which
+# succeeds when its orchestrator alone made all the uncommitted changes.
 _workspace_work() {
-    local dir="$1" git_dir state changes commits
-    if ! git_dir="$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null)"; then
-        echo "Git cannot read it"
-        return
-    fi
-    for state in MERGE_HEAD:merge rebase-merge:rebase rebase-apply:rebase \
-        CHERRY_PICK_HEAD:cherry-pick REVERT_HEAD:revert sequencer:cherry-pick BISECT_LOG:bisect; do
+    local dir="$1" git_dir branch state changes commits
+    git_dir="$(git -C "$dir" rev-parse --absolute-git-dir)" || return 1
+    for state in "MERGE_HEAD:merge" "rebase-merge:rebase" "rebase-apply:rebase or git am" \
+        "CHERRY_PICK_HEAD:cherry-pick" "REVERT_HEAD:revert" "sequencer:cherry-pick or revert" "BISECT_LOG:bisect"; do
         if [[ -e "$git_dir/${state%%:*}" ]]; then
             echo "a ${state#*:} is not finished in it"
-            return
+            return 0
         fi
     done
-    if ! changes="$(git -C "$dir" status --porcelain --untracked-files=no 2>/dev/null)" ||
-        ! commits="$(git -C "$dir" rev-list --max-count=1 HEAD --not --remotes=origin --tags 2>/dev/null)"; then
-        echo "Git cannot tell whether it holds work"
-    elif [[ -n "$changes" ]]; then
-        echo "it has changes that are not committed"
-    elif [[ -n "$commits" ]]; then
-        echo "it has commits that are not on origin"
+    if ! _workspace_has_commit "$dir"; then
+        # A new branch has no file yet; one that Git cannot resolve is damaged.
+        branch="$(git -C "$dir" symbolic-ref HEAD)" || return 1
+        if [[ -e "$git_dir/$branch" ]]; then
+            echo "Git cannot resolve $branch" >&2
+            return 1
+        fi
     fi
+    changes="$(git -C "$dir" status --porcelain --untracked-files=no)" || return 1
+    if [[ -n "$changes" ]] &&
+        ! { declare -F workspace_changes_are_from_tool >/dev/null && workspace_changes_are_from_tool "$dir"; }; then
+        echo "it has changes that are not committed"
+        return 0
+    fi
+    _workspace_has_commit "$dir" || return 0
+    commits="$(git -C "$dir" rev-list --max-count=1 HEAD --not --remotes=origin --tags)" || return 1
+    [[ -z "$commits" ]] || echo "it has commits that are not on origin"
 }
 
 # _workspace_is_at <dir> <ref> succeeds when the clone is already on that branch, or
 # on that commit without a branch.
 _workspace_is_at() {
     local branch
-    if branch="$(git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null)"; then
+    _workspace_has_commit "$1" || return 1
+    if branch="$(git -C "$1" symbolic-ref --quiet --short HEAD)"; then
         [[ "$branch" == "${2#refs/heads/}" ]]
     else
-        [[ "$(git -C "$1" rev-parse --verify --quiet "$2^{commit}" 2>/dev/null)" == "$(git -C "$1" rev-parse HEAD 2>/dev/null)" ]]
+        [[ "$(git -C "$1" rev-parse --verify --quiet "$2^{commit}")" == "$(git -C "$1" rev-parse HEAD)" ]]
     fi
 }
 
@@ -71,7 +85,7 @@ _workspace_where() {
 _workspace_keep() {
     if [[ "${TAXIWAY_REPO_REF_GIVEN:-}" == true ]] && ! _workspace_is_at "$1" "$2"; then
         echo "ERROR: $1 was left as it is, not moved to $2: $3." >&2
-        echo "       To move it, save that work in the lab, then run: taxiway workspace ${TAXIWAY_LAB:-<lab>}" >&2
+        echo "       To move it, finish that work in the lab, commit and push it, then run: taxiway workspace ${TAXIWAY_LAB:-<lab>}" >&2
         echo "       To use the lab with the clone as it is: taxiway up ${TAXIWAY_LAB:-<lab>}" >&2
         return 1
     fi
@@ -82,7 +96,10 @@ _workspace_keep() {
 # what origin has. Git overwrites no file that it does not track, ignored ones too.
 _workspace_move() {
     local dir="$1" ref="$2" work before after
-    work="$(_workspace_work "$dir")"
+    if ! work="$(_workspace_work "$dir")"; then
+        echo "ERROR: Git cannot read the clone in $dir; it was left as it is." >&2
+        return 1
+    fi
     if [[ -n "$work" ]]; then
         _workspace_keep "$dir" "$ref" "$work"
         return
@@ -90,6 +107,8 @@ _workspace_move() {
     before="$(_workspace_where "$dir")"
     # A hook can fail after the move.
     if ! git -C "$dir" checkout --quiet --no-overwrite-ignore "$ref" -- && ! _workspace_is_at "$dir" "$ref"; then
+        # Without a commit there are no files to start the lab with.
+        _workspace_has_commit "$dir" || return 1
         _workspace_keep "$dir" "$ref" "Git refused, as said above"
         return
     fi
@@ -105,7 +124,7 @@ workspace_clone() {
     : "${TAXIWAY_REPO_URL:?workspace_clone: TAXIWAY_REPO_URL is required}"
     : "${TAXIWAY_WORKSPACE_DIR:?workspace_clone: TAXIWAY_WORKSPACE_DIR is required}"
 
-    local git_opts
+    local git_opts remotes
     _git_protocol_opts_for_url "$TAXIWAY_REPO_URL"
     git_opts=("${GIT_PROTOCOL_OPTS[@]}")
 
@@ -113,12 +132,13 @@ workspace_clone() {
 
     if [[ -d "$TAXIWAY_WORKSPACE_DIR/.git" ]]; then
         echo "Workspace already cloned at $TAXIWAY_WORKSPACE_DIR — fetching updates"
-        if ! git -C "$TAXIWAY_WORKSPACE_DIR" remote get-url origin >/dev/null 2>&1; then
-            _workspace_keep "$TAXIWAY_WORKSPACE_DIR" "${TAXIWAY_REPO_REF:-its source}" "it has no remote named origin"
-            return
-        fi
+        remotes="$(git -C "$TAXIWAY_WORKSPACE_DIR" remote)" || return 1
         # Another remote is the user's, and may not answer.
-        git "${git_opts[@]}" -C "$TAXIWAY_WORKSPACE_DIR" fetch --prune origin || return 1
+        if grep -qx origin <<<"$remotes"; then
+            git "${git_opts[@]}" -C "$TAXIWAY_WORKSPACE_DIR" fetch --prune origin || return 1
+        else
+            echo "WARN: $TAXIWAY_WORKSPACE_DIR has no remote named origin; nothing was fetched" >&2
+        fi
         if [[ -n "${TAXIWAY_REPO_REF:-}" ]]; then
             _workspace_move "$TAXIWAY_WORKSPACE_DIR" "$TAXIWAY_REPO_REF" || return 1
         fi

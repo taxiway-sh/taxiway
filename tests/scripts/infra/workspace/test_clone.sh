@@ -78,6 +78,7 @@ cat > "$fake_bin/git" <<'EOF'
 printf '%q ' "$@" >> "$GIT_LOG"
 printf '\n' >> "$GIT_LOG"
 case " $* " in
+  *" remote ") echo origin ;;
   *" clone "*)
     dest="${@: -1}"
     mkdir -p "$dest/.git"

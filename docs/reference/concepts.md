@@ -121,8 +121,9 @@ With `--repo-ref`, the phase also moves the lab's clone to that ref, but only a
 clone without work of yours. An unfinished merge, rebase, cherry-pick or revert,
 an uncommitted change, a commit that is not on `origin`, or a file that the move
 would overwrite leaves the clone as it is, and Taxiway says so. The phase then
-succeeds, unless the command itself gave another `--repo-ref`. Gas Town does not
-move its clones.
+succeeds, unless the command itself gave another `--repo-ref`. A clone on a branch
+of yours that is fully pushed goes back to the ref. Gas Town does not move its
+clones.
 
 `refs/taxiway/` is reserved for Taxiway: refs of the source under that name are
 not brought in. A ref selected with `--repo-ref`, such as `pull/1/head`, follows

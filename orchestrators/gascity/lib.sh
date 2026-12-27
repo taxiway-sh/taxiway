@@ -109,3 +109,25 @@ gascity_ensure_rig() {
     echo "Adding rig '$name' from $root"
     (cd "$GASCITY_CITY_DIR" && gc rig add "$root" --name "$name")
 }
+
+# workspace_changes_are_from_tool <dir> tells workspace_clone that the clone's only
+# uncommitted change is what `gc rig add` appends to a .gitignore that the
+# repository tracks. Any other difference is the user's work.
+workspace_changes_are_from_tool() {
+    local dir="$1" committed current entry section=$'# Gas City\n'
+    [[ "$(git -C "$dir" status --porcelain --untracked-files=no)" == " M .gitignore" ]] || return 1
+    [[ -f "$dir/.gitignore" && ! -L "$dir/.gitignore" ]] || return 1
+    [[ -z "$(git -C "$dir" diff --summary -- .gitignore)" ]] || return 1 # its mode
+    # The final x keeps the newlines at the end.
+    committed="$(git -C "$dir" show HEAD:.gitignore && echo x)" || return 1
+    current="$(cat "$dir/.gitignore" && echo x)" || return 1
+    committed="${committed%x}" current="${current%x}"
+    for entry in '.beads/*' '!.beads/identity.toml'; do
+        grep -qxF -- "$entry" <<<"$committed" || section+="$entry"$'\n'
+    done
+    if [[ -n "$committed" ]]; then
+        [[ "$committed" == *$'\n' ]] || committed+=$'\n'
+        [[ "$committed" == *$'\n\n' ]] || committed+=$'\n'
+    fi
+    [[ "$current" == "$committed$section" ]]
+}
