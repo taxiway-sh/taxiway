@@ -107,3 +107,34 @@ func TestSplitOutputReadsPastLongLines(t *testing.T) {
 	require.True(t, sink.Events[0].Fields["msg"] == long, "the long event is kept whole")
 	require.Equal(t, "stdout", sink.Events[0].Source)
 }
+
+func TestSplitOutputPassesOversizedLinesInParts(t *testing.T) {
+	filler := strings.Repeat("x", 3*maxLineSize)
+	event := `LAB_AGENT_EVENT {"type":"log","msg":"next"}`
+	// The event text inside the first line starts exactly at a part's edge.
+	inside := filler[:maxLineSize] + event
+	oversizedEvent := `LAB_AGENT_EVENT {"type":"log","msg":"` + filler + `"}`
+	r := strings.NewReader(inside + "\n" + oversizedEvent + "\n" + event + "\n" + filler)
+	out := &partsWriter{}
+	sink := &CollectorSink{}
+
+	SplitOutput(context.Background(), r, out, sink, "stdout")
+
+	require.Zero(t, r.Len(), "the output must be read to its end")
+	// Not require.Equal: a failure would print the long lines.
+	require.True(t, out.text.String() == inside+"\n"+oversizedEvent+"\n"+filler+"\n", "oversized lines are forwarded unchanged")
+	require.LessOrEqual(t, out.largest, maxLineSize+1, "an oversized line is never held whole")
+	require.Len(t, sink.Events, 1, "only the line within the limit is an event")
+	require.Equal(t, "next", sink.Events[0].Fields["msg"])
+}
+
+// partsWriter records what it receives and the size of the largest write.
+type partsWriter struct {
+	text    strings.Builder
+	largest int
+}
+
+func (w *partsWriter) Write(p []byte) (int, error) {
+	w.largest = max(w.largest, len(p))
+	return w.text.Write(p)
+}
