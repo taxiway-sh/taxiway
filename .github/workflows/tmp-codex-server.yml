@@ -1,0 +1,38 @@
+# Temporary, never merged: is Codex's background server ended on reset? Real
+# Docker labs. Runs the code of the branch. No secret and no account: the login is
+# made up, and no provider is reached.
+name: Temporary Codex server
+
+on:
+  push:
+    branches: ["tmp/codex-server"]
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Codex ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["0.156.0", "0.160.0", "0.180.0", latest]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Build
+        run: |
+          go build -o "$RUNNER_TEMP/taxiway" ./cmd/taxiway
+          sudo install -m 755 "$RUNNER_TEMP/taxiway" /usr/local/bin/taxiway
+      - name: Script tests, with real processes on Linux
+        run: bash tests/scripts/agents/test_codex_server.sh
+      - name: Check the server in a lab
+        env:
+          TAXIWAY_RUNTIME_DIR: ${{ github.workspace }}
+        run: python3 .github/tmp/codex_server.py "${{ matrix.version }}"
