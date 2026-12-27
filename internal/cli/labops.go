@@ -28,10 +28,10 @@ type statusRow struct {
 }
 
 // printList lists all labs from the state dir, regardless of which driver
-// is active for the session. Discovery uses created_at and the required
-// ref.json sidecar. Runtime state is queried via the driver recorded in ref.json.
-// A lab that cannot be inspected is listed as unknown, and its error is
-// returned once every lab is printed.
+// is active for the session. Discovery uses created_at; a lab whose ref.json is
+// missing or unreadable is listed as unknown. Runtime state is queried via the
+// driver recorded in ref.json. A lab that cannot be inspected is also listed as
+// unknown, and its error is returned once every lab is printed.
 func printList(ctx context.Context, state *RootState, w io.Writer, onlyLabs ...string) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	routes, err := collectLabProxyRoutes(stateDir)
