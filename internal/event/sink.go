@@ -146,13 +146,14 @@ func (c *CollectorSink) Handle(_ context.Context, ev Event) error {
 
 func (c *CollectorSink) Close() error { return nil }
 
-// maxLineSize bounds the memory that one line of a lab's output can take.
+// maxLineSize bounds the memory that one line of a lab's output can take, its
+// newline included.
 const maxLineSize = 1 << 20
 
 // SplitOutput reads from r line by line; lines matching LAB_AGENT_EVENT are
 // parsed and emitted to sink (if non-nil), all other lines are written to out.
-// A line over maxLineSize is written to out in parts, unchanged, and is never an
-// event. Returns when r is closed: stopping before would break the pipe of the
+// A line over maxLineSize is written to out in parts, unchanged apart from its
+// line ending, and is never an event. Returns when r is closed: stopping before would break the pipe of the
 // command that writes to it.
 func SplitOutput(ctx context.Context, r io.Reader, out io.Writer, sink Sink, source string) {
 	if out == nil {

@@ -128,6 +128,35 @@ func TestSplitOutputPassesOversizedLinesInParts(t *testing.T) {
 	require.Equal(t, "next", sink.Events[0].Fields["msg"])
 }
 
+func TestSplitOutputEventSizeLimit(t *testing.T) {
+	eventOfSize := func(size int) string {
+		start, end := `LAB_AGENT_EVENT {"type":"log","msg":"`, `"}`
+		return start + strings.Repeat("x", size-len(start)-len(end)) + end
+	}
+	for name, tc := range map[string]struct {
+		size   int
+		events int
+	}{
+		"largest event":     {maxLineSize - 1, 1},
+		"one byte too long": {maxLineSize, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			line := eventOfSize(tc.size) + "\n"
+			var out strings.Builder
+			sink := &CollectorSink{}
+
+			SplitOutput(context.Background(), strings.NewReader(line), &out, sink, "stdout")
+
+			require.Len(t, sink.Events, tc.events)
+			if tc.events == 0 {
+				require.True(t, out.String() == line, "the line is forwarded as normal output")
+			} else {
+				require.Zero(t, out.Len())
+			}
+		})
+	}
+}
+
 // partsWriter records what it receives and the size of the largest write.
 type partsWriter struct {
 	text    strings.Builder
