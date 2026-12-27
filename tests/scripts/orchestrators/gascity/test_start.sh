@@ -375,12 +375,12 @@ _assert_contains "names the directory" "$out" "--force deletes the Gas City city
 _assert_contains "warns about the tasks of other repositories" "$out" "Tasks of repositories added by hand may be in it and would be lost"
 _assert_contains "names the worktree with work" "$out" "$city/worktrees/demo: uncommitted files: 1, commits not pushed: 0, stashes: 0"
 _assert_contains "says how to confirm" "$out" "taxiway start demo --force --yes"
-_assert_contains "says how to restart without a deletion" "$out" "taxiway up demo --from start --force"
+_assert_contains "says how to restart without a deletion" "$out" "taxiway up demo --from start --force (if the city is suspended, resume it first)"
 mv "$city/city.toml" "$tmp/city.toml"
 set +e
 out="$(run_start_alone TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
 set -e
-_assert_contains "without city.toml, says that any start replaces the directory" "$out" "any start replaces this directory without asking"
+_assert_contains "without city.toml, says that the directory is replaced" "$out" "the start and workspace phases replace this directory without asking"
 _assert_not_contains "without city.toml, does not advise a start" "$out" "--from start"
 mv "$tmp/city.toml" "$city/city.toml"
 out="$(run_start_alone TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
@@ -426,10 +426,10 @@ refuses "without --yes" 1 TAXIWAY_FORCE_CONFIRMED=false
 refuses "with --yes" 1 TAXIWAY_FORCE_CONFIRMED=true
 refuses "dry run" 0 TAXIWAY_FORCE_CONFIRMED=false TAXIWAY_EXECUTION_MODE=plan
 refuses "dry run with --yes" 0 TAXIWAY_FORCE_CONFIRMED=true TAXIWAY_EXECUTION_MODE=plan
-_assert_contains "says how to restart without a deletion" "$out" "taxiway up demo --from start --force"
+_assert_contains "says how to restart without a deletion" "$out" "taxiway up demo --from start --force (if the city is suspended, resume it first)"
 mv "$city/city.toml" "$tmp/city.toml"
 refuses "without city.toml" 1 TAXIWAY_FORCE_CONFIRMED=true
-_assert_contains "without city.toml, says that any start replaces the directory" "$out" "any start replaces this directory without asking"
+_assert_contains "without city.toml, says that the directory is replaced" "$out" "the start and workspace phases replace this directory without asking"
 _assert_not_contains "without city.toml, does not advise a start" "$out" "--from start"
 mv "$tmp/city.toml" "$city/city.toml"
 out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=true TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=unavailable)"

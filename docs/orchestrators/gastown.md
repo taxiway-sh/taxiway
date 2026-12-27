@@ -107,9 +107,10 @@ mail. Without `--yes`, the command lists the Git work it would delete and stops.
 > The new HQ also has no rig, so the command can fail when it starts the crew.
 
 Until this is fixed, prefer a new lab, and use one if the command failed. Before
-you delete the HQ or remove the lab, push your work to a remote outside the lab,
-or fetch it. That includes work pushed only to the lab's repository: the list does
-not show it, because Git counts it as pushed.
+you delete the HQ or remove the lab, push your work to a remote outside the lab.
+The list does not show work that was pushed only to the lab's repository, because
+Git counts it as pushed: see
+[Read what a lab pushed](../reference/concepts.md#read-what-a-lab-pushed).
 
 ## Rig And Crew Name Sanitization
 

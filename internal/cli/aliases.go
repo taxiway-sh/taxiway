@@ -190,7 +190,7 @@ running lab, --dry-run shows the same list. In a Gas City lab made with --repo,
 the command refuses even with --yes, because the repository's tasks could be
 lost. Other orchestrators ignore --force.
 
-To run the start phase again without deleting anything:
+To run the start phase again and keep the HQ or city:
   taxiway up <lab> --from start --force`,
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),

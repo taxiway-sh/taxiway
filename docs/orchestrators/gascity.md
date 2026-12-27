@@ -240,8 +240,8 @@ are in the city, or a new city does not take them back. A plain
 `taxiway start <lab>` keeps a city that has its `city.toml`. Try it first when
 the first `taxiway up` stopped before it added the repository.
 
-Any start replaces a `/lab/work/gc` directory that has no `city.toml`, without
-asking. First save what you need in it.
+The start and workspace phases replace a `/lab/work/gc` directory that has no
+`city.toml`, without asking. First save what you need in it.
 
 `taxiway up --force` keeps the city; `taxiway reset` deletes it along with the
 repository clone.
@@ -254,7 +254,10 @@ Save the tasks and your work, then create a new lab.
 > agent worktrees. Do not run them before you have saved what you need.
 
 1. Push the work of the repository and of the agent worktrees to a remote outside
-   the lab, or fetch it from the lab.
+   the lab. The command does not list it: look in `/lab/work/<repository>`, and in
+   the worktrees that `git worktree list` shows there. Work that was pushed only to
+   the lab's repository is deleted with the lab: see
+   [Read what a lab pushed](../reference/concepts.md#read-what-a-lab-pushed).
 2. Open a shell in the lab with its driver (see [Pause the City](#pause-the-city))
    and export the tasks to readable files. Those of the repository:
 
@@ -283,9 +286,10 @@ Save the tasks and your work, then create a new lab.
    gc bd --city /lab/work/gc export -o ~/city-tasks.jsonl
    ```
 
-   These files leave out messages, agents, templates and memories. Add `--all` to
-   an export to include them, and keep such a file private: memories can hold
-   sensitive context of the agents.
+   These files leave out messages, agents, templates, memories and temporary
+   records, which may include the workflow steps that Gas City attaches to a task.
+   Add `--all` to an export to include them, and keep such a file private: memories
+   can hold sensitive context of the agents.
 3. Copy the files out of the lab, from the host. On Docker:
 
    ```bash
@@ -296,7 +300,16 @@ Save the tasks and your work, then create a new lab.
    docker cp taxiway-<lab>:/home/taxiway/city-tasks.jsonl .
    ```
 
-   On Lima, use `limactl copy`.
+   On Lima, where these paths start in the home directory of the lab user:
+
+   ```bash
+   limactl copy taxiway-<lab>:repository-tasks.jsonl .
+   ```
+
+   ```bash
+   limactl copy taxiway-<lab>:city-tasks.jsonl .
+   ```
+
 4. Check that the files hold your tasks, then create a new lab. It starts without
    them: Taxiway does not put them back.
 

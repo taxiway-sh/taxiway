@@ -25,12 +25,13 @@ readonly _TAXIWAY_COMMAND_FORCE="${TAXIWAY_FORCE:-false}"
 readonly _TAXIWAY_COMMAND_FORCE_CONFIRMED="${TAXIWAY_FORCE_CONFIRMED:-false}"
 FORCE="$_TAXIWAY_COMMAND_FORCE"
 
-# gascity_ensure_city replaces a directory without city.toml on any start.
+# gascity_ensure_city replaces a directory without city.toml, in the start and
+# workspace phases.
 restart_advice() {
     if [[ -f "$GASCITY_CITY_DIR/city.toml" ]]; then
-        printf 'To restart without deleting it: taxiway up %s --from start --force' "${TAXIWAY_LAB:-<lab>}"
+        printf 'To restart without deleting it: taxiway up %s --from start --force (if the city is suspended, resume it first)' "${TAXIWAY_LAB:-<lab>}"
     else
-        printf 'It has no city.toml, so any start replaces this directory without asking: first save what you need in it.'
+        printf 'It has no city.toml, so the start and workspace phases replace this directory without asking: first save what you need in it.'
     fi
 }
 

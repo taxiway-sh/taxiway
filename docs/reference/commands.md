@@ -37,7 +37,7 @@ Taxiway cannot tell what is pushed. Add `--yes` to delete it. While the
 lab is running, `--dry-run` shows the same list.
 
 In a Gas City lab made with `--repo`, the command refuses even with `--yes`,
-because the tasks of the repository could be lost: see
+because the tasks of the repository could be lost, and lists nothing: see
 [Recreate the City](../orchestrators/gascity.md#recreate-the-city).
 
 ## Labs

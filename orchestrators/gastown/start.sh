@@ -36,12 +36,16 @@ GASTOWN_LITELLM_AGENT="claude-code-litellm"
 GASTOWN_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
 TAXIWAY_LITELLM_BASE_URL="${TAXIWAY_LITELLM_BASE_URL:-http://${TAXIWAY_LAB:-lab}.litellm.internal:4000}"
 
-PUSHED_WORK_NOTICE="Work that was pushed only to the lab's repository is replaced when the workspace phase adds the repository again: fetch it first."
+PUSHED_WORK_NOTICE="The workspace phase drops work that was pushed only to the lab's repository. Read it before that phase runs again: https://github.com/taxiway-sh/taxiway/blob/main/docs/reference/concepts.md#read-what-a-lab-pushed"
+SERVICES_NOTICE="Known defect: the services of this HQ are not stopped first, so creating the new one may fail once this one is deleted. A new lab is safer: https://github.com/taxiway-sh/taxiway/blob/main/docs/orchestrators/gastown.md#recreate-the-hq"
 
 confirm_reinitialize() {
-    if [[ -n "${TAXIWAY_RIG_NAME:-}" && -d "$HQ_DIR" && -n "$(ls -A "$HQ_DIR")" ]]; then
-        # Git counts this work as pushed, so the list of lost work leaves it out.
-        printf '\n%s\n' "$PUSHED_WORK_NOTICE"
+    if [[ -d "$HQ_DIR" && -n "$(ls -A "$HQ_DIR")" ]]; then
+        printf '\n%s\n' "$SERVICES_NOTICE"
+        if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
+            # Git counts this work as pushed, so the list of lost work leaves it out.
+            printf '\n%s\n' "$PUSHED_WORK_NOTICE"
+        fi
     fi
     taxiway_confirm_reinitialize "Gas Town HQ" "$HQ_DIR" \
         "every rig with its clones, crews and worktrees, and all tasks and mail"
@@ -62,6 +66,7 @@ if taxiway_is_plan; then
             fi
         else
             taxiway_plan_detail "an existing HQ is deleted only with --yes"
+            taxiway_plan_detail "$SERVICES_NOTICE"
             [[ -z "${TAXIWAY_RIG_NAME:-}" ]] || taxiway_plan_detail "$PUSHED_WORK_NOTICE"
         fi
     fi
