@@ -1232,6 +1232,7 @@ func TestObservabilityStartupWarnsAboutUntracedGateways(t *testing.T) {
 			writeFakeDocker(t, fmt.Sprintf(`#!/bin/sh
 printf '%%s\n' "$*" >> %q
 if [ "$1" = "version" ]; then exit 0; fi
+if [ "$1" = "info" ]; then echo 1073741824; exit 0; fi
 if [ "$1" = "port" ]; then echo '127.0.0.1:%s'; exit 0; fi
 if [ "$1" = "compose" ]; then exit 0; fi
 if [ "$1" = "inspect" ] && [ "$2" = "--format" ]; then exit 1; fi
@@ -1285,6 +1286,7 @@ exit 0
 				assert.Equal(t, before, string(after))
 			}
 			assert.Contains(t, stdout.String(), "✓ Proxy started")
+			assert.Equal(t, 1, strings.Count(stdout.String(), "Warning: Docker has 1.0 GiB of memory"))
 			assert.Empty(t, stderr.String())
 			caddy, err := os.ReadFile(proxyConfigStatePath(proxyDir))
 			require.NoError(t, err)

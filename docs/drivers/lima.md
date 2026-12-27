@@ -7,6 +7,8 @@ local driver when `limactl` is available.
 
 - `limactl` on `PATH`.
 - A host that can run Lima instances.
+- Docker, with enough memory for the shared services; see
+  [Memory for Docker](../reference/installation.md#memory-for-docker).
 
 Taxiway auto-selects Lima before Docker when both are available.
 
