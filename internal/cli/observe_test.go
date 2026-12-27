@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2321,6 +2322,9 @@ exit 1
 }
 
 func TestObserveStatusReportsLangfuseProxyURLWhenRunning(t *testing.T) {
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	port := server.Listener.Addr().(*net.TCPAddr).Port
 	tmp := t.TempDir()
 	observabilityDir := filepath.Join(tmp, ".observability")
 	proxyDir := filepath.Join(tmp, ".proxy")
@@ -2339,7 +2343,7 @@ exit 1
 	require.NoError(t, os.WriteFile(filepath.Join(observabilityDir, ".env"), []byte("LANGFUSE_INIT_USER_PASSWORD=test\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(observabilityDir, "runtime.json"), []byte(`{"initialized":true}`+"\n"), 0o600))
 	require.NoError(t, os.MkdirAll(proxyDir, 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(proxyDir, "runtime.json"), []byte(`{"port":55124}`+"\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(proxyDir, "runtime.json"), []byte(fmt.Sprintf(`{"port":%d}`+"\n", port)), 0o600))
 
 	root, _, stdout, stderr := buildObserveTestRoot(t, tmp)
 	root.SetArgs([]string{"status"})
@@ -2349,11 +2353,89 @@ exit 1
 	require.NoError(t, err)
 	out := stdout.String()
 	assert.Contains(t, out, "Langfuse stack:")
-	assert.Contains(t, out, "Status: running")
-	assert.Contains(t, out, "URL: http://langfuse.localhost:55124")
+	assert.Contains(t, out, fmt.Sprintf("Proxy:\n  Status: running\n  Container: taxiway-dev-a1b2c3d4-proxy\n  URL: http://localhost:%d\n\n", port))
+	assert.Contains(t, out, "Langfuse stack:\n  Status: running")
+	assert.Contains(t, out, fmt.Sprintf("URL: http://langfuse.localhost:%d", port))
 	assert.NotContains(t, out, "http://localhost:3000")
-	assert.NotContains(t, out, "http://localhost:55123")
 	assert.Empty(t, stderr.String())
+}
+
+// silentPort returns a local port that accepts connections and never answers.
+func silentPort(t *testing.T) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = listener.Close() })
+	return listener.Addr().(*net.TCPAddr).Port
+}
+
+func TestStatusReportsProxyThatRunsWithoutAnswering(t *testing.T) {
+	tmp := t.TempDir()
+	proxyDir := filepath.Join(tmp, ".proxy")
+	t.Setenv("TAXIWAY_CONTEXT", "dev")
+	t.Setenv("TAXIWAY_CONTEXT_ID", "a1b2c3d4")
+	t.Setenv("TAXIWAY_OBSERVABILITY_DIR", filepath.Join(tmp, ".observability"))
+	t.Setenv("TAXIWAY_PROXY_DIR", proxyDir)
+	writeFakeDocker(t, `#!/bin/sh
+if [ "$1" = "version" ]; then exit 0; fi
+if [ "$1" = "inspect" ]; then echo running; exit 0; fi
+if [ "$1" = "ps" ]; then exit 0; fi
+exit 1
+`)
+	port := silentPort(t)
+	require.NoError(t, os.MkdirAll(proxyDir, 0o700))
+	require.NoError(t, os.WriteFile(proxyRuntimeStatePath(proxyDir), []byte(fmt.Sprintf(`{"port":%d}`+"\n", port)), 0o600))
+
+	root, _, stdout, stderr := buildObserveTestRoot(t, tmp)
+	root.SetArgs([]string{"status"})
+
+	err := root.Execute()
+
+	require.NoError(t, err, "the exit code does not change")
+	out := stdout.String()
+	assert.Contains(t, out, "Proxy:\n  Status: not responding\n")
+	assert.Contains(t, out, fmt.Sprintf("  URL: http://localhost:%d\n", port))
+	assert.Contains(t, out, fmt.Sprintf("gave no answer on 127.0.0.1:%d within 2 seconds; run `taxiway status` again and, if it persists, `docker restart taxiway-dev-a1b2c3d4-proxy`, which cuts the model responses in progress in every lab", port))
+	assert.Contains(t, out, "Labs:", "the rest of the status is still shown")
+	assert.Empty(t, stderr.String())
+}
+
+func TestProxyAnswers(t *testing.T) {
+	t.Run("any status code is an answer", func(t *testing.T) {
+		server := httptest.NewServer(http.NotFoundHandler())
+		defer server.Close()
+		assert.True(t, proxyAnswers(server.Listener.Addr().(*net.TCPAddr).Port, 10*time.Second))
+	})
+	t.Run("a redirect to a dead address is an answer", func(t *testing.T) {
+		dead := httptest.NewServer(http.NotFoundHandler())
+		dead.Close()
+		server := httptest.NewServer(http.RedirectHandler(dead.URL, http.StatusFound))
+		defer server.Close()
+		assert.True(t, proxyAnswers(server.Listener.Addr().(*net.TCPAddr).Port, 2*time.Second))
+	})
+	t.Run("a connection without an answer is not", func(t *testing.T) {
+		start := time.Now()
+		assert.False(t, proxyAnswers(silentPort(t), 300*time.Millisecond))
+		assert.Less(t, time.Since(start), 5*time.Second)
+	})
+	t.Run("a first connection closed without an answer is tried again", func(t *testing.T) {
+		var calls atomic.Int32
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			if calls.Add(1) == 1 {
+				panic(http.ErrAbortHandler)
+			}
+		}))
+		defer server.Close()
+		assert.True(t, proxyAnswers(server.Listener.Addr().(*net.TCPAddr).Port, 10*time.Second))
+		assert.Equal(t, int32(2), calls.Load())
+	})
+	t.Run("connections that are always closed are not an answer", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+			panic(http.ErrAbortHandler)
+		}))
+		defer server.Close()
+		assert.False(t, proxyAnswers(server.Listener.Addr().(*net.TCPAddr).Port, 300*time.Millisecond))
+	})
 }
 
 func TestObserveStatusReportsPartialLangfuseRuntime(t *testing.T) {

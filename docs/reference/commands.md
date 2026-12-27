@@ -55,7 +55,7 @@ or `broken` are shown under their own name instead of `stopped`.
 | `taxiway init` | Initialize the Taxiway runtime, including proxy and observability |
 | `taxiway status` | Show global Taxiway runtime status: labs, proxy, lab gateways, and optional Langfuse |
 | `taxiway access` | Show service URLs and credentials for Langfuse and lab gateways |
-| `taxiway repair` | Restore generated Taxiway runtime state and restart an initialized proxy if needed |
+| `taxiway repair` | Restore generated Taxiway runtime state; start an initialized proxy that is missing or stopped, or reload the configuration of one that runs |
 | `taxiway destroy` | Destroy labs, gateways, observability, proxy, volumes, and generated runtime state |
 | `taxiway credentials codex` | Prepare host Codex auth for LiteLLM gateways |
 | `taxiway observe up` | Start optional local Langfuse trace storage |

@@ -482,7 +482,6 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		}
 		before := generation()
 		output := runE2ECommand(t, root, tb, "init")
-		runE2ECommand(t, root, tb, "status")
 		runE2EAssert(t, "assert:untraced-gateway-warning", func(t *testing.T) {
 			require.Contains(t, output, fmt.Sprintf("lab %q gateway is not configured to send Langfuse traces", lab))
 			require.Contains(t, output, "taxiway --state-dir "+shellQuote(state.Flags.StateDir)+" gateway -- '"+lab+"'")
@@ -496,6 +495,13 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			values, err := readLabGatewayEnv(stateDir, ref)
 			require.NoError(t, err)
 			require.Empty(t, values[labLangfuseProjectPublicKeyEnv], "startup must not silently reconcile the gateway")
+		})
+	})
+
+	runE2EStep(t, e2eCommandStepAt("after-init", "status"), func(t *testing.T) {
+		output := runE2ECommand(t, root, tb, "status")
+		runE2EAssert(t, "assert:proxy-answers", func(t *testing.T) {
+			require.Contains(t, output, "Proxy:\n  Status: running\n")
 		})
 	})
 
