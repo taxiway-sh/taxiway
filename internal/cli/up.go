@@ -1099,7 +1099,7 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 func newDownCmd(state *RootState) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "down <lab>",
-		Short:             "Stop a lab (preserves its state)",
+		Short:             "Stop a lab and its gateway (preserves their state)",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, args []string) error {

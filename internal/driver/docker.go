@@ -319,6 +319,7 @@ func (d *DockerDriver) Start(ctx context.Context, id string) error {
 	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
 		return inspectionError("docker: check guest setup in "+id, err)
 	}
+	fmt.Fprintf(os.Stderr, "Finishing the interrupted setup of %s; waiting up to 2 minutes for a package installation that still runs\n", id)
 	if out, err := exec.Command("docker", "exec", id, "sh", "-c", dockerResumePackagesCmd).CombinedOutput(); err != nil { //nolint:gosec
 		return fmt.Errorf("docker: resume package setup in %s: %w\n%s", id, err, out)
 	}

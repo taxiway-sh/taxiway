@@ -449,8 +449,76 @@ exit 1
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.ErrorContains(t, err, "timeout 3s")
 	require.ErrorContains(t, err, "Lima boot scripts have not finished")
+	require.ErrorContains(t, err, "wait again with: taxiway up demo")
+	require.ErrorContains(t, err, "TAXIWAY_LIMA_START_TIMEOUT")
 	require.ErrorContains(t, err, "taxiway down demo, then taxiway up demo")
 	require.ErrorContains(t, err, "taxiway rm demo --yes")
+}
+
+func TestLimaStartKeepsTheCauseOfAnSSHFailureThatNeverClears(t *testing.T) {
+	installFakeLimactl(t, `#!/bin/sh
+[ "$1" = shell ] || exit 0
+printf 'lab@127.0.0.1: Permission denied (publickey).\n' >&2
+exit 255
+`)
+	t.Setenv("TAXIWAY_LIMA_START_TIMEOUT", "3s")
+	sink, err := os.CreateTemp(t.TempDir(), "progress")
+	require.NoError(t, err)
+	previous := os.Stderr
+	os.Stderr = sink
+	t.Cleanup(func() { os.Stderr = previous; _ = sink.Close() })
+
+	err = NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
+
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "SSH does not answer yet")
+	require.ErrorContains(t, err, "Permission denied (publickey)")
+	progress, err := os.ReadFile(sink.Name())
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(string(progress), "Permission denied (publickey)"), "said once, at the first try")
+}
+
+func TestLimaStartStopsWaitingWhenCancelled(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" = shell ] || exit 0
+exit 255
+`)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	done := make(chan error, 1)
+	go func() { done <- NewLimaDriver(t.TempDir()).Start(ctx, "taxiway-demo") }()
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(logPath)
+		return err == nil && strings.Count(string(data), "shell ") >= 2
+	}, 10*time.Second, 10*time.Millisecond, "the guest is being tried again")
+	cancel()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("a cancelled start must stop waiting")
+	}
+}
+
+func TestLimaStartStopsWaitingWhenTheVMStops(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" = shell ] || exit 0
+if [ ! -f "$TAXIWAY_TEST_BOOT/tried" ]; then
+  : > "$TAXIWAY_TEST_BOOT/tried"
+  exit 255
+fi
+printf 'instance "taxiway-demo" is stopped\n' >&2
+exit 1
+`)
+	t.Setenv("TAXIWAY_TEST_BOOT", t.TempDir())
+
+	err := NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo")
+
+	require.ErrorContains(t, err, "is stopped")
+	require.NotErrorIs(t, err, context.DeadlineExceeded)
+	require.Len(t, readCommandLog(t, logPath), 3)
 }
 
 func TestLimaStartDoesNotRetryAnotherGuestFailure(t *testing.T) {

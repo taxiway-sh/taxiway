@@ -152,7 +152,8 @@ func (l *LimaDriver) startInstance(ctx context.Context, id string, args ...strin
 // a VM that it starts, but returns at once for one that is already running, and
 // an interrupted start leaves a VM that is still booting.
 func (l *LimaDriver) waitForGuest(ctx context.Context, id string, timeout time.Duration) error {
-	stage, reported := limaSSHPending, ""
+	stage, lastFailure := limaSSHPending, "none"
+	reported := map[string]bool{}
 	for {
 		err := l.prepareInternalDirs(ctx, id)
 		if err == nil {
@@ -163,10 +164,15 @@ func (l *LimaDriver) waitForGuest(ctx context.Context, id string, timeout time.D
 			if pending == "" {
 				return err
 			}
-			stage = pending
-			if stage != reported {
-				fmt.Fprintf(os.Stderr, "%s in %s; waiting (timeout %s)\n", stage, id, timeout)
-				reported = stage
+			stage, lastFailure = pending, limaLastLine(err)
+			// ssh gives the cause: some, such as a refused key, never clear.
+			line := stage + " in " + id + "; waiting (timeout " + timeout.String() + ")"
+			if lastFailure != stage {
+				line += ": " + lastFailure
+			}
+			if !reported[line] {
+				fmt.Fprintln(os.Stderr, line)
+				reported[line] = true
 			}
 			select {
 			case <-ctx.Done():
@@ -178,7 +184,12 @@ func (l *LimaDriver) waitForGuest(ctx context.Context, id string, timeout time.D
 			return fmt.Errorf("lima: wait for %s: %w", id, ctx.Err())
 		}
 		lab := config.LabDirOf(id)
-		return fmt.Errorf("lima: %s is running but not ready (timeout %s): %s: %w\nThe VM is kept. Restart it with: taxiway down %s, then taxiway up %s\nOr remove the lab with: taxiway rm %s --yes", id, timeout, stage, ctx.Err(), lab, lab, lab)
+		return fmt.Errorf(`lima: %s is running but not ready (timeout %s): %s: %w
+Last failure: %s
+The VM is kept. If it is only slow, wait again with: taxiway up %s
+TAXIWAY_LIMA_START_TIMEOUT sets a longer limit.
+Otherwise restart it with: taxiway down %s, then taxiway up %s
+Or remove the lab with: taxiway rm %s --yes`, id, timeout, stage, ctx.Err(), lastFailure, lab, lab, lab, lab)
 	}
 }
 
@@ -198,6 +209,14 @@ func limaBootStage(err error) string {
 		return limaBootPending
 	}
 	return ""
+}
+
+// limaLastLine returns the end of a failure, where ssh and the guest command
+// give its cause, within 512 bytes.
+func limaLastLine(err error) string {
+	text := strings.TrimSpace(err.Error())
+	text = strings.TrimSpace(text[strings.LastIndexByte(text, '\n')+1:])
+	return text[max(0, len(text)-512):]
 }
 
 // Retain bounded failure context while forwarding native progress immediately.
