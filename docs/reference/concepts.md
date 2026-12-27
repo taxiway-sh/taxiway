@@ -38,8 +38,9 @@ Taxiway can create labs with either Lima or Docker.
 | `lima` | Lima-backed local labs on macOS and Linux |
 | `docker` | Container-backed local labs and Docker-backed end-to-end coverage |
 
-By default, Taxiway auto-selects a driver. Use `--driver <name>` to force one.
-See [Drivers](../README.md#drivers) for backend-specific behavior.
+By default, Taxiway auto-selects a driver. Use `--driver <name>` to choose the
+driver of a new lab; see [Configuration](configuration.md#drivers) for existing
+labs. See [Drivers](../README.md#drivers) for backend-specific behavior.
 
 The gateway is a separate host service. It uses Docker for the shared Caddy
 proxy and per-lab LiteLLM sidecars regardless of the selected lab driver. Lab
