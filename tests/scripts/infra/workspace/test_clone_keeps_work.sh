@@ -113,6 +113,13 @@ _make_unstaged() { git checkout -q -b mine && echo mine >>file; }
 _make_staged() { git checkout -q -b mine && echo mine >>file && git add file; }
 _make_detached_commit() { git checkout -q v1 && echo mine >mine.txt && git add . && git commit -qm mine; }
 _make_own_branch_commit() { git checkout -q -b mine && echo mine >mine.txt && git add . && git commit -qm mine; }
+# What Gas City 1.5.0 and Beads 1.3.1 leave in the clone of a lab.
+_make_tool_files() {
+    git checkout -q v1
+    mkdir .beads && echo a >.beads/config.yaml && echo .dolt/ >>.gitignore
+    git add . && git commit -qm "bd init: initialize beads issue tracking"
+    echo b >.beads/config.yaml && echo '.beads/*' >>.gitignore
+}
 _make_deleted_pushed_branch() {
     _make_detached_commit
     git push -q origin HEAD:refs/heads/pushed
@@ -137,6 +144,7 @@ while IFS='|' read -r case saved given reason; do
     _check "a given ref changes nothing" "$(_state 2>&1 || true)" "$before"
     _check "the phase fails" "$STATUS" 1
     _check_says "an error says why" "$REPO was left as it is, not moved to $given: $reason"
+    _check_says "the advice is another lab" "To work on $given, use another lab: taxiway up <new-lab>"
 done <<'CASES'
 merge|main|release|a merge is not finished in it
 rebase|main|release|a rebase is not finished in it
@@ -146,6 +154,7 @@ bisect|main|release|a bisect is not finished in it
 unstaged|main|release|it has changes that are not committed
 staged|main|release|it has changes that are not committed
 detached_commit|v1|release|it has commits that are not on origin
+tool_files|v1|release|it has changes that are not committed
 own_branch_commit|main|release|it has commits that are not on origin
 deleted_pushed_branch|v1|release|it has commits that are not on origin
 untracked_in_the_way|release|release|Git refused, as said above
@@ -216,13 +225,17 @@ done
 echo ""
 echo "=== remotes ==="
 _clone
-git remote add other "$tmp_dir/missing"
-_run ""
-_check "another remote that does not answer is not asked" "$STATUS" 0
+git remote add missing "$tmp_dir/missing"
+git init -q "$tmp_dir/other" && git -C "$tmp_dir/other" commit -q --allow-empty -m other
+git remote add other "$tmp_dir/other"
+_run release
+_check "another remote that does not answer does not stop the phase" "$STATUS $(git symbolic-ref --short HEAD)" "0 release"
+_check_says "a line says so" "WARN: a remote of $REPO other than origin could not be fetched"
+_check "the remotes that answer are refreshed" "$(git rev-parse other/main)" "$(git -C "$tmp_dir/other" rev-parse main)"
 git remote remove origin
 _run main
 _check "a clone without origin is not an error" "$STATUS" 0
-_check_says "says that origin is missing" "has no remote named origin; nothing was fetched"
+_check_says "says that origin is missing" "has no remote named origin; it cannot be updated from its source"
 _clone
 mv "$ORIGIN" "$ORIGIN.away"
 _run main
