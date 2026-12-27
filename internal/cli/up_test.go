@@ -1146,7 +1146,8 @@ func TestUp_FromStartReusesExistingTypeWhenTypeOmitted(t *testing.T) {
 	_, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "codex", "--from", "start", "--force")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "requested \"codex\"")
-	require.Contains(t, stderr.String(), "Omit --type to re-use the existing lab")
+	require.Contains(t, stderr.String(), "   Omit --type to re-use the existing lab, or create another lab: taxiway up <new-lab> --type <type>\n"+
+		"   `taxiway rm gastown` would delete this lab, with its work, pushes, tasks, recordings and traces.\n")
 }
 
 func TestUp_FromStartFailsBeforeDriverWhenCreateMissing(t *testing.T) {
@@ -2384,32 +2385,33 @@ func TestUp_GastownWorkspaceEnv_HyphenatedNames(t *testing.T) {
 	_, _ = stdout, stderr
 }
 
-// TestUp_RepoSwitchRefused: changing --repo on an existing lab is refused.
-func TestUp_RepoSwitchRefused(t *testing.T) {
-	root, state, _, stdout, stderr := buildWorkspaceTestRoot(t)
-	id := idName("claude-code")
+// A lab keeps its repository, and the refusal does not offer to delete the lab.
+func TestAnotherRepositoryIsRefused(t *testing.T) {
+	for _, command := range []string{"up", "workspace"} {
+		t.Run(command, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildWorkspaceTestRoot(t)
+			id := idName("claude-code")
+			before := config.LabRef{
+				Lab: "claude-code", Orch: "claude-code", Driver: "mock",
+				Workspace: &config.Workspace{Repo: "https://github.com/org/repo1"},
+			}
+			require.NoError(t, state.Driver.Create(testCtx(t), id, driver.CreateOptions{}))
+			require.NoError(t, state.Driver.WriteLabRef(testCtx(t), id, before))
 
-	// First run: set a repo
-	_, _, err := execUpRoot(t, root, stdout, stderr,
-		"up", "claude-code", "--type", "claude-code",
-		"--repo", "https://github.com/org/repo1",
-	)
-	require.NoError(t, err)
+			_, _, err := execUpRoot(t, root, stdout, stderr,
+				command, "claude-code", "--repo", "https://github.com/org/repo2")
 
-	// Verify sidecar has the first repo
-	ref, ok, err := state.Driver.ReadLabRef(testCtx(t), id)
-	require.NoError(t, err)
-	require.True(t, ok)
-	require.NotNil(t, ref.Workspace)
-	require.Equal(t, "https://github.com/org/repo1", ref.Workspace.Repo)
-
-	// Second run: try to switch to a different repo — must fail
-	_, _, err = execUpRoot(t, root, stdout, stderr,
-		"up", "claude-code", "--type", "claude-code",
-		"--repo", "https://github.com/org/repo2",
-	)
-	require.Error(t, err, "switching --repo should be refused")
-	require.Contains(t, err.Error(), "refusing to switch")
+			require.EqualError(t, err, `refusing to switch workspace repo for lab "claude-code": `+
+				`existing="https://github.com/org/repo1" requested="https://github.com/org/repo2"`+"\n"+
+				"  To work on another repository, create another lab: taxiway up <new-lab> --type <type> --repo https://github.com/org/repo2\n"+
+				"  `taxiway rm claude-code` would delete this lab, with its work, pushes, tasks, recordings and traces.")
+			require.Empty(t, mock.ExecLog)
+			after, ok, err := state.Driver.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, before.Workspace, after.Workspace)
+		})
+	}
 }
 
 func TestUp_ExistingLabDryRunLeavesRefUnchanged(t *testing.T) {

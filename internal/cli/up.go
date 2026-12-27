@@ -38,6 +38,14 @@ func validateRepoURL(url string) error {
 	return nil
 }
 
+// anotherRepositoryAdvice ends the refusal of another repository; it takes the
+// requested URL and the lab's name.
+const anotherRepositoryAdvice = "  To work on another repository, create another lab: taxiway up <new-lab> --type <type> --repo %s\n" +
+	"  " + labDeletionWarning
+
+// labDeletionWarning takes the lab's name.
+const labDeletionWarning = "`taxiway rm %s` would delete this lab, with its work, pushes, tasks, recordings and traces."
+
 // sanitizeIdentifier replaces every byte outside [A-Za-z0-9_] with '_'.
 // Gas Town forbids hyphens, dots, spaces and path separators in rig/crew names.
 // The substitution is byte-wise and idempotent; consecutive underscores are NOT collapsed.
@@ -171,7 +179,9 @@ Use --from <phase> to resume from a specific phase.`,
 					ref.Orch = existing.Orch
 				} else if existing.Orch != "" && existing.Orch != ref.Orch {
 					fmt.Fprintf(cmd.ErrOrStderr(),
-						"⚠  Lab %q already exists with --type=%s\n   Omit --type to re-use the existing lab, or run: taxiway rm %s first.\n",
+						"⚠  Lab %q already exists with --type=%s\n"+
+							"   Omit --type to re-use the existing lab, or create another lab: taxiway up <new-lab> --type <type>\n"+
+							"   "+labDeletionWarning+"\n",
 						ref.Lab, existing.Orch, ref.Lab,
 					)
 					return fmt.Errorf(
@@ -184,8 +194,8 @@ Use --from <phase> to resume from a specific phase.`,
 				if existing.Workspace != nil && repo != "" && existing.Workspace.Repo != repo {
 					return fmt.Errorf(
 						"refusing to switch workspace repo for lab %q: existing=%q requested=%q\n"+
-							"  To change repos, run: taxiway rm %s && taxiway up %s --repo %s",
-						ref.Lab, existing.Workspace.Repo, repo, ref.Lab, ref.Lab, repo,
+							anotherRepositoryAdvice,
+						ref.Lab, existing.Workspace.Repo, repo, repo, ref.Lab,
 					)
 				}
 
