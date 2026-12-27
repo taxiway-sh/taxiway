@@ -91,16 +91,24 @@ _assert "with a second request" calls "$daemon_stop"$'\n'"$daemon_stop"
 _assert "and says so" says "A task is still running"
 _assert "the hook fails when the server cannot be stopped" refused stop_hook env FAKE_STOP_STATUS=1
 _assert "with the reason" says "ERROR: could not stop the Codex background server"
-_assert "and the way out" says "taxiway down"
+_assert "and the way out" says "taxiway down <lab>; taxiway up <lab>"
+_assert "a failure of a named lab" refused stop_hook env TAXIWAY_LAB=my-lab FAKE_STOP_STATUS=1
+_assert "names it in the way out" says "taxiway down my-lab; taxiway up my-lab"
+sleep 0 &
+gone=$!
+wait "$gone"
+echo "{\"pid\": $gone}" > "$state/daemon.pid"
+_assert "the hook accepts the record of a server that is gone" stop_hook env FAKE_STOP_STATUS=1
+_assert "and asks nothing of Codex" calls ""
 
 if [[ -r /proc/sys/kernel/random/boot_id ]]; then
-    # record <tick offset>: starts a process and records it as Codex records its updater
+    # record <tick offset> [file]: starts a process and records it as Codex does
     record() {
         setsid sleep 300 &
         updater=$!
         processes+=("$updater")
         until [[ "$(ps -o comm= -p "$updater")" == sleep ]]; do sleep 0.1; done
-        python3 - "$updater" "$1" > "$state/daemon-updater.pid" <<'PY'
+        python3 - "$updater" "$1" > "$state/${2:-daemon-updater.pid}" <<'PY'
 import json, sys
 pid = int(sys.argv[1])
 ticks = int(open(f"/proc/{pid}/stat").read().rpartition(")")[2].split()[19])
@@ -118,6 +126,13 @@ PY
     echo "{\"pid\": $updater, \"processStartTime\": \"\"}" > "$state/daemon-updater.pid"
     _assert "the hook fails when nothing identifies the updater" refused stop_hook env
     _assert "and leaves that process" runs
+    rm "$state/"*.pid
+    record 0 daemon.pid
+    _assert "the hook stops a recorded server that runs" stop_hook env
+    _assert "through Codex" calls "$daemon_stop"
+    record 1 daemon.pid
+    _assert "the hook accepts a server's number that another process has" stop_hook env FAKE_STOP_STATUS=1
+    _assert "and asks nothing of Codex then" calls ""
 else
     echo "  SKIP: the updater is identified through /proc, which this host does not have"
 fi
@@ -150,6 +165,17 @@ policy 2.0.0
 policy latest
 _assert "clearing a pin keeps updates that the user turned off" setting False
 
+echo '{"updater": null}' > "$state/settings.json"
+_assert "a pin accepts empty updater settings" policy 2.0.0
+_assert "and turns the updater off" setting False
+policy latest
+for invalid in '{' '[]' '{"updater": 1}'; do
+    echo "$invalid" > "$state/settings.json"
+    _assert "a pin refuses the settings $invalid" refused policy 2.0.0
+    _assert "with the file to correct" says "^ERROR: could not read the Codex settings"
+    _assert "without a pin they are left to Codex" policy latest
+done
+
 fresh_home
 mkdir -p "$copy"
 printf '#!/bin/sh\necho "codex-cli 1.0.0"\n' > "$copy/codex"
@@ -165,6 +191,14 @@ FAKE_UPDATE_HELP="" policy 2.0.0
 _assert "it leaves the copy when this Codex cannot replace it" calls ""
 policy latest
 _assert "without a pin the server keeps its release" calls ""
+_assert "nothing is said of a copy that follows the releases" refused says "daemon update"
+policy 2.0.0
+mv "$home/.codex/packages/app-server-daemon/current" "$home/.codex/packages/app-server-daemon/local-1"
+ln -s local-1 "$home/.codex/packages/app-server-daemon/current"
+policy latest
+_assert "after a pin that moved the copy, it says how to update it again" says "codex app-server daemon update"
+policy latest
+_assert "once" refused says "daemon update"
 sed -i.bak 's/1\.0\.0/2.0.0/' "$copy/codex"
 policy 2.0.0
 _assert "a server at the pinned release is left alone" calls ""

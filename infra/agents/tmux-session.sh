@@ -38,5 +38,6 @@ agent_stop_tmux_session() {
     # shellcheck disable=SC2086
     printf 'ERROR: processes of the session %s did not stop: %s\n' "$session" \
         "$(_agent_session_processes $panes | tr '\n' ' ')" >&2
+    taxiway_restart_lab_hint
     return 1
 }

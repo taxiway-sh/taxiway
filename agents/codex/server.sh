@@ -9,11 +9,15 @@
 
 _codex_server_state() { printf '%s/app-server-daemon' "${CODEX_HOME:-$HOME/.codex}"; }
 
-# _codex_stop_server_updater ends the updater, which `codex app-server daemon stop`
-# leaves running. Codex records the process with its start time: only a process that
-# still matches the record is signaled, with its group as Codex does.
-_codex_stop_server_updater() {
-    python3 - "$(_codex_server_state)" <<'PY'
+# _codex_server_processes <stop-updater|server-may-run> reads the records that Codex keeps
+# of the two processes, with their start time: a process that has only the same number is
+# not theirs.
+#   stop-updater    ends the updater, which `codex app-server daemon stop` leaves running,
+#                   with its group as Codex does; it signals nothing that has no identity
+#   server-may-run  succeeds unless the recorded server is gone; what cannot be told is
+#                   left to Codex, which makes its own checks
+_codex_server_processes() {
+    python3 - "$(_codex_server_state)" "$1" <<'PY'
 import json
 import os
 import signal
@@ -24,6 +28,9 @@ from pathlib import Path
 
 def is_running(pid, identity):
     try:
+        os.kill(pid, 0)
+        if identity is None:
+            return True
         stat = Path(f"/proc/{pid}/stat").read_text()
     except (FileNotFoundError, ProcessLookupError):
         return False
@@ -36,10 +43,10 @@ def is_running(pid, identity):
 def stop(path):
     record = json.loads(path.read_text())
     pid, identity = record["pid"], record.get("processIdentity")
-    if identity is None and Path(f"/proc/{pid}").exists():
-        raise RuntimeError(f"nothing proves that process {pid} is the updater")
     if not is_running(pid, identity):
         return
+    if identity is None:
+        raise RuntimeError(f"nothing proves that process {pid} is the updater")
     if os.getpgid(pid) != pid:
         raise RuntimeError(f"process {pid} does not lead its group")
     for signum in (signal.SIGTERM, signal.SIGKILL):
@@ -51,8 +58,20 @@ def stop(path):
     raise RuntimeError(f"process {pid} is still running")
 
 
-for name in ("daemon-updater.pid", "app-server-updater.pid"):
-    path = Path(sys.argv[1], name)
+def may_run(path):
+    try:
+        record = json.loads(path.read_text())
+        return is_running(record["pid"], record.get("processIdentity"))
+    except FileNotFoundError:
+        return False
+    except Exception:
+        return True
+
+
+state = Path(sys.argv[1])
+if sys.argv[2] == "server-may-run":
+    sys.exit(not any(may_run(state / name) for name in ("daemon.pid", "app-server.pid")))
+for path in (state / "daemon-updater.pid", state / "app-server-updater.pid"):
     if not path.exists():
         continue
     try:
@@ -62,11 +81,6 @@ for name in ("daemon-updater.pid", "app-server-updater.pid"):
 PY
 }
 
-_codex_server_way_out() {
-    printf '  Stop the lab and start it again, then retry: taxiway down %s; taxiway up %s\n' \
-        "${TAXIWAY_LAB:-<lab>}" "${TAXIWAY_LAB:-<lab>}" >&2
-}
-
 # codex_stop_server ends the updater, then the server. It fails if one remains: it would
 # go on in a directory that reset deletes.
 codex_stop_server() {
@@ -74,7 +88,8 @@ codex_stop_server() {
     local state status=0
     state="$(_codex_server_state)"
     [[ -n "$(compgen -G "$state/*.pid")" ]] || return 0
-    _codex_stop_server_updater || { _codex_server_way_out; return 1; }
+    _codex_server_processes stop-updater || { taxiway_restart_lab_hint; return 1; }
+    _codex_server_processes server-may-run || return 0
     printf 'Stopping the Codex background server; a running task has 10 seconds to end\n'
     timeout 10 codex app-server daemon stop >/dev/null || status=$?
     if ((status == 124)); then
@@ -85,7 +100,7 @@ codex_stop_server() {
     fi
     ((status == 0)) || {
         printf 'ERROR: could not stop the Codex background server (exit code %s)\n' "$status" >&2
-        _codex_server_way_out
+        taxiway_restart_lab_hint
         return 1
     }
 }
@@ -93,10 +108,11 @@ codex_stop_server() {
 # codex_server_version_policy <codex-version>
 # The server runs from its own copy of Codex, which its updater moves to the latest
 # release. With a pinned Codex, turn the updater off and keep that copy at the pinned
-# release. A value that the user set is kept.
+# release. A value that the user set is kept. Codex does not update a copy that was moved
+# to a release until the user asks for it: say so once the pin is cleared.
 codex_server_version_policy() {
     taxiway_in_lab || return 0
-    local updates copy
+    local updates copy current="${CODEX_HOME:-$HOME/.codex}/packages/app-server-daemon/current"
     updates="$(python3 - "$(_codex_server_state)/settings.json" "${CODEX_HOME:-$HOME/.codex}/taxiway-server-updates-off" "${1:-latest}" <<'PY'
 import json
 import os
@@ -104,16 +120,18 @@ import sys
 from pathlib import Path
 
 path, ours, version = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+if version == "latest" and not ours.exists():
+    sys.exit()
 try:
     settings = json.loads(path.read_text()) if path.exists() else {}
-except ValueError as error:
+    updater = settings["updater"] = settings.get("updater") or {}
+    before = updater.get("autoUpdateEnabled")
+except (ValueError, AttributeError, TypeError) as error:
     sys.exit(f"ERROR: could not read the Codex settings {path}: {error}")
-updater = settings.setdefault("updater", {})
-before = updater.get("autoUpdateEnabled")
 if version != "latest" and before is None:
     updater["autoUpdateEnabled"] = False
     ours.touch()
-elif version == "latest" and ours.exists():
+elif version == "latest":
     if before is False:
         del updater["autoUpdateEnabled"]
     ours.unlink()
@@ -122,12 +140,19 @@ if updater.get("autoUpdateEnabled") != before:
     temporary = path.with_name("settings.json.taxiway")
     temporary.write_text(json.dumps(settings, indent=2) + "\n")
     os.replace(temporary, path)
-print("off" if updater.get("autoUpdateEnabled") is False else "on")
+if version == "latest":
+    print("given back")
+elif updater.get("autoUpdateEnabled") is False:
+    print("off")
 PY
 )" || return 1
-    [[ "${1:-latest}" != latest && "$updates" == off ]] || return 0
-    _codex_stop_server_updater || { _codex_server_way_out; return 1; }
-    copy="${CODEX_HOME:-$HOME/.codex}/packages/app-server-daemon/current/bin/codex"
+    if [[ "$updates" == "given back" && "$(readlink "$current")" == *local-* ]]; then
+        printf 'The Codex background server stays at its present release. To update it again, run in the lab:\n'
+        printf '  codex app-server daemon update\n'
+    fi
+    [[ "$updates" == off ]] || return 0
+    _codex_server_processes stop-updater || { taxiway_restart_lab_hint; return 1; }
+    copy="$current/bin/codex"
     [[ -x "$copy" && "$("$copy" --version)" != "$(codex --version)" ]] || return 0
     # Releases before 0.156.0 neither start this server nor use its copy.
     [[ "$(codex app-server daemon update --help 2>/dev/null)" == *--from-cli* ]] || return 0

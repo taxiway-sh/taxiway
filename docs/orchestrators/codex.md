@@ -125,6 +125,9 @@ Codex uses the server for the agents dashboard and for "Run in background".
   set yourself is kept.
 - With `latest`, the updater runs as Codex intends: the server can then be more recent
   than the installed `codex`.
+- After you clear a `codex-version` to which Taxiway moved the server's copy, Codex
+  keeps the server at that release. To update it again, run
+  `codex app-server daemon update` in the lab.
 
 ## Autonomous permissions
 

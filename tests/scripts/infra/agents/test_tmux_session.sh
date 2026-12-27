@@ -76,6 +76,9 @@ for orch in claude-code codex; do
   _check "fails while a process remains" "$status" "1"
   [[ "$output" == *"did not stop: 41 42"* ]] && named=yes || named=no
   _check "names what remains" "$named" "yes"
+  _stop "$orch" "$orch" never TAXIWAY_LAB=my-lab
+  [[ "$output" == *"taxiway down my-lab; taxiway up my-lab"* ]] && named=yes || named=no
+  _check "tells how to end it" "$named" "yes"
   _stop "$orch" other hangup
   _check "does nothing without its session" "$status $calls" "0 "
   _stop "$orch" "$orch" hangup TAXIWAY_EXECUTION_MODE=plan

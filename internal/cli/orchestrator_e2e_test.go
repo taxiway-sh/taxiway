@@ -58,6 +58,8 @@ type e2eOrchestratorExpectations struct {
 	// resetStopLabel is the step the adapter's stop.sh hook plans before reset
 	// clears the workspace; empty when the adapter has no stop hook.
 	resetStopLabel string
+	// assertServicesRunning observes, before reset, what assertServicesStopped looks for.
+	assertServicesRunning func(*testing.T, *RootState, string)
 	// assertServicesStopped observes that reset stopped the adapter's services.
 	assertServicesStopped func(*testing.T, *RootState, string)
 }
@@ -78,6 +80,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceTrustedBeforeStart: true,
 			assertSessions:              assertE2EClaudeCodeSession,
 			resetStopLabel:              "Stopping the Claude Code session when present",
+			assertServicesRunning:       assertE2EProcessInWorkspace,
 			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}
 	case "codex":
@@ -86,6 +89,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceAssertion: "assert:workspace-cloned", workspace: e2ePlainFixtureWorkspace,
 			workspaceTrustedBeforeStart: true,
 			resetStopLabel:              "Stopping the Codex session and background server when present",
+			assertServicesRunning:       assertE2EProcessInWorkspace,
 			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}
 	case "gastown":
@@ -748,6 +752,11 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2EStep(t, "fixture:resume-owned-agent-after-rm-preview", func(t *testing.T) { rmResume(t) })
 	}
 	runE2EStep(t, "taxiway:reset[--yes]", func(t *testing.T) {
+		if expectations.assertServicesRunning != nil {
+			runE2EAssert(t, "assert:orchestrator-services-running", func(t *testing.T) {
+				expectations.assertServicesRunning(t, state, id)
+			})
+		}
 		runE2ECommand(t, root, tb, "reset", "--yes", lab)
 		_, err := os.Stat(phases.Dir(stateDir, id))
 		require.True(t, os.IsNotExist(err), "successful reset clears lifecycle markers")
@@ -2366,6 +2375,18 @@ while True:
     assert time.monotonic() < deadline, 'the init left orphan zombies: %s' % orphans
     time.sleep(0.5)
 `)
+}
+
+// Without it, a client that ended before reset would pass for one that reset stopped.
+func assertE2EProcessInWorkspace(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c",
+		`for p in /proc/[0-9]*; do case "$(readlink "$p/cwd" 2>/dev/null)" in "/lab/work"*"(deleted)") ;; "/lab/work"*) exit 0 ;; esac; done; exit 1`}, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "no process works in /lab/work before reset: %s", stderr.String())
 }
 
 // The native client worked in /lab/work, which reset cleared.

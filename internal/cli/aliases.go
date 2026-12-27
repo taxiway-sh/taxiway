@@ -558,7 +558,7 @@ func newResetCmd(state *RootState) *cobra.Command {
 				return nil
 			}
 			if hasStop {
-				if err := execScriptWithRef(ctx, state, ref, stopScript, nil); err != nil {
+				if err := execScriptWithRef(ctx, state, ref, stopScript, map[string]string{"TAXIWAY_LAB": ref.Lab}); err != nil {
 					return err
 				}
 			}

@@ -15,6 +15,12 @@ taxiway_in_lab() {
   [[ "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" == /lab/infra/commands ]]
 }
 
+# taxiway_restart_lab_hint tells how to end processes that a stop hook could not end.
+taxiway_restart_lab_hint() {
+  printf '  Stop the lab and start it again, then retry: taxiway down %s; taxiway up %s\n' \
+    "${TAXIWAY_LAB:-<lab>}" "${TAXIWAY_LAB:-<lab>}" >&2
+}
+
 taxiway_plan_step() {
   taxiway_is_plan || return 1
   log "$1"
