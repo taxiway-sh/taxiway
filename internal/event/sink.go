@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -145,23 +146,44 @@ func (c *CollectorSink) Handle(_ context.Context, ev Event) error {
 
 func (c *CollectorSink) Close() error { return nil }
 
+// maxLineSize bounds the memory that one line of a lab's output can take, its
+// newline included.
+const maxLineSize = 1 << 20
+
 // SplitOutput reads from r line by line; lines matching LAB_AGENT_EVENT are
 // parsed and emitted to sink (if non-nil), all other lines are written to out.
-// Returns when r is closed.
+// A line over maxLineSize is written to out in parts, unchanged apart from its
+// line ending, and is never an event. Returns when r is closed: stopping before would break the pipe of the
+// command that writes to it.
 func SplitOutput(ctx context.Context, r io.Reader, out io.Writer, sink Sink, source string) {
-	scanner := bufio.NewScanner(r)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if ev, ok := Parse(line); ok {
-			ev.Source = source
-			if sink != nil {
+	if out == nil {
+		out = io.Discard
+	}
+	reader := bufio.NewReaderSize(r, maxLineSize)
+	inLongLine := false
+	for {
+		part, err := reader.ReadSlice('\n')
+		if err == bufio.ErrBufferFull {
+			_, _ = out.Write(part)
+			inLongLine = true
+			continue
+		}
+		if len(part) > 0 || inLongLine {
+			line := strings.TrimSuffix(strings.TrimSuffix(string(part), "\n"), "\r")
+			ev, ok := Event{}, false
+			if !inLongLine {
+				ev, ok = Parse(line)
+			}
+			if !ok {
+				_, _ = fmt.Fprintln(out, line)
+			} else if sink != nil {
+				ev.Source = source
 				_ = sink.Handle(ctx, ev)
 			}
-			// Do not forward event lines to out
-		} else {
-			if out != nil {
-				_, _ = fmt.Fprintln(out, line)
-			}
+			inLongLine = false
+		}
+		if err != nil {
+			return
 		}
 	}
 }

@@ -132,3 +132,23 @@ settings:
 	require.Contains(t, out, "Available LiteLLM models:")
 	require.Contains(t, out, "  claude-sonnet-4-6")
 }
+
+func TestDescribeExplainsEveryKindOfDefault(t *testing.T) {
+	root, state, _, stdout, stderr := buildUpTestRoot(t)
+	setManifest(t, state, "gastown", `name: gastown
+settings:
+  - name: fixed
+    default: "false"
+  - name: selected
+    default_note: selected from the compatibility matrix
+  - name: left-out
+    default_note: unset (uses the underlying tool's behavior)
+  - name: undeclared
+`)
+	out, _, err := execUpRoot(t, root, stdout, stderr, "describe", "gastown")
+	require.NoError(t, err)
+	require.Contains(t, out, "  fixed\n    Default: false\n")
+	require.Contains(t, out, "  selected\n    Default: selected from the compatibility matrix\n")
+	require.Contains(t, out, "  left-out\n    Default: unset (uses the underlying tool's behavior)\n")
+	require.Contains(t, out, "  undeclared\n    Default: not documented\n")
+}
