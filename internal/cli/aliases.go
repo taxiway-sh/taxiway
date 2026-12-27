@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -90,6 +92,22 @@ func newListCmd(state *RootState) *cobra.Command {
 // labDeletionScope says what goes with a lab. rm and destroy print it.
 const labDeletionScope = "This deletes the workspace with its unpushed work, the work pushed to the lab's local repository, the host's copy of the source, the recordings, and the lab's Langfuse project."
 
+// warnKeptFullNameDirs names what is left under the lab's full name: Taxiway
+// deletes no file there that it does not recognize.
+func warnKeptFullNameDirs(w io.Writer, stateDir, id string, ref config.LabRef) {
+	key := config.LabDirOf(id)
+	names := []string{config.DefaultPrefix + key}
+	if ref.Lab != key && ref.Lab != names[0] && config.LabDirOf(ref.Lab) == key {
+		names = append(names, ref.Lab)
+	}
+	for _, name := range names {
+		dir := filepath.Join(stateDir, name)
+		if _, err := os.Lstat(dir); err == nil {
+			fmt.Fprintf(w, "Warning: %s is kept, because it holds files that Taxiway does not recognize. The lab's local repository and recordings may still be in it.\n", dir)
+		}
+	}
+}
+
 // newRmCmd: taxiway rm <lab> — delete lab runtime state + clear phase markers
 func newRmCmd(state *RootState) *cobra.Command {
 	var yes bool
@@ -144,21 +162,15 @@ func newRmCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-			hasGateway := labGatewayStateExists(stateDir, ref)
-			if hasGateway {
+			if !state.Flags.DryRun && labGatewayStateExists(stateDir, ref) {
 				fmt.Fprintf(cmd.ErrOrStderr(), "\nStopping LiteLLM sidecar for lab %q\n", lab)
 				if err := stopLabLiteLLMSidecarForRm(ctx, state, ref); err != nil {
 					return err
 				}
-			}
-			// The gateway's files may be gone while the traces are still there: say so.
-			if hasGateway || fileExists(observabilityEnvPath(state)) {
 				fmt.Fprintf(cmd.ErrOrStderr(), "\nRemoving Langfuse project for lab %q\n", lab)
 				if err := removeLabLangfuseProjectForRm(state, stateDir, ref); err != nil {
 					return err
 				}
-			}
-			if hasGateway {
 				fmt.Fprintf(cmd.ErrOrStderr(), "\nRemoving LiteLLM sidecar state for lab %q\n", lab)
 				if err := removeLabLiteLLMSidecarForRm(ctx, state, ref); err != nil {
 					return err
@@ -168,6 +180,7 @@ func newRmCmd(state *RootState) *cobra.Command {
 			if err := d.Delete(ctx, id); err != nil {
 				return err
 			}
+			warnKeptFullNameDirs(cmd.ErrOrStderr(), stateDir, id, ref)
 			remindManualWorkspaceForkCleanup(cmd.ErrOrStderr(), ref)
 			if !state.Flags.DryRun {
 				if err := phases.ClearAll(stateDir, id); err != nil {

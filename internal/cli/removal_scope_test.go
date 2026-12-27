@@ -239,6 +239,34 @@ func TestRemoveLabStateDeletesTheIdentityLast(t *testing.T) {
 	}
 }
 
+func TestRmNamesTheFullNameDirectoryThatItKeeps(t *testing.T) {
+	for _, lab := range []string{"gastown", "taxiway-gastown"} {
+		for _, file := range []string{"", ".DS_Store"} {
+			t.Run(lab+" "+file, func(t *testing.T) {
+				root, state, _, stdout, stderr := buildAliasTestRoot(t)
+				createAliasLab(t, state, "gastown")
+				require.NoError(t, state.Driver.WriteLabRef(t.Context(), idName("gastown"), config.LabRef{Lab: lab, Orch: "gastown", Driver: "mock"}))
+				dir := filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), "taxiway-gastown")
+				require.NoError(t, os.MkdirAll(filepath.Join(dir, "git"), 0o755))
+				if file != "" {
+					require.NoError(t, os.WriteFile(filepath.Join(dir, file), nil, 0o644))
+				}
+
+				_, errOut, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes")
+
+				require.NoError(t, err)
+				if file == "" {
+					require.NoDirExists(t, dir)
+					require.NotContains(t, errOut, "is kept")
+				} else {
+					require.FileExists(t, filepath.Join(dir, file))
+					require.Contains(t, errOut, "Warning: "+dir+" is kept")
+				}
+			})
+		}
+	}
+}
+
 func TestRmKeepsForeignFilesNextToTheLab(t *testing.T) {
 	stateDir := t.TempDir()
 	require.NoError(t, config.WriteLabRef(stateDir, "demo", config.LabRef{Lab: "taxiway-demo", Orch: "codex", Driver: "docker"}))

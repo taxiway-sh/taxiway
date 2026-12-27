@@ -152,11 +152,6 @@ tracing out. Until the command succeeds, the lab's model calls remain untraced;
 earlier calls cannot be recovered as traces. Starting observability leaves
 existing gateways running rather than restarting them automatically.
 
-`taxiway rm` deletes the lab's Langfuse project and its traces only when Taxiway
-created that project for this lab and no other lab sends traces to it. Otherwise,
-it keeps the project and names it in a warning: delete it in Langfuse if you do
-not need it.
-
 Taxiway writes its own lab lifecycle events (`LAB_AGENT_EVENT` records) to the
 lab's local `events.jsonl` file. They are not sent to Langfuse. Langfuse is
 reserved for agent/model traffic collected through LiteLLM.
