@@ -78,6 +78,7 @@ cat > "$fake_bin/git" <<'EOF'
 printf '%q ' "$@" >> "$GIT_LOG"
 printf '\n' >> "$GIT_LOG"
 case " $* " in
+  *" remote ") echo origin ;;
   *" clone "*)
     dest="${@: -1}"
     mkdir -p "$dest/.git"
@@ -129,7 +130,7 @@ TAXIWAY_REPO_REF='main' \
 TAXIWAY_WORKSPACE_DIR="$existing" \
 workspace_clone >/dev/null 2>&1
 
-if grep -q -- "fetch --all --prune" "$log" && grep -q -- "checkout main" "$log"; then
+if grep -q -- "fetch --prune origin" "$log" && grep -q -- "checkout --quiet --no-overwrite-ignore main" "$log"; then
     echo "  PASS: existing workspace fetches and checks out requested ref"
     ((pass++)) || true
 else

@@ -227,6 +227,7 @@ Use --from <phase> to resume from a specific phase.`,
 					Path: repoPath,
 				}
 			}
+			state.repoRefGiven = repo != "" && repoRef != ""
 
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 			var fromP phases.Phase
@@ -1083,6 +1084,9 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		baseEnv, err = buildBaseEnv(state.RepoDir, ref)
 		if err != nil {
 			return err
+		}
+		if state.repoRefGiven {
+			baseEnv["TAXIWAY_REPO_REF_GIVEN"] = "true"
 		}
 		trustScript := filepath.Join(repoDir, "infra", "workspace", "trust-mirror.sh")
 		if err := execScriptWithRef(ctx, state, ref, trustScript, baseEnv); err != nil {

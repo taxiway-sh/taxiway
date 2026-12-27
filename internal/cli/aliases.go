@@ -312,6 +312,7 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 			if repo != "" {
 				pending.Workspace = &config.Workspace{Repo: repo, Ref: repoRef, Path: repoPath}
 			}
+			state.repoRefGiven = repo != "" && repoRef != ""
 			if !state.Flags.DryRun && workspaceConfigured(pending) {
 				if err := validateWorkspaceCloneWorkingDirectory(state, pending); err != nil {
 					return err

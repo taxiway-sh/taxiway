@@ -1582,6 +1582,44 @@ func TestWorkspaceCommandRunsPhase(t *testing.T) {
 	require.True(t, containsStr(mock.ExecLog, "workspace.sh"), "workspace.sh should run")
 }
 
+// The workspace script refuses to leave a clone with work off a ref that the
+// command names, and only says so for a ref that was saved earlier.
+func TestWorkspacePhaseTellsAGivenRefFromASavedOne(t *testing.T) {
+	const repo = "https://github.com/acme/proj"
+	for _, command := range [][]string{
+		{"workspace", "claude-code"},
+		{"up", "claude-code"},
+	} {
+		t.Run(command[0], func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildWorkspaceTestRoot(t)
+			id := idName("claude-code")
+			require.NoError(t, state.Driver.Create(testCtx(t), id, driver.CreateOptions{}))
+			require.NoError(t, state.Driver.WriteLabRef(testCtx(t), id, config.LabRef{
+				Lab: "claude-code", Orch: "claude-code", Driver: "mock",
+				Workspace: &config.Workspace{Repo: repo, Ref: "main"},
+			}))
+			workspaceEnv := func(args ...string) map[string]string {
+				// A phase that is marked done does not run again.
+				require.NoError(t, phases.Clear(state.Flags.StateDir, id, phases.PhaseWorkspace))
+				mock.ExecLog, mock.ExecEnvLog = nil, nil
+				_, _, err := execUpRoot(t, root, stdout, stderr, args...)
+				require.NoError(t, err)
+				index := indexOf(mock.ExecLog, "workspace.sh")
+				require.GreaterOrEqual(t, index, 0, "workspace.sh should run")
+				return mock.ExecEnvLog[index]
+			}
+
+			saved := workspaceEnv(command...)
+			require.Equal(t, "main", saved["TAXIWAY_REPO_REF"])
+			require.NotContains(t, saved, "TAXIWAY_REPO_REF_GIVEN")
+
+			given := workspaceEnv(append(command, "--repo", repo, "--repo-ref", "release")...)
+			require.Equal(t, "release", given["TAXIWAY_REPO_REF"])
+			require.Equal(t, "true", given["TAXIWAY_REPO_REF_GIVEN"])
+		})
+	}
+}
+
 func TestWorkspaceCommandSkipsWithoutRepo(t *testing.T) {
 	root, state, mock, stdout, stderr := buildWorkspaceTestRoot(t)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)

@@ -550,6 +550,67 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 	})
 
+	// Gas Town does not move its clones to a ref. Gas City's tools leave a commit and
+	// changes in theirs, so it does not move either.
+	if orch != "gastown" {
+		const branch = "taxiway-e2e-ref"
+		const position = `git -C "$2" symbolic-ref --short HEAD
+git -C "$2" rev-parse HEAD`
+		moves := orch != "gascity"
+		repository := expectations.workspace(t).repository
+		var home, before string
+		runE2EStep(t, "fixture:push-a-branch-to-select", func(t *testing.T) {
+			runE2EMirrorScript(t, state, id, `git --git-dir="$1" update-ref "refs/heads/$2" HEAD`, branch)
+			home = runE2EMirrorScript(t, state, id, `git -C "$2" symbolic-ref --short HEAD`, repository)
+		})
+		refused := branch
+		if moves {
+			refused = home
+			runE2EStep(t, "taxiway:workspace[--repo=<fixture>,--repo-ref="+branch+"]", func(t *testing.T) {
+				runE2ECommand(t, root, tb, "workspace", lab, "--repo", e2eFixtureRepoURL, "--repo-ref", branch)
+				runE2EAssert(t, "assert:clone-moved", func(t *testing.T) {
+					require.Equal(t, branch, runE2EMirrorScript(t, state, id, `git -C "$2" symbolic-ref --short HEAD`, repository))
+				})
+			})
+			runE2EStep(t, "fixture:commit-without-push", func(t *testing.T) {
+				runE2EMirrorScript(t, state, id, `git -C "$2" -c user.name=e2e -c user.email=e2e@example.invalid commit --quiet --allow-empty -m work`, repository)
+			})
+		}
+		runE2EStep(t, "taxiway:workspace[--repo=<fixture>,--repo-ref="+refused+"]@work-in-the-clone", func(t *testing.T) {
+			before = runE2EMirrorScript(t, state, id, position, repository)
+			// The script writes to the process's own stderr.
+			stderr, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+			require.NoError(t, err)
+			defer stderr.Close()
+			original := os.Stderr
+			os.Stderr = stderr
+			_, _, runErr := execDockerRoot(t, root, tb, "workspace", lab, "--repo", e2eFixtureRepoURL, "--repo-ref", refused)
+			os.Stderr = original
+			said, err := os.ReadFile(stderr.Name())
+			require.NoError(t, err)
+			runE2EAssert(t, "assert:refused-and-work-kept", func(t *testing.T) {
+				require.ErrorContains(t, runErr, "script exited with code 1")
+				require.Contains(t, string(said), "ERROR: "+repository+" was left as it is, not moved to "+refused+": it has ")
+				require.Equal(t, before, runE2EMirrorScript(t, state, id, position, repository))
+			})
+		})
+		if moves {
+			runE2EStep(t, "fixture:drop-the-commit", func(t *testing.T) {
+				runE2EMirrorScript(t, state, id, `git -C "$2" checkout --quiet "$3"
+git -C "$2" branch --quiet -D "$4"`, repository, home, branch)
+			})
+		}
+		runE2EStep(t, "taxiway:workspace[--repo=<fixture>]", func(t *testing.T) {
+			runE2ECommand(t, root, tb, "workspace", lab, "--repo", e2eFixtureRepoURL)
+			runE2EAssert(t, "assert:no-ref-saved", func(t *testing.T) {
+				require.Empty(t, e2eWorkspaceRef(t, state, id).Workspace.Ref)
+			})
+		})
+		runE2EStep(t, "fixture:delete-the-branch", func(t *testing.T) {
+			runE2EMirrorScript(t, state, id, `git --git-dir="$1" update-ref -d "refs/heads/$2"`, branch)
+		})
+	}
+
 	runE2EScriptDryRunStep(t, "taxiway:auth[--dry-run]", root, tb, state, stateDir, id, false, dryRunLabels.Auth, "auth", lab)
 	runE2EStep(t, "taxiway:auth", func(t *testing.T) {
 		runE2ECommand(t, root, tb, "auth", lab, "--set", "auth_mode=api-key")
