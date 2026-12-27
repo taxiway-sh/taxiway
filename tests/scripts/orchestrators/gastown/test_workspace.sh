@@ -41,6 +41,15 @@ _assert_file() {
   fi
 }
 
+_assert_not_contains() {
+  local test_name="$1" output="$2" unexpected="$3"
+  if grep -qF -- "$unexpected" <<<"$output"; then
+    _fail "$test_name" "expected not to find: $unexpected" "in output: $output"
+  else
+    _pass "$test_name"
+  fi
+}
+
 _assert_fails() {
   local test_name="$1"
   shift
@@ -123,6 +132,7 @@ case "$cmd" in
           exit 1
         fi
         mkdir -p "$PWD/$rig_name/crew/$crew_name"
+        echo '{}' > "$PWD/$rig_name/crew/$crew_name/state.json" # written last
         ;;
     esac
     ;;
@@ -243,7 +253,7 @@ _assert_rig_kept "accepts a rig that comes from the lab's repository" 0
 
 run_again TAXIWAY_LAB=demo GIT_ORIGIN=https://github.com/example/demo-rig.git
 _assert_rig_kept "refuses a rig that comes from another repository" 1
-_assert_contains "names the rig and the lab" "$out" "rig 'demo_rig' of lab 'demo' was added from another repository"
+_assert_contains "names the rig and the lab" "$out" "the origin of rig 'demo_rig' is not the repository of lab 'demo'"
 _assert_contains "says how to see the other repository" "$out" "git -C $hq/demo_rig/refinery/rig remote -v"
 
 run_again GIT_ORIGIN_UNREADABLE=1
@@ -258,21 +268,41 @@ _assert_contains "says that the rigs cannot be listed" "$out" "cannot list the r
 for answer in 'No rigs configured.\n' null 'demo failure\n' '{"name": "demo_rig"}'; do
   run_again GT_RIG_LIST="$answer"
   _assert_rig_kept "does not take this answer for an empty list: $answer" 1
-  _assert_contains "says that the rigs cannot be listed" "$out" "cannot list the rigs of $hq"
+  _assert_contains "says which file to check" "$out" "cannot list the rigs of $hq. Check $hq/mayor/rigs.json"
 done
 
 run_again GT_RIG_LIST='No rigs configured.\n\nAdd one with: gt rig add <name> <git-url>\n'
 _assert_rig_kept "keeps a directory that Gas Town does not list as a rig" 1
 _assert_contains "names the directory of the rig" "$out" "$hq/demo_rig exists, but Gas Town does not list it as a rig"
 
+mkdir "$hq/settings"
+run_again TAXIWAY_RIG_NAME=settings GT_RIG_LIST='No rigs configured.\n\nAdd one with: gt rig add <name> <git-url>\n'
+_assert_rig_kept "refuses a rig with the name of a directory of the HQ" 1
+_assert_contains "says that Gas Town uses the directory" "$out" "Gas Town keeps its own files in $hq/settings"
+_assert_not_contains "does not advise to move a directory of the HQ" "$out" "move the directory away"
+
+run_again GT_CREW_LIST_ERROR="Error: demo failure"
+_assert_rig_kept "a failed list of the crew is not taken for a missing crew" 1
+_assert_contains "says that the crew cannot be listed" "$out" "cannot list the crew of rig 'demo_rig'"
+
+rm "$hq/demo_rig/crew/demo_crew/state.json"
+run_again
+_assert_rig_kept "keeps a crew whose creation may not have finished" 1
+_assert_contains "says that the crew may be incomplete" "$out" "The creation of crew 'demo_crew' may not have finished"
+_assert_not_contains "does not call the crew complete" "$out" "already exists"
+echo '{}' > "$hq/demo_rig/crew/demo_crew/state.json"
+run_again
+_assert_rig_kept "accepts the crew once its record is back" 0
+
 run_again GT_CREW_LIST_WARNING="warning: failed to list crew workers in demo_rig"
 _assert_rig_kept "keeps a crew that Gas Town does not list" 1
 _assert_contains "names the directory of the crew" "$out" "$hq/demo_rig/crew/demo_crew exists, but Gas Town does not list it as a crew"
 _assert_contains "shows Gas Town's warning" "$out" "failed to list crew workers"
 
-run_again GT_RIG_LIST='[{"name": "gone"}]' TAXIWAY_RIG_NAME=gone GT_CREW_LIST_ERROR="Error: rig 'gone' not found"
+run_again GT_RIG_LIST='[{"name": "gone"}]' TAXIWAY_RIG_NAME=gone
 _assert_rig_kept "does not add a listed rig whose directory is missing" 1
 _assert_contains "says how to forget the missing rig" "$out" "gt rig remove gone"
+_assert_not_contains "does not say that the missing rig is there" "$out" "already registered"
 
 echo ""
 echo "Results: $pass passed, $fail failed"
