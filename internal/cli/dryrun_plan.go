@@ -183,7 +183,17 @@ func planGateway(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 }
 
 func planDown(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
-	plan.Step("down", "Stopping lab runtime")
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return err
+	}
+	exists, err := d.Exists(context.Background(), idName(ref.Lab))
+	if err != nil {
+		return err
+	}
+	if exists {
+		plan.Step("down", "Stopping lab runtime")
+	}
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	plan.Step("down", "Stopping LiteLLM sidecar")
 	if !labGatewayStateExists(stateDir, ref) {
