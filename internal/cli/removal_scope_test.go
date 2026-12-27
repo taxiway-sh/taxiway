@@ -318,6 +318,11 @@ func TestRmDeletesTheDirectoryOfTheFullNameOnlyWhenTheRefRecordsIt(t *testing.T)
 				require.NoError(t, os.WriteFile(file, []byte("x"), 0o644))
 			}
 
+			plan, _, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--dry-run")
+			require.NoError(t, err)
+			require.Equal(t, recorded == "gastown", strings.Contains(plan, "Warning: "+full+" is kept"))
+			state.Flags.DryRun = false
+
 			out, errOut, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes")
 
 			require.NoError(t, err)
@@ -417,15 +422,83 @@ func TestRmDryRunNamesTheRepositoryAndTheRecordings(t *testing.T) {
 	require.Contains(t, out, "with its local repository and recordings\n  "+filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), "gastown")+"\n")
 }
 
-func TestRmDryRunFindsTheDirectoryOfALabWithoutARecordedName(t *testing.T) {
-	root, state, _, stdout, stderr := buildAliasTestRoot(t)
-	id := createAliasLab(t, state, "gastown")
-	require.NoError(t, state.Driver.WriteLabRef(t.Context(), id, config.LabRef{Orch: "gastown", Driver: "mock"}))
+// Without a name, the gateway of the lab was looked for in <state>/gateway, which
+// is the directory of a lab named "gateway".
+func TestRemovalRefusesADamagedLabName(t *testing.T) {
+	for _, name := range []string{"", ".", "..", "a/b", "../gateway", "taxiway-"} {
+		t.Run(fmt.Sprintf("%q", name), func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+			demo := createAliasLab(t, state, "demo")
+			other := createAliasLab(t, state, "gateway")
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			ref := config.LabRef{Lab: name, Orch: "codex", Driver: "mock"}
+			require.NoError(t, config.WriteLabRef(stateDir, "demo", ref))
+			var files []string
+			for _, lab := range []string{"demo", "gateway"} {
+				pushed := filepath.Join(stateDir, lab, "git", "pushed")
+				require.NoError(t, os.MkdirAll(filepath.Dir(pushed), 0o755))
+				require.NoError(t, os.WriteFile(pushed, []byte("x"), 0o644))
+				files = append(files, pushed, filepath.Join(stateDir, lab, "ref.json"))
+			}
 
-	out, _, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes", "--dry-run")
+			for _, args := range [][]string{{"rm", "demo", "--yes", "--dry-run"}, {"rm", "demo", "--yes"}} {
+				_, _, err := execAlias(t, root, stdout, stderr, args...)
+				require.ErrorContains(t, err, "the lab name in "+filepath.Join(stateDir, "demo", "ref.json")+" is missing or not valid")
+				state.Flags.DryRun = false
+			}
+			scope, err := planDestroy(stateDir)
+			require.NoError(t, err)
+			require.Len(t, scope.labs, 1)
+			require.Equal(t, "gateway", scope.labs[0].Lab)
+			require.Empty(t, scope.renamed)
+			require.Len(t, scope.labDirs, 1)
+			require.Contains(t, scope.kept, "demo")
+
+			for _, file := range files {
+				require.FileExists(t, file)
+			}
+			for _, id := range []string{demo, other} {
+				exists, err := mock.Exists(t.Context(), id)
+				require.NoError(t, err)
+				require.True(t, exists)
+			}
+
+			// With the name that the error gives, the lab can be removed.
+			ref.Lab = "demo"
+			require.NoError(t, config.WriteLabRef(stateDir, "demo", ref))
+			_, _, err = execAlias(t, root, stdout, stderr, "rm", "demo", "--yes")
+			require.NoError(t, err)
+			require.NoDirExists(t, filepath.Join(stateDir, "demo"))
+			for _, file := range files[2:] {
+				require.FileExists(t, file)
+			}
+		})
+	}
+}
+
+// v0.4.0 accepted "taxiway-help", whose directory has a reserved name.
+func TestDestroyListsALabWhoseDirectoryHasAReservedName(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, config.WriteLabRef(dir, "help", config.LabRef{Lab: "taxiway-help", Orch: "codex", Driver: "docker"}))
+
+	scope, err := planDestroy(dir)
 
 	require.NoError(t, err)
-	require.Contains(t, out, filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), "gastown")+"\n")
+	require.Equal(t, []string{filepath.Join(dir, "help")}, scope.labDirs)
+	require.Empty(t, scope.kept)
+}
+
+func TestDestroySaysWhatStaysOfALabWithoutItsRef(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, config.EnsureCreatedAt(dir, "lost"))
+
+	scope, err := planDestroy(dir)
+
+	require.NoError(t, err)
+	var out bytes.Buffer
+	scope.print(&out)
+	require.Contains(t, out.String(), "Labs to delete: none\n  Except for lost: it has lost its ref.json.")
+	require.NotContains(t, out.String(), labDeletionScope)
 }
 
 func TestResetSaysWhatItDeletes(t *testing.T) {
