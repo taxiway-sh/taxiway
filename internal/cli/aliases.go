@@ -317,6 +317,10 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 					return err
 				}
 			}
+			// A refused repository must not leave the new settings saved.
+			if err := checkWorkspaceRepo(ref, repo); err != nil {
+				return err
+			}
 			if _, err := applySettingsFromFlags(ctx, state, id, &ref, setValues, clearSet); err != nil {
 				return err
 			}
@@ -345,7 +349,7 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
-func applyWorkspaceFlags(ctx context.Context, state *RootState, id string, ref *config.LabRef, repo, repoRef, repoPath string) error {
+func checkWorkspaceRepo(ref config.LabRef, repo string) error {
 	if repo == "" {
 		return nil
 	}
@@ -358,6 +362,13 @@ func applyWorkspaceFlags(ctx context.Context, state *RootState, id string, ref *
 				anotherRepositoryAdvice,
 			ref.Lab, ref.Workspace.Repo, repo, repo, ref.Lab,
 		)
+	}
+	return nil
+}
+
+func applyWorkspaceFlags(ctx context.Context, state *RootState, id string, ref *config.LabRef, repo, repoRef, repoPath string) error {
+	if repo == "" {
+		return nil
 	}
 	ref.Workspace = &config.Workspace{
 		Repo: repo,

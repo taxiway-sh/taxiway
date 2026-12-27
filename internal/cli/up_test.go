@@ -160,13 +160,13 @@ func installFakeWorkspaceGit(t *testing.T, commands *[]string) {
 		case args[0] == "for-each-ref":
 			return "ref\n", nil
 		case slices.Contains(args, "bundle"):
-			return "", os.WriteFile(args[len(args)-2], nil, 0o600)
+			return "", os.WriteFile(args[slices.Index(args, "bundle")+3], nil, 0o600)
 		}
 		return "", nil
 	}
-	runInWorkspaceLab = func(_ context.Context, _ *RootState, _ config.LabRef, argv ...string) (string, error) {
+	runInWorkspaceLab = func(_ context.Context, _ *RootState, _ config.LabRef, _ string, argv ...string) (string, error) {
 		record("lab", argv)
-		return "taxiway-mirror=absent\n", nil
+		return "taxiway-mirror=absent\nfalse\n", nil
 	}
 }
 
@@ -1180,10 +1180,10 @@ func TestUp_BootstrapFailureDoesNotMarkCompletion(t *testing.T) {
 	root, state, mock, stdout, stderr := buildUpTestRoot(t)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	id := idName("gastown")
-	mock.FailExec["bootstrap.sh"] = errors.New("Node.js 22 and a working npm are required")
+	mock.FailExec["bootstrap.sh"] = errors.New("Node.js 24 and a working npm are required")
 
 	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
-	require.ErrorContains(t, err, "Node.js 22 and a working npm are required")
+	require.ErrorContains(t, err, "Node.js 24 and a working npm are required")
 	require.True(t, phases.Done(stateDir, id, phases.PhaseCreate))
 	for _, phase := range []phases.Phase{phases.PhaseBootstrap, phases.PhaseInstall, phases.PhaseVerify} {
 		require.False(t, phases.Done(stateDir, id, phase), "failed bootstrap must not complete %s", phase)
@@ -2410,6 +2410,46 @@ func TestAnotherRepositoryIsRefused(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, ok)
 			require.Equal(t, before.Workspace, after.Workspace)
+		})
+	}
+}
+
+func TestRefusedWorkspaceCommandSavesNothing(t *testing.T) {
+	first := &config.Workspace{Repo: "https://github.com/org/repo1"}
+	for _, tc := range []struct {
+		name, refusal string
+		workspace     *config.Workspace
+		args          []string
+	}{
+		{"another repository", "refusing to switch workspace repo", first,
+			[]string{"--repo", "https://github.com/org/repo2", "--set", "claude-code-version=2.0.0"}},
+		{"not a repository", "is not a valid git URL", nil,
+			[]string{"--repo", "not-a-url", "--set", "claude-code-version=2.0.0"}},
+		{"invalid setting", "must use key=value", nil,
+			[]string{"--repo", "https://github.com/org/repo1", "--set", "claude-code-version"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildWorkspaceTestRoot(t)
+			id := idName("claude-code")
+			require.NoError(t, state.Driver.Create(testCtx(t), id, driver.CreateOptions{}))
+			require.NoError(t, state.Driver.WriteLabRef(testCtx(t), id, config.LabRef{
+				Lab: "claude-code", Orch: "claude-code", Driver: "mock", Workspace: tc.workspace,
+				Settings: map[string]string{"claude-code-version": "1.0.0"},
+			}))
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			require.NoError(t, phases.Mark(stateDir, id, phases.PhaseInstall))
+			before, _, err := state.Driver.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+
+			_, _, err = execUpRoot(t, root, stdout, stderr, append([]string{"workspace", "claude-code"}, tc.args...)...)
+
+			require.ErrorContains(t, err, tc.refusal)
+			after, ok, err := state.Driver.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, before, after)
+			require.True(t, phases.Done(stateDir, id, phases.PhaseInstall), "the installed agent is still the saved one")
+			require.Empty(t, mock.ExecLog)
 		})
 	}
 }
