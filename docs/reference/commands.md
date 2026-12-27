@@ -27,7 +27,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 
 | Command | Effect of `--force` |
 |---|---|
-| `up`, `prepare`, `run` | Run phases again even if they are done. The Gas Town HQ or Gas City city is kept |
+| `up`, `prepare`, `run` | Run phases again even if they are done. The Gas Town HQ or Gas City city is kept, but the workspace phase drops [work pushed only to the lab's repository](concepts.md#read-what-a-lab-pushed) |
 | `start` | Delete the Gas Town HQ or Gas City city and create it again. Refused for the city of a lab made with `--repo`. Claude Code and Codex labs ignore it |
 
 When there is an HQ or a city, `taxiway start --force` lists what it would

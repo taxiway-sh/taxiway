@@ -243,21 +243,27 @@ the first `taxiway up` stopped before it added the repository.
 The start and workspace phases replace a `/lab/work/gc` directory that has no
 `city.toml`, without asking. First save what you need in it.
 
-`taxiway up --force` keeps the city; `taxiway reset` deletes it along with the
+`taxiway up --force` keeps the city, but its workspace phase drops
+[work pushed only to the lab's repository](../reference/concepts.md#read-what-a-lab-pushed);
+`taxiway reset` deletes it along with the
 repository clone.
 
 ### Start Again with a Repository
 
 Save the tasks and your work, then create a new lab.
 
-> `taxiway rm` and `taxiway reset` delete the tasks, the repository clone and the
-> agent worktrees. Do not run them before you have saved what you need.
+> `taxiway rm` and `taxiway reset` delete the tasks, the repository clone, the
+> agent worktrees and the city's configuration, with your changes to `city.toml`
+> and its packs. Do not run them before you have saved what you need.
 
-1. Push the work of the repository and of the agent worktrees to a remote outside
-   the lab. The command does not list it: look in `/lab/work/<repository>`, and in
-   the worktrees that `git worktree list` shows there. Work that was pushed only to
-   the lab's repository is deleted with the lab: see
-   [Read what a lab pushed](../reference/concepts.md#read-what-a-lab-pushed).
+1. Save the work of the repository and of the agent worktrees. The command does not
+   list it: look in `/lab/work/<repository>`, and in the worktrees that
+   `git worktree list` shows there. Push it to a remote outside the lab. The lab has
+   no Git credentials of the host, so this can fail for a private repository: then
+   push to `origin`, which is the lab's own repository, and
+   [read what the lab pushed](../reference/concepts.md#read-what-a-lab-pushed)
+   before you remove the lab. A push saves neither stashes nor files that Git
+   ignores.
 2. Open a shell in the lab with its driver (see [Pause the City](#pause-the-city))
    and export the tasks to readable files. Those of the repository:
 

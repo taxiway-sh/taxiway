@@ -386,6 +386,8 @@ mv "$tmp/city.toml" "$city/city.toml"
 out="$(run_start_alone TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
 _assert_contains "the plan says that --yes is needed" "$out" "Without --yes, nothing is deleted"
 _assert_not_contains "the plan of a refused command announces no new city" "$out" "Initializing Gas City city"
+out="$(run_start_alone TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=unavailable TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
+_assert_contains "the plan of a stopped lab says that --yes is needed" "$out" "an existing city is deleted only with --yes"
 _assert_not_contains "stops nothing before the confirmation" "$(cat "$tmp/gc.log")" "gc"
 
 out="$(run_start_alone TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=true)"

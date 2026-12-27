@@ -100,7 +100,8 @@ Without `--repo`, the shell opens in `$HOME`.
 `taxiway start <lab> --force --yes` deletes `/lab/work/gt` and creates a new HQ.
 Every rig is lost with its clones, crews and worktrees, and so are all tasks and
 mail. Without `--yes`, the command lists the Git work it would delete and stops.
-`taxiway up --force` keeps the HQ.
+`taxiway up --force` keeps the HQ, but its workspace phase drops
+[work pushed only to the lab's repository](../reference/concepts.md#read-what-a-lab-pushed).
 
 > **Known defect:** the command does not stop the services of the HQ first. While
 > they run, creating the new HQ may fail, and the old one is then already gone.
