@@ -1902,27 +1902,52 @@ def native_agent_running():
         except (OSError, UnicodeError):
             pass
     return None
+def compact(text):
+    # The agents wrap a long prompt themselves, so compare without white space.
+    return ''.join(text.split())
+def screen():
+    return run('capture-pane', '-p', '-J', '-S', '-100', '-t', session)
+def in_input_box(text):
+    # A submitted prompt stays on the screen, above the sign of the empty box.
+    sign = '›' if session == 'codex' else '❯'
+    return compact(text) in compact(screen().rpartition(sign)[2])
+def wait_for(condition, seconds):
+    limit = time.monotonic() + seconds
+    while not condition():
+        if time.monotonic() > limit:
+            return False
+        time.sleep(.1)
+    return True
 def submit(request_nonce):
+    text = 'Reply only with the SHA256 hex digest of this nonce: ' + request_nonce
     if native:
         # Use the orchestrator's documented messaging API (gt nudge, gc session
         # submit). Idle was verified above, so delivery is immediate.
         env = dict(os.environ, PATH=str(pathlib.Path.home() / '.local/bin') + ':' + os.environ['PATH'])
-        subprocess.check_output(native[1:] + ['Reply only with the SHA256 hex digest of this nonce: ' + request_nonce],
-                                cwd=native[0], env=env, text=True, timeout=35)
+        subprocess.check_output(native[1:] + [text], cwd=native[0], env=env, text=True, timeout=35)
         return
-    if session != 'codex':
-        # Match Gastown v1.2.1's native SendKeys protocol: literal input and
-        # its documented 100ms debounce prevent a missed Enter after handoff.
-        run('send-keys', '-t', session, '-l', 'Reply only with the SHA256 hex digest of this nonce: ' + request_nonce)
-        time.sleep(.1)
-        run('send-keys', '-t', session, 'Enter')
-        return
-    run('set-buffer', '-b', request_nonce, 'Reply only with the SHA256 hex digest of this nonce: ' + request_nonce)
-    try:
-        run('paste-buffer', '-p', '-b', request_nonce, '-t', session)
-    finally:
-        run('delete-buffer', '-b', request_nonce)
+    if session == 'codex':
+        run('set-buffer', '-b', request_nonce, text)
+        try:
+            run('paste-buffer', '-p', '-b', request_nonce, '-t', session)
+        finally:
+            run('delete-buffer', '-b', request_nonce)
+    else:
+        run('send-keys', '-t', session, '-l', text)
+    # An agent that still starts can read the text and Enter together, and then
+    # takes Enter for a new line. So press it once the agent shows the text.
+    typed = time.monotonic()
+    if not wait_for(lambda: in_input_box(text), 20):
+        print(screen()[-2400:], file=sys.stderr)
+        raise RuntimeError('prompt not submitted: its text did not appear in the input box; Enter was not pressed')
+    shown = time.monotonic() - typed
+    time.sleep(.3)
     run('send-keys', '-t', session, 'Enter')
+    # Never press Enter again: a user would meet the same lost prompt.
+    if not wait_for(lambda: not in_input_box(text), 20):
+        print(screen()[-2400:], file=sys.stderr)
+        raise RuntimeError('prompt not submitted: its text is still in the input box after one Enter, '
+                           'pressed %.1f s after typing; the text had appeared after %.1f s' % (shown + .3, shown))
 while True:
     pane = run('display-message', '-p', '-t', session, '#{pane_dead}|#{pane_current_command}')
     assert pane.split('|')[0] == '0', 'interactive agent exited before request'
