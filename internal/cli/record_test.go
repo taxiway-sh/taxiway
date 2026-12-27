@@ -686,6 +686,9 @@ func TestRecordCommandsRejectOutsideRecordingMetadata(t *testing.T) {
 	for _, mode := range []string{"outside", "symlink"} {
 		t.Run(mode, func(t *testing.T) {
 			root, state, _, out, errs := buildRecordTestRoot(t)
+			// Should the refusal break, no installed runner may start.
+			runs := captureAnalyzeRunnerExecution(t)
+			t.Setenv("PATH", testPathWithCommands(t, "codex"))
 			store := recording.NewStore(state.Flags.StateDir, "demo")
 			require.NoError(t, store.Save(recording.Index{}))
 			outside := filepath.Join(t.TempDir(), "sentinel.cast")
@@ -700,8 +703,15 @@ func TestRecordCommandsRejectOutsideRecordingMetadata(t *testing.T) {
 			require.NoError(t, err)
 			indexPath := filepath.Join(store.Dir(), "recordings.json")
 			require.NoError(t, os.WriteFile(indexPath, data, 0600))
-			for _, args := range [][]string{{"record", "list", "demo"}, {"record", "rm", "demo", "--name", "unsafe"}, {"record", "analyze", "demo", "--prompt-only"}, {"record", "analyze", "demo", "--runner", "codex"}} {
+			for _, args := range [][]string{
+				// First: --prompt-only stays set on this root and would hide the runner.
+				{"record", "analyze", "demo", "--runner", "codex"},
+				{"record", "list", "demo"},
+				{"record", "rm", "demo", "--name", "unsafe"},
+				{"record", "analyze", "demo", "--prompt-only"},
+			} {
 				output, _, err := execRoot(t, root, out, errs, args...)
+				require.Empty(t, *runs)
 				require.Error(t, err)
 				require.NotContains(t, output, outside)
 				require.NotContains(t, output, "harmless outside sentinel")

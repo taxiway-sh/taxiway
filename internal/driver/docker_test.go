@@ -215,6 +215,20 @@ exit 7
 	}, readCommandLog(t, logPath))
 }
 
+func TestDockerExecForwardsInput(t *testing.T) {
+	for _, env := range []map[string]string{nil, {"TAXIWAY_AGENT": "codex"}} {
+		// As the real command does, read the input only with -i.
+		logPath := installFakeDocker(t, `#!/bin/sh
+case " $* " in *" -i "*) /bin/cat >> "$TAXIWAY_FAKE_DOCKER_LOG" ;; esac
+`)
+		_, err := NewDockerDriver(t.TempDir()).Exec(context.Background(), "taxiway-demo", ExecRequest{
+			Argv: []string{"cat"}, Env: env, Stdin: strings.NewReader("one line\n"),
+		})
+		require.NoError(t, err)
+		require.Equal(t, []string{"one line"}, readCommandLog(t, logPath))
+	}
+}
+
 func TestDockerShellExecUsesRawInteractiveOutput(t *testing.T) {
 	installFakeDocker(t, `#!/bin/sh
 printf '%s\n' '[detached (from session codex)]'
