@@ -260,11 +260,11 @@ func removeLabLangfuseProject(state *RootState, stateDir string, ref config.LabR
 		return err
 	}
 	if len(projects) == 0 && hasProject {
-		fmt.Fprintf(os.Stderr, "Warning: no Langfuse project was found for lab %q; it is already deleted.\n", ref.Lab)
+		fmt.Fprintf(os.Stderr, "Warning: no Langfuse project was found for lab %q.\n", ref.Lab)
 	}
 	for _, project := range projects {
 		if !project.Owned {
-			fmt.Fprintf(os.Stderr, "Warning: Langfuse project %q (ID %s) is kept: nothing proves that it belongs to lab %q alone. If you do not need its traces, delete it in Langfuse.\n", project.Name, project.ID, ref.Lab)
+			fmt.Fprintf(os.Stderr, "Warning: Langfuse project %q (ID %s) is kept: nothing proves that it belongs to lab %q alone. Another lab may still use it. If none does and you do not need its traces, delete it in Langfuse.\n", project.Name, project.ID, ref.Lab)
 			continue
 		}
 		sql, err := langfuseClickHouseProjectRemovalSQL([]string{project.ID})
