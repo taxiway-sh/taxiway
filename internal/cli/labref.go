@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -64,12 +65,13 @@ func keepSavedLab(ctx context.Context, state *RootState, ref *config.LabRef, typ
 		return nil
 	}
 	if saved.Driver == "" {
-		return fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
+		path := filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), config.LabDirOf(idName(ref.Lab)), "ref.json")
+		return fmt.Errorf("lab %q has no driver in %s; add it: \"driver\": \"docker\" or \"lima\"", ref.Lab, path)
 	}
 	if requested := state.Flags.DriverName; requested != "" && requested != saved.Driver {
 		fmt.Fprintf(errOut,
 			"⚠  Lab %q already exists with --driver=%s\n"+
-				"   Omit --driver to re-use it, or create another lab: taxiway up <new-lab> --driver %s\n"+
+				"   Omit --driver to re-use it, or create another lab: taxiway up <new-lab> --driver %s --type <type>\n"+
 				"   "+labDeletionWarning+"\n",
 			ref.Lab, saved.Driver, requested, ref.Lab,
 		)
@@ -84,9 +86,8 @@ func keepSavedLab(ctx context.Context, state *RootState, ref *config.LabRef, typ
 			fmt.Fprintf(errOut, "⚠  Could not check whether lab %q has a container or VM: %v\n", ref.Lab, err)
 		}
 		if !unused || saved.OrchestratorProfile != nil || len(saved.Settings) > 0 {
-			err := refuseOtherType(errOut, ref.Lab, saved.Orch, ref.Orch)
-			fmt.Fprintln(errOut, "   To create or start it with its own type, omit --type.")
-			return err
+			return refuseOtherType(errOut, ref.Lab, saved.Orch, ref.Orch,
+				"   To create or start it with its own type, omit --type.\n")
 		}
 		saved.Orch = ref.Orch
 	}
@@ -101,8 +102,8 @@ func neverCreated(ctx context.Context, state *RootState, lab, driverName string)
 	id := idName(lab)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	// The first create phase that ends well makes the phases directory, which only
-	// `reset` removes. Any later phase or `auth`, even one that fails, and `reset`
-	// itself make the events file, which `reset` keeps.
+	// `reset` removes. A phase script or `auth` run in the lab, even one that fails,
+	// and `reset` itself make the events file, which `reset` keeps.
 	for _, path := range []string{phases.Dir(stateDir, id), driver.EventsJSONLPath(stateDir, id)} {
 		if _, err := os.Lstat(path); !os.IsNotExist(err) {
 			return false, err
@@ -116,14 +117,15 @@ func neverCreated(ctx context.Context, state *RootState, lab, driverName string)
 	return err == nil && !exists, err
 }
 
-// refuseOtherType says how to go on when a lab was made with another type.
-func refuseOtherType(errOut io.Writer, lab, saved, requested string) error {
+// refuseOtherType says how to go on when a lab was made with another type. The
+// command can add a line of advice of its own.
+func refuseOtherType(errOut io.Writer, lab, saved, requested, advice string) error {
 	fmt.Fprintf(errOut,
 		"⚠  Lab %q already exists with --type=%s\n"+
 			"   For another type, create another lab; this one stays as it is: taxiway up <new-lab> --type <type>\n"+
-			"   If its container or VM is still there, re-use it with: taxiway up %s\n"+
+			"   If its container or VM is still there, re-use it with: taxiway up %s\n%s"+
 			"   "+labDeletionWarning+"\n",
-		lab, saved, lab, lab,
+		lab, saved, lab, advice, lab,
 	)
 	return fmt.Errorf("lab %q already exists with orchestrator type %q (requested %q)", lab, saved, requested)
 }

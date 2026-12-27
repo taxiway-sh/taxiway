@@ -1844,7 +1844,7 @@ func TestCreateKeepsWhatIsSavedForARemovedLab(t *testing.T) {
 		{
 			name: "another driver", driverFlag: "lima",
 			wantErr:    `lab "mylab" already exists with driver "docker" (requested "lima")`,
-			wantAdvice: "   Omit --driver to re-use it, or create another lab: taxiway up <new-lab> --driver lima\n",
+			wantAdvice: "   Omit --driver to re-use it, or create another lab: taxiway up <new-lab> --driver lima --type <type>\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1939,7 +1939,7 @@ func TestCreateChangesOnlyTheTypeAndWhenNothingWasCreated(t *testing.T) {
 		},
 		{
 			name: "after a reset", docker: gone, args: []string{"--type", "codex"}, afterReset: true,
-			wantErr: wantType, wantMessage: "   To create or start it with its own type, omit --type.\n",
+			wantErr: wantType, wantMessage: "   To create or start it with its own type, omit --type.\n   `taxiway rm mylab` would delete this lab",
 		},
 		{name: "saved settings", docker: gone, args: []string{"--type", "codex"}, settings: map[string]string{"model": "test-model"}, wantErr: wantType},
 		{name: "saved profile", docker: gone, args: []string{"--type", "codex"}, profile: &config.OrchestratorProfile{Name: "budget"}, wantErr: wantType},
@@ -1994,7 +1994,7 @@ func TestCreateChangesOnlyTheTypeAndWhenNothingWasCreated(t *testing.T) {
 func TestCreateLeavesAnUnreadableSavedLabUntouched(t *testing.T) {
 	for content, wantErr := range map[string]string{
 		"{damaged": "read lab ref for gastown",
-		"{}":       `lab "gastown" is missing driver in ref.json`,
+		"{}":       filepath.Join("gastown", "ref.json") + `; add it: "driver": "docker" or "lima"`,
 	} {
 		t.Run(content, func(t *testing.T) {
 			root, state, mock, stdout, stderr := buildUpTestRoot(t)

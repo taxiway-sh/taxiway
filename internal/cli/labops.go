@@ -648,7 +648,7 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 			return fmt.Errorf("lab %q is missing ref.json", ref.Lab)
 		}
 		if existing.Orch != "" && ref.Orch != "" && existing.Orch != ref.Orch {
-			return refuseOtherType(logW, ref.Lab, existing.Orch, ref.Orch)
+			return refuseOtherType(logW, ref.Lab, existing.Orch, ref.Orch, "")
 		}
 
 		running, err := d.Running(ctx, id)
