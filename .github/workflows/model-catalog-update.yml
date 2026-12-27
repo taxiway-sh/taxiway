@@ -25,6 +25,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Prepare from complete public sources
+        id: prepare
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: go run ./cmd/model-catalog-update -write -report "$RUNNER_TEMP/model-catalog-review.md"
@@ -87,6 +88,14 @@ jobs:
           draft: always-true
           labels: automation, enhancement, capability:gateway
           delete-branch: true
+      # Any notice the updater could not read still needs a person, even when the
+      # catalog did not change and no pull request was opened.
+      - name: Fail visibly on unread retirement notices
+        run: |
+          if grep -q '^### Retirement notices to review$' "$RUNNER_TEMP/model-catalog-review.md"; then
+            echo '::error::A ChatGPT retirement notice needs manual review; see the run summary.'
+            exit 1
+          fi
       - name: Fail validation visibly after preparing review
-        if: steps.build.outcome != 'success' || steps.unit.outcome != 'success' || steps.scripts.outcome != 'success' || steps.gofmt.outcome != 'success' || steps.lint.outcome != 'success' || steps.protocol.outcome != 'success'
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' && (steps.build.outcome != 'success' || steps.unit.outcome != 'success' || steps.scripts.outcome != 'success' || steps.gofmt.outcome != 'success' || steps.lint.outcome != 'success' || steps.protocol.outcome != 'success') }}
         run: exit 1

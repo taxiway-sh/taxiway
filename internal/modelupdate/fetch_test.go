@@ -95,6 +95,58 @@ func TestLoadRejectsNullReleasePageButAcceptsEmptyArray(t *testing.T) {
 	}
 }
 
+func TestLoadStopsAtGitHubReleaseLimit(t *testing.T) {
+	for name, pinnedPage := range map[string]int{"pinned release listed": 10, "pinned release beyond the limit": 11} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(dir, "internal", "cli"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "internal", "cli", "lab_gateway.go"), []byte("image: litellm/litellm:1.79.0\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			t.Chdir(dir)
+			s := fixtureSources()
+			responses := map[string][]byte{CodexURL: s.Codex, ChatGPTURL: s.ChatGPT, AnthropicURL: s.Anthropic, DeprecationsURL: s.Deprecations, fmt.Sprintf(LiteLLMURL, "v1.79.0"): s.LiteLLM}
+			for page := 1; page <= 10; page++ {
+				releases := make([]map[string]any, 100)
+				for i := range releases {
+					releases[i] = map[string]any{"tag_name": fmt.Sprintf("v1.78.%d.dev%d", page, i), "prerelease": true, "published_at": "2025-10-01T00:00:00Z", "html_url": "https://example.invalid/release"}
+				}
+				if page == pinnedPage {
+					releases[99] = map[string]any{"tag_name": "v1.79.0", "published_at": "2025-09-01T00:00:00Z", "html_url": "https://example.invalid/release"}
+				}
+				url := ReleasesURL
+				if page > 1 {
+					url += fmt.Sprintf("&page=%d", page)
+				}
+				data, err := json.Marshal(releases)
+				if err != nil {
+					t.Fatal(err)
+				}
+				responses[url] = data
+			}
+			client := &http.Client{Transport: sourceTransport(func(req *http.Request) (*http.Response, error) {
+				data, ok := responses[req.URL.String()]
+				if !ok {
+					return &http.Response{StatusCode: http.StatusUnprocessableEntity, Body: http.NoBody, Header: http.Header{}}, nil
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(data))), Header: http.Header{}}, nil
+			})}
+			loaded, err := Load(context.Background(), client, "")
+			if pinnedPage > 10 {
+				if err == nil || !strings.Contains(err.Error(), "pinned release v1.79.0 is not among the latest 1000") {
+					t.Fatalf("truncated release list accepted: %v", err)
+				}
+				return
+			}
+			if err != nil || loaded.PinnedVersion != "1.79.0" {
+				t.Fatalf("%#v %v", loaded, err)
+			}
+		})
+	}
+}
+
 func TestLoadFixturesRequiresAllSixFiles(t *testing.T) {
 	dir := t.TempDir()
 	sources := fixtureSources()
