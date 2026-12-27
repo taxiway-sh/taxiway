@@ -178,8 +178,16 @@ class Home:
         except FileNotFoundError:
             return None
 
-    def give(self, content, seconds=10):
-        """Gives the script that holds the lock the content of the file."""
+    def another_takes_the_lock(self):
+        """In one step, so that the script cannot take the lock in between."""
+        other = self.path / "other-lock"
+        other.mkdir()
+        other.rename(self.lock)
+        return self.held()
+
+    def give(self, content, seconds=10, before_the_end=None):
+        """Gives the script that holds the lock the content of the file. The script
+        goes on once it has the whole content, after before_the_end."""
         end = time.monotonic() + seconds
         while True:
             try:
@@ -190,6 +198,8 @@ class Home:
                 time.sleep(0.01)
         with os.fdopen(pipe, "w") as output:
             output.write(content)
+            if before_the_end:
+                before_the_end()
 
     def trusts(self, workspace="/lab/work"):
         return json.loads(self.config.read_text()).get("projects", {}).get(workspace, {}).get("hasTrustDialogAccepted") is True
@@ -265,10 +275,7 @@ def leaves_a_lock_that_another_takes_over():
     home.lock.mkdir()
     process = home.start()
     time.sleep(10)
-    # As Claude Code does: remove the abandoned folder, make a new one.
-    home.lock.rmdir()
-    home.lock.mkdir()
-    theirs = home.held()
+    theirs = home.another_takes_the_lock()
     message = finish(process)
     assert process.returncode != 0 and str(home.lock) in message, "did not wait for the new lock"
     assert home.held() == theirs, "touched the lock of another"
@@ -320,6 +327,30 @@ def releases_the_lock_when_stopped():
     until(lambda: not home.lock.exists(), 3)
 
 
+def leaves_a_lock_taken_while_holding():
+    home = Home("taken-while-holding", fifo=True)
+    saved = '{"saved": "by the other session"}'
+    process = home.start()
+    until(home.held)
+
+    # Well within the longest hold: only the look at the lock can stop the script.
+    def another_session():
+        other = home.path / "other-file"
+        other.write_text(saved)
+        other.rename(home.config)
+        home.another_takes_the_lock()
+
+    home.give("{}", before_the_end=another_session)
+    theirs = home.held()
+    time.sleep(1)
+    assert theirs and home.held() == theirs, "removed the lock of another"
+    assert home.config.read_text() == saved, "saved over what the other session saved"
+    home.lock.rmdir()
+    finish(process)
+    data = json.loads(home.config.read_text())
+    assert process.returncode == 0 and home.trusts() and data["saved"] == "by the other session"
+
+
 def starts_again_after_a_long_hold():
     home = Home("long-hold", fifo=True)
     process = home.start()
@@ -342,6 +373,7 @@ cases = {
     "takes over an abandoned lock once": takes_over_an_abandoned_lock,
     "leaves a lock that another session takes over": leaves_a_lock_that_another_takes_over,
     "leaves a lock that another session takes during the takeover": leaves_a_lock_taken_during_the_takeover,
+    "saves nothing and leaves the lock when another session has taken it": leaves_a_lock_taken_while_holding,
     "names a lock that is not a folder": names_a_lock_that_is_not_a_folder,
     "leaves the lock of another when stopped": stops_while_waiting,
     "releases its lock when stopped": releases_the_lock_when_stopped,
