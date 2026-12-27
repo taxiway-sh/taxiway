@@ -119,6 +119,10 @@ case "${1:-}" in
   doctor)
     exit 0
     ;;
+  rig)
+    if [[ -n "${GT_RIG_LIST:-}" ]]; then echo "$GT_RIG_LIST"; fi
+    exit 0
+    ;;
   down)
     exit "${GT_DOWN_STATUS:-0}"
     ;;
@@ -278,6 +282,7 @@ if [[ -f "$force_hq/demo_rig/crew/demo_crew/unsaved.txt" ]]; then
 else
   _fail "a plain start keeps the HQ whatever the env file says" "$force_output"
 fi
+_assert_contains "a plain start runs the crew of the rig" "$(cat "$tmp/force-gt.log")" "gt crew start --rig demo_rig"
 
 : > "$tmp/force-gt.log"
 set +e
@@ -302,6 +307,9 @@ _assert_contains "the plan names the work pushed only to the lab's repository" "
 _assert_not_contains "the plan of a refused command announces no new HQ" "$force_output" "Initializing Gas Town HQ"
 force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE_CONFIRMED=true)"
 _assert_contains "the plan of a confirmed command announces the new HQ" "$force_output" "Initializing Gas Town HQ"
+_assert_contains "the plan of a confirmed command stops the services" "$force_output" "Stopping the services of the Gas Town HQ"
+_assert_not_contains "the plan of a confirmed command starts no crew" "$force_output" "Starting crew workspace"
+_assert_contains "the plan of a confirmed command says how to add the repository back" "$force_output" "taxiway workspace demo"
 force_output="$(run_force env TAXIWAY_EXECUTION_MODE=plan TAXIWAY_RIG_NAME=)"
 _assert_not_contains "a lab without a repository has no such work" "$force_output" "pushed only to the lab's repository"
 
@@ -321,6 +329,7 @@ _expect_kept() {
     _fail "$name" "status $status" "$force_output"
   fi
   _assert_contains "$name: says why" "$force_output" "$message"
+  _assert_contains "$name: says how to go on" "$force_output" "then run this command again"
   _assert_contains "$name: says how to start the HQ again" "$force_output" "taxiway up demo --from start --force"
   _assert_not_contains "$name: installs nothing" "$(cat "$tmp/force-gt.log")" "gt install"
 }
@@ -356,6 +365,10 @@ fi
 _assert_contains "creates the HQ again" "$(cat "$tmp/force-gt.log")" "gt install $force_hq --git"
 _assert_not_contains "does not start a crew on the missing rig" "$(cat "$tmp/force-gt.log")" "gt crew start"
 _assert_contains "says how to add the repository back" "$force_output" "taxiway workspace demo"
+
+: > "$tmp/force-gt.log"
+force_output="$(run_force env TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false GT_RIG_LIST="🟢 demo_rig")"
+_assert_contains "a known rig whose directory is missing is not passed over" "$(cat "$tmp/force-gt.log")" "gt crew start --rig demo_rig"
 
 echo "=== gastown start logs daemon output when gt up fails ==="
 

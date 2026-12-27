@@ -49,6 +49,19 @@ confirm_reinitialize() {
         "every rig with its clones, crews and worktrees, and all tasks and mail"
 }
 
+print_add_repository() {
+    printf 'To add it and start its crew:\n  taxiway workspace %s\n  taxiway start %s\n' "${TAXIWAY_LAB:-<lab>}" "${TAXIWAY_LAB:-<lab>}"
+}
+
+# gastown_rig_known also returns true when Gas Town cannot tell: starting the crew
+# then fails and says why.
+gastown_rig_known() {
+    local rigs
+    rigs="$(gt rig list 2>/dev/null)" || return 0
+    # The name follows a status sign.
+    awk -v name="$TAXIWAY_RIG_NAME" '{ for (i = 1; i <= NF; i++) if ($i == name) found = 1 } END { exit !found }' <<<"$rigs"
+}
+
 if taxiway_is_plan; then
     log "Configuring Claude Code tool search and MCP settings"
     taxiway_plan_detail "tool search: ${TAXIWAY_SET_TOOL_SEARCH:-true}"
@@ -62,6 +75,7 @@ if taxiway_is_plan; then
             if taxiway_reinitialize_refused "$HQ_DIR"; then
                 exit 0
             fi
+            log "Stopping the services of the Gas Town HQ first when there is one"
         else
             taxiway_plan_detail "an existing HQ is deleted only with --yes"
             [[ -z "${TAXIWAY_RIG_NAME:-}" ]] || taxiway_plan_detail "$PUSHED_WORK_NOTICE"
@@ -75,7 +89,10 @@ if taxiway_is_plan; then
     log "Checking Gas Town runtime health"
     log "Starting Gas Town daemon if required"
     log "Starting Gas Town services"
-    if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
+    if [[ -n "${TAXIWAY_RIG_NAME:-}" && "$FORCE" == "true" ]]; then
+        log "Starting no crew: the new HQ has no rig until the repository is added again"
+        print_add_repository
+    elif [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
         log "Starting crew workspace for rig '$TAXIWAY_RIG_NAME'"
     else
         log "Starting crew workspace when a rig is configured"
@@ -340,7 +357,10 @@ stop_hq_before_deletion() {
         return 0
     fi
     printf '       The HQ at %s was not deleted, but some of its services may be stopped.\n' "$HQ_DIR" >&2
-    printf '       To start them again: taxiway up %s --from start --force\n' "${TAXIWAY_LAB:-<lab>}" >&2
+    echo "       Stop what is named above, then run this command again." >&2
+    # Without its marker, the start phase would create an HQ over this one.
+    [[ ! -f "$MARKER" ]] ||
+        printf '       To keep the HQ and start its services again: taxiway up %s --from start --force\n' "${TAXIWAY_LAB:-<lab>}" >&2
     return 1
 }
 
@@ -381,12 +401,14 @@ cd "$HQ_DIR"
 rm -f "$HQ_DIR/.claude/settings.json"
 start_gastown
 if [[ -n "${TAXIWAY_RIG_NAME:-}" ]]; then
-    if [[ -d "$HQ_DIR/$TAXIWAY_RIG_NAME" ]]; then
+    if [[ -d "$HQ_DIR/$TAXIWAY_RIG_NAME" ]] || gastown_rig_known; then
         gt crew start --rig "$TAXIWAY_RIG_NAME"
     else
-        # The HQ was recreated with --force, which does not add the rig back.
-        echo "The repository is not a rig of this HQ. $PUSHED_WORK_NOTICE"
-        printf 'To add it and start its crew:\n  taxiway workspace %s\n  taxiway start %s\n' "${TAXIWAY_LAB:-<lab>}" "${TAXIWAY_LAB:-<lab>}"
+        # A new HQ, for example after start --force: only workspace.sh adds the rig.
+        {
+            echo "WARN: the repository is not a rig of this HQ, so no crew was started. $PUSHED_WORK_NOTICE"
+            print_add_repository
+        } >&2
     fi
 fi
 gt enable

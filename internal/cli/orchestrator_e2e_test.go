@@ -68,6 +68,11 @@ type e2eOrchestratorExpectations struct {
 	// reinitializeDropsRepository means that the workspace phase must add the
 	// repository again after start --force.
 	reinitializeDropsRepository bool
+	// assertReinitialized observes that nothing of the former directory still runs.
+	assertReinitialized func(*testing.T, *RootState, string)
+	// assertWorkspaceStarted observes that start runs an agent on the repository
+	// that was added again.
+	assertWorkspaceStarted func(*testing.T, *RootState, string)
 }
 
 type e2eFixtureWorkspace struct {
@@ -99,9 +104,12 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			// Gastown approves each working directory when its agent launches.
 			workspaceTrustedBeforeStart: false, assertSessions: assertE2EGastownSessions,
 			checkHandoff: runE2EGastownHandoff, readinessActions: runE2EGastownReadinessActions,
-			resetStopLabel:  "Stopping Gas Town services when present",
-			reinitializeDir: "/lab/work/gt", reinitializeMarker: ".taxiway-hq-initialized",
+			resetStopLabel:        "Stopping Gas Town services when present",
+			assertServicesStopped: assertE2EGastownStopped,
+			reinitializeDir:       "/lab/work/gt", reinitializeMarker: ".taxiway-hq-initialized",
 			reinitializeDropsRepository: true,
+			assertReinitialized:         assertE2EGastownReinitialized,
+			assertWorkspaceStarted:      assertE2EGastownCrewStarted,
 		}
 	case "gascity":
 		return e2eOrchestratorExpectations{
@@ -336,6 +344,9 @@ func runE2EStartForceActions(t *testing.T, root *cobra.Command, tb *dockerTestBu
 			dir := expectations.reinitializeDir
 			runScript(t, "test -f '"+dir+"/"+expectations.reinitializeMarker+"' && test ! -e '"+unpushed+"'")
 		})
+		if expectations.assertReinitialized != nil {
+			runE2EAssert(t, "assert:former-services-stopped", func(t *testing.T) { expectations.assertReinitialized(t, state, id) })
+		}
 		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) { assertE2EShellCheck(t, root, tb, lab, orch) })
 		if !expectations.reinitializeDropsRepository {
 			runE2EAssert(t, expectations.workspaceAssertion, func(t *testing.T) { assertE2EFixtureWorkspace(t, state, id, orch) })
@@ -352,6 +363,9 @@ func runE2EStartForceActions(t *testing.T, root *cobra.Command, tb *dockerTestBu
 			runE2ECommand(t, root, tb, "start", lab)
 			runE2EAssert(t, expectations.workspaceAssertion, func(t *testing.T) { assertE2EFixtureWorkspace(t, state, id, orch) })
 			assertE2EStartedAgents(t, state, id, orch)
+			if expectations.assertWorkspaceStarted != nil {
+				runE2EAssert(t, "assert:workspace-agent-started", func(t *testing.T) { expectations.assertWorkspaceStarted(t, state, id) })
+			}
 		})
 	}
 }
@@ -2490,6 +2504,86 @@ while True:
 
 // After reset, the stop hook left no Gas City supervisor or deferred-nudge
 // poller running in the guest.
+// assertE2EGastownStopped requires Taxiway's sessions to be closed and no process to
+// work in the HQ, deleted or not. gt down keeps the town's tmux server on purpose.
+func assertE2EGastownStopped(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c", `
+left=0
+for session in feed dashboard gastown; do
+  if tmux has-session -t "=$session" 2>/dev/null; then echo "session $session"; left=1; fi
+done
+for proc in /proc/[0-9]*; do
+  cwd="$(readlink "$proc/cwd" 2>/dev/null)" || continue
+  case "$cwd" in
+    /lab/work/gt|"/lab/work/gt (deleted)"|/lab/work/gt/*) ;;
+    *) continue ;;
+  esac
+  name="$(cat "$proc/comm" 2>/dev/null)" || continue
+  case "$name" in tmux*) continue ;; esac
+  echo "process ${proc##*/} $name ($cwd)"; left=1
+done
+exit "$left"`}, Stdout: &stdout, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "Gas Town still runs:\n%s%s", stdout.String(), stderr.String())
+}
+
+// assertE2EGastownReinitialized requires that no process of the deleted HQ is left.
+// The town's tmux server, which gt down keeps on purpose, does not count.
+func assertE2EGastownReinitialized(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c", `
+left=0
+for proc in /proc/[0-9]*; do
+  cwd="$(readlink "$proc/cwd" 2>/dev/null)" || continue
+  case "$cwd" in /lab/work/gt*" (deleted)") ;; *) continue ;; esac
+  name="$(cat "$proc/comm" 2>/dev/null)" || continue
+  case "$name" in tmux*) continue ;; esac
+  echo "process ${proc##*/} $name ($cwd)"; left=1
+done
+exit "$left"`}, Stdout: &stdout, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "The deleted HQ still runs:\n%s%s", stdout.String(), stderr.String())
+}
+
+// assertE2EGastownCrewStarted requires a running crew agent in the rig.
+func assertE2EGastownCrewStarted(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{
+		Workdir: "/lab/work/gt",
+		Argv:    []string{"bash", "-c", `export PATH="$HOME/.local/bin:$PATH"; exec gt status --json`},
+		Stdout:  &stdout, Stderr: &stderr,
+	})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "gt status: %s", redactE2EDiagnosticSecrets(stderr.String()))
+	var status struct {
+		Rigs []struct {
+			Agents []struct {
+				Role    string `json:"role"`
+				Running bool   `json:"running"`
+			} `json:"agents"`
+		} `json:"rigs"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &status))
+	for _, rig := range status.Rigs {
+		for _, agent := range rig.Agents {
+			if agent.Role == "crew" && agent.Running {
+				return
+			}
+		}
+	}
+	require.Fail(t, "No crew agent runs in the rig")
+}
+
 func assertE2EGascityStopped(t *testing.T, state *RootState, id string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
