@@ -1649,6 +1649,47 @@ func TestCreate_KeepsWhatIsSavedForARemovedLab(t *testing.T) {
 	}
 }
 
+// The selected driver does not know the lab: only the driver of the lab can say
+// that it exists.
+func TestChoicesAreSavedForALabOnAnotherDriver(t *testing.T) {
+	const repo = "https://github.com/org/proj"
+	budget := &config.OrchestratorProfile{Name: "budget"}
+	for _, tc := range []struct {
+		args    []string
+		repo    string
+		profile *config.OrchestratorProfile
+	}{
+		{[]string{"up", "gastown", "--prepare-only", "--repo", repo}, repo, nil},
+		{[]string{"up", "gastown", "--prepare-only", "--profile", "budget"}, "", budget},
+		{[]string{"prepare", "gastown", "--profile", "budget"}, "", budget},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			addOrchestratorProfile(t, state, "gastown", "budget", map[string]string{"settings/config.json": "{}"})
+			id := idName("gastown")
+			require.NoError(t, mock.WriteLabRef(testCtx(t), id, config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "docker"}))
+			markPrepareCompleted(t, state.Flags.StateDir, id)
+			installFakeDockerForStoppedLab(t)
+			absent := false
+			state.Driver = &namedTestDriver{MockDriver: mock, name: "lima", exists: &absent}
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, tc.args...)
+
+			require.NoError(t, err)
+			got, _, err := mock.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.Equal(t, "docker", got.Driver)
+			require.Equal(t, tc.profile, got.OrchestratorProfile)
+			if tc.repo == "" {
+				require.Nil(t, got.Workspace)
+			} else {
+				require.NotNil(t, got.Workspace)
+				require.Equal(t, tc.repo, got.Workspace.Repo)
+			}
+		})
+	}
+}
+
 func TestPrepare_KeepsTheTypeOfAnExistingLab(t *testing.T) {
 	root, _, mock, stdout, stderr := buildUpTestRoot(t)
 	_, _, err := execUpRoot(t, root, stdout, stderr, "create", "mylab", "--type", "gastown")

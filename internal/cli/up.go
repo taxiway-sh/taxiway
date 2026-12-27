@@ -242,9 +242,17 @@ Use --from <phase> to resume from a specific phase.`,
 			// directory prematurely, causing Exists to return true and labUp to
 			// skip Create and fail trying to start a non-existent lab.
 			if ref.Workspace != nil {
-				if idExists, _ := state.Driver.Exists(ctx, id); idExists {
-					if wErr := state.Driver.WriteLabRef(ctx, id, ref); wErr != nil {
-						return fmt.Errorf("persisting workspace config: %w", wErr)
+				d, err := driverForRef(state, ref)
+				if err != nil {
+					return err
+				}
+				exists, err := d.Exists(ctx, id)
+				if err != nil {
+					return fmt.Errorf("check lab state: %w", err)
+				}
+				if exists {
+					if err := d.WriteLabRef(ctx, id, ref); err != nil {
+						return fmt.Errorf("persisting workspace config: %w", err)
 					}
 				}
 			}
