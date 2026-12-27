@@ -320,6 +320,16 @@ func TestRmSaysWhatItDeletesBeforeAsking(t *testing.T) {
 	require.True(t, exists)
 }
 
+func TestRmDryRunNamesTheRepositoryAndTheRecordings(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	createAliasLab(t, state, "gastown")
+
+	out, _, err := execAlias(t, root, stdout, stderr, "rm", "gastown", "--yes", "--dry-run")
+
+	require.NoError(t, err)
+	require.Contains(t, out, "Deleting the lab's local repository and recordings")
+}
+
 func TestResetSaysWhatItDeletes(t *testing.T) {
 	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 	createAliasLab(t, state, "gastown")
