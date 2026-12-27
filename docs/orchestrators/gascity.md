@@ -137,7 +137,7 @@ The adapter exposes these settings through `--set`:
 | Setting | Description | Default |
 |---|---|---|
 | `version` | Exact Gas City release, verified against its published checksums | `1.5.3`, except in a [lab that holds data](#dolt-and-existing-data) |
-| `beads-version` | [Beads](https://github.com/gastownhall/beads) (`bd`) release override | Selected from the compatibility matrix (`1.3.2`), except in a [lab that holds data](#dolt-and-existing-data) |
+| `beads-version` | [Beads](https://github.com/gastownhall/beads) (`bd`) release override | Selected from the compatibility matrix (`1.3.2`); a [lab that holds data](#dolt-and-existing-data) keeps its own when the default would change Dolt |
 | `dolt-version` | [Dolt](https://github.com/dolthub/dolt) release override | Selected from the compatibility matrix (`2.6.0`), except in a [lab that holds data](#dolt-and-existing-data) |
 | `template` | Template for a new city: `gastown` or `minimal` (both define always-on sessions, which start waits for) | `gastown` |
 | `claude-code-version` | Claude Code CLI release used by Gas City agents: `latest` or an exact release; distinct from `version` | `latest` |
@@ -153,8 +153,11 @@ release without a mapping requires both `beads-version` and `dolt-version`.
 Gas City and Beads archives are verified against their published checksums, and
 the Dolt archives of the mapped releases against pinned digests.
 
-Settings persist with the lab; `--clear-set` restores the default, except for
-the installed releases of a [lab that holds data](#dolt-and-existing-data).
+Settings persist with the lab; `--clear-set` restores the default. A
+[lab that holds data](#dolt-and-existing-data) keeps its installed releases only
+when the default would change Dolt: otherwise `--clear-set beads-version` can
+replace Beads 1.4 with 1.3, and Gas City then refuses to start on data that 1.4
+has migrated.
 Gateway, model, effort and MCP settings apply at the next `taxiway start`,
 which restarts the city.
 

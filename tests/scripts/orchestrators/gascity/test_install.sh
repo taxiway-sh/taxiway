@@ -218,6 +218,15 @@ _expect_way_back "the way back keeps a newer Beads that was asked for" 1.5.3 1.4
   TAXIWAY_SET_VERSION=1.5.0 TAXIWAY_SET_BEADS_VERSION=1.4.0
 _expect_way_back "the way back keeps a newer Beads when another one is saved" 1.5.3 1.4.0 2.6.0 \
   TAXIWAY_SET_VERSION=1.5.0 TAXIWAY_SET_BEADS_VERSION=1.3.1
+_expect_no_command() { # <test name>: version 1.5.0 is refused, and no command is given
+  local out
+  if ! out="$(run_install 2.0.0 TAXIWAY_SET_VERSION=1.5.0)" && [[ "$out" == *"use a new lab for it"* &&
+    "$out" == *"--clear-set version removes it"* && "$out" != *"taxiway up"* && "$out" != *"Installing "* ]]; then
+    _pass "$1"
+  else
+    _fail "$1" "$out"
+  fi
+}
 _expect_way_back "naming an unknown Dolt release moves nothing else" 1.5.0 1.3.1 2.1.7 unreadable-dolt
 _expect_way_back "naming an unknown Dolt release keeps a newer Beads" 1.5.3 1.4.0 2.6.0 unreadable-dolt \
   TAXIWAY_SET_BEADS_VERSION=1.3.1
@@ -225,19 +234,18 @@ printf '#!/usr/bin/env bash\nexit 1\n' > "$bin/bd"
 _expect_install "a release that will not be kept is announced" 1 "Its Beads release is unknown too: the saved release, or else the default one, will be installed" ""
 printf '#!/usr/bin/env bash\nexit 1\n' > "$bin/gc"
 printf '#!/usr/bin/env bash\necho "bd version 1.3.1 (test)"\n' > "$bin/bd"
-_expect_install "another explicit version is refused when Gas City is unknown" 1 "use a new lab for it" 2.0.0 TAXIWAY_SET_VERSION=1.5.0
+_expect_no_command "another explicit version is refused when Gas City is unknown"
+printf '#!/usr/bin/env bash\nexit 1\n' > "$bin/bd"
+_expect_no_command "another explicit version is refused when Gas City and Beads are unknown"
+_expect_install "both releases that will not be kept are announced" 1 "Its Gas City and Beads release is unknown too" ""
+printf '#!/usr/bin/env bash\necho "bd version 1.3.1 (test)"\n' > "$bin/bd"
 printf '#!/usr/bin/env bash\necho 1.5.0\n' > "$bin/gc"
 _expect_install "a saved dolt-version alone moves Beads" 22 "Installing Beads 1.3.2" 2.1.7 TAXIWAY_SET_DOLT_VERSION=2.1.7
 printf '#!/usr/bin/env bash\necho "bd version 1.3.2 (test)"\n' > "$bin/bd"
 _expect_install "a saved dolt-version alone moves Gas City" 22 "Installing Gas City 1.5.3" 2.1.7 TAXIWAY_SET_DOLT_VERSION=2.1.7
 printf '#!/usr/bin/env bash\necho 1.4.9\n' > "$bin/gc"
 printf '#!/usr/bin/env bash\nexit 1\n' > "$bin/bd"
-out="$(run_install 2.0.0 TAXIWAY_SET_VERSION=1.5.0)" || true
-if [[ "$out" == *"use a new lab for it"* && "$out" != *"taxiway up"* ]]; then
-  _pass "no way back is given when a release is unknown"
-else
-  _fail "no way back is given when a release is unknown" "$out"
-fi
+_expect_no_command "no way back is given when a release is unknown"
 printf '#!/usr/bin/env bash\necho "bd version 1.2.9 (test)"\n' > "$bin/bd"
 _expect_install "another explicit version applies with the current Dolt named" 22 "Installing Beads 1.3.1" 2.0.0 \
   TAXIWAY_SET_VERSION=1.5.0 TAXIWAY_SET_DOLT_VERSION=2.0.0

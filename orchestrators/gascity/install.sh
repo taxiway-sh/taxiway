@@ -108,7 +108,7 @@ keep_installed_set() {
   fi
   if [[ "$GASCITY_VERSION" != "$installed_gascity" && "$GASCITY_VERSION" != "$DEFAULT_GASCITY_VERSION" ]]; then
     keep=" To keep the installed releases, now and at later updates: $keep --set dolt-version=$installed_dolt"
-    [[ -z "$unknown" ]] || keep=""
+    [[ -z "$unknown" ]] || keep=" The version setting stays saved: --clear-set version removes it, and the default release then replaces the installed $unknown, whose release is unknown."
     die "Gas City $GASCITY_VERSION comes with Dolt $wanted_dolt, but this lab holds data used with Dolt $installed_dolt: use a new lab for it.$keep"
   fi
 
