@@ -23,6 +23,39 @@ log() { printf '\n\033[1;34m[gascity-start]\033[0m %s\n' "$*"; }
 # read before the lab's env file, which cannot change them.
 readonly _TAXIWAY_COMMAND_FORCE="${TAXIWAY_FORCE:-false}"
 readonly _TAXIWAY_COMMAND_FORCE_CONFIRMED="${TAXIWAY_FORCE_CONFIRMED:-false}"
+FORCE="$_TAXIWAY_COMMAND_FORCE"
+
+# gascity_ensure_city replaces a directory without city.toml, in the start and
+# workspace phases.
+restart_advice() {
+    if [[ -f "$GASCITY_CITY_DIR/city.toml" ]]; then
+        printf 'To restart without deleting it: taxiway up %s --from start --force (if the city is suspended, resume it first)' "${TAXIWAY_LAB:-<lab>}"
+    else
+        printf 'It has no city.toml, so the start and workspace phases replace this directory without asking: first save what you need in it.'
+    fi
+}
+
+# A new city may not take back the repository's tasks, and the former one may
+# hold them. So the city of a lab made with --repo is never deleted here, and the
+# command stops before it changes anything in the city or the repository. The
+# repository is the one Taxiway recorded, read before the lab's env file too.
+if [[ "$FORCE" == "true" && -n "${TAXIWAY_REPO_URL:-}" ]]; then
+    if taxiway_is_plan && ! taxiway_can_inspect; then
+        log "Keeping the Gas City city at $GASCITY_CITY_DIR when there is one"
+        taxiway_plan_detail "--force is then refused, even with --yes, because the lab has a repository"
+    elif [[ -d "$GASCITY_CITY_DIR" && -n "$(ls -A "$GASCITY_CITY_DIR")" ]]; then
+        taxiway_is_plan || exec >&2
+        printf 'ERROR: nothing was deleted. This lab has a repository, and its tasks could be lost with the Gas City city at %s.\n' "$GASCITY_CITY_DIR"
+        printf '       --force is refused here, even with --yes.\n'
+        printf '       %s\n' "$(restart_advice)"
+        printf '       To start again, first save the tasks and the work that is not pushed, then create a new lab:\n'
+        printf '       https://github.com/taxiway-sh/taxiway/blob/main/docs/orchestrators/gascity.md#start-again-with-a-repository\n'
+        taxiway_is_plan && exit 0
+        exit 1
+    fi
+    FORCE=false
+fi
+readonly _TAXIWAY_DELETE_CITY="$FORCE"
 
 if [ -f "${HOME}/.config/taxiway/env" ]; then
     set -a
@@ -37,7 +70,7 @@ if ! taxiway_is_plan; then
     claude_code_write_env "${TAXIWAY_SET_TOOL_SEARCH:-true}" "${TAXIWAY_SET_CLAUDEAI_MCP_SERVERS:-false}"
 fi
 
-FORCE="$_TAXIWAY_COMMAND_FORCE"
+FORCE="$_TAXIWAY_DELETE_CITY"
 TAXIWAY_FORCE_CONFIRMED="$_TAXIWAY_COMMAND_FORCE_CONFIRMED"
 SESSION="gascity"
 FRAGMENT="taxiway.toml"
@@ -56,7 +89,8 @@ fi
 
 confirm_reinitialize() {
     taxiway_confirm_reinitialize "Gas City city" "$GASCITY_CITY_DIR" \
-        "its agent worktrees, sessions, tasks and configuration"
+        "its agent worktrees, sessions, tasks and configuration. Tasks of repositories added by hand may be in it and would be lost" \
+        "$(restart_advice)"
 }
 
 if taxiway_is_plan; then

@@ -344,6 +344,10 @@ rm -f "$tmp/running"
 
 echo ""
 echo "=== gascity start --force deletes the city only when confirmed ==="
+# A lab made without --repo.
+run_start_alone() {
+  run_start env -u TAXIWAY_REPO_URL -u TAXIWAY_WORKSPACE_DIR GC_RIG_PATH= "$@"
+}
 mkdir -p "$city/worktrees/demo"
 git init -q "$city/worktrees/demo"
 echo work > "$city/worktrees/demo/unsaved.txt"
@@ -351,7 +355,7 @@ echo work > "$city/worktrees/demo/unsaved.txt"
 for name in TAXIWAY_FORCE TAXIWAY_FORCE_CONFIRMED FORCE FORCE_CONFIRMED; do
   echo "$name=true"
 done >> "$home/.config/taxiway/env"
-out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false)"
+out="$(run_start_alone TAXIWAY_FORCE=false TAXIWAY_FORCE_CONFIRMED=false)"
 if [[ -f "$city/worktrees/demo/unsaved.txt" ]]; then
   _pass "a plain start keeps the city whatever the env file says"
 else
@@ -359,7 +363,7 @@ else
 fi
 : > "$tmp/gc.log"
 set +e
-out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
+out="$(run_start_alone TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
 status=$?
 set -e
 if [[ "$status" != 0 && -f "$city/worktrees/demo/unsaved.txt" && -f "$city/city.toml" ]]; then
@@ -368,18 +372,88 @@ else
   _fail "keeps the city without --yes" "status $status" "$out"
 fi
 _assert_contains "names the directory" "$out" "--force deletes the Gas City city at $city"
+_assert_contains "warns about the tasks of other repositories" "$out" "Tasks of repositories added by hand may be in it and would be lost"
 _assert_contains "names the worktree with work" "$out" "$city/worktrees/demo: uncommitted files: 1, commits not pushed: 0, stashes: 0"
 _assert_contains "says how to confirm" "$out" "taxiway start demo --force --yes"
-out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
+_assert_contains "says how to restart without a deletion" "$out" "taxiway up demo --from start --force (if the city is suspended, resume it first)"
+mv "$city/city.toml" "$tmp/city.toml"
+set +e
+out="$(run_start_alone TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
+set -e
+_assert_contains "without city.toml, says that the directory is replaced" "$out" "the start and workspace phases replace this directory without asking"
+_assert_not_contains "without city.toml, does not advise a start" "$out" "--from start"
+mv "$tmp/city.toml" "$city/city.toml"
+out="$(run_start_alone TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
 _assert_contains "the plan says that --yes is needed" "$out" "Without --yes, nothing is deleted"
 _assert_not_contains "the plan of a refused command announces no new city" "$out" "Initializing Gas City city"
+out="$(run_start_alone TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=unavailable TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
+_assert_contains "the plan of a stopped lab says that --yes is needed" "$out" "an existing city is deleted only with --yes"
 _assert_not_contains "stops nothing before the confirmation" "$(cat "$tmp/gc.log")" "gc"
 
-out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=true)"
+out="$(run_start_alone TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=true)"
 if [[ ! -e "$city/worktrees/demo" && -f "$city/city.toml" && -d "$rig/.git" ]]; then
   _pass "recreates the city with --yes and keeps the repository"
 else
   _fail "recreates the city with --yes and keeps the repository" "$out"
+fi
+_assert_contains "warns with --yes too" "$out" "Tasks of repositories added by hand may be in it and would be lost"
+
+echo ""
+echo "=== gascity start --force keeps the city of a lab with a repository ==="
+mkdir -p "$city/worktrees/demo"
+echo work > "$city/worktrees/demo/unsaved.txt"
+# The lab's env file cannot hide the repository; it still asks for the deletion
+# and confirms it, from the lines added above.
+echo "TAXIWAY_REPO_URL=" >> "$home/.config/taxiway/env"
+files() { (cd "$tmp" && find work home -type f ! -name '*.log' -exec cksum {} + | sort); }
+refuses() { # refuses <name> <expected status> <variables...>
+  local name="$1" expected="$2" before status
+  shift 2
+  before="$(files)"
+  : > "$tmp/gc.log"
+  : > "$tmp/tmux.log"
+  set +e
+  out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=true "$@")"
+  status=$?
+  set -e
+  if [[ "$status" == "$expected" && "$(files)" == "$before" && ! -s "$tmp/gc.log" && ! -s "$tmp/tmux.log" ]]; then
+    _pass "$name: nothing stopped or changed"
+  else
+    _fail "$name: nothing stopped or changed" "status $status" "$(cat "$tmp/gc.log" "$tmp/tmux.log")" "$out"
+  fi
+  _assert_contains "$name: says so" "$out" "--force is refused here, even with --yes"
+  _assert_not_contains "$name: announces nothing else" "$out" "[gascity-start]"
+}
+refuses "without --yes" 1 TAXIWAY_FORCE_CONFIRMED=false
+refuses "with --yes" 1 TAXIWAY_FORCE_CONFIRMED=true
+refuses "dry run" 0 TAXIWAY_FORCE_CONFIRMED=false TAXIWAY_EXECUTION_MODE=plan
+refuses "dry run with --yes" 0 TAXIWAY_FORCE_CONFIRMED=true TAXIWAY_EXECUTION_MODE=plan
+_assert_contains "says how to restart without a deletion" "$out" "taxiway up demo --from start --force (if the city is suspended, resume it first)"
+mv "$city/city.toml" "$tmp/city.toml"
+refuses "without city.toml" 1 TAXIWAY_FORCE_CONFIRMED=true
+_assert_contains "without city.toml, says that the directory is replaced" "$out" "the start and workspace phases replace this directory without asking"
+_assert_not_contains "without city.toml, does not advise a start" "$out" "--from start"
+mv "$tmp/city.toml" "$city/city.toml"
+out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=true TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=unavailable)"
+_assert_contains "the plan of a stopped lab says that the city is kept" "$out" "--force is then refused, even with --yes"
+_assert_not_contains "the plan of a stopped lab announces no deletion" "$out" "Removing the Gas City city"
+
+mv "$city" "$tmp/former-city"
+: > "$tmp/gc.log"
+out="$(run_start env GC_RIG_PATH= TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
+if [[ -f "$city/city.toml" && -d "$rig/.git" ]]; then
+  _pass "without a city, --force creates one"
+else
+  _fail "without a city, --force creates one" "$out"
+fi
+_assert_not_contains "without a city, nothing is removed" "$out" "Removing existing city"
+rm -rf "$city"
+mkdir "$city"
+out="$(run_start env GC_RIG_PATH= TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
+if [[ -f "$city/city.toml" ]]; then
+  _pass "with an empty directory, --force goes on like a plain start"
+else
+  _fail "with an empty directory, --force goes on like a plain start" "$out"
 fi
 
 echo ""
