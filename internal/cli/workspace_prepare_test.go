@@ -562,7 +562,7 @@ func TestWorkspaceRefreshKeepsABranchTheLabMovedBack(t *testing.T) {
 	require.Contains(t, warnings, "git fetch origin 'refs/taxiway/source/heads/main'")
 }
 
-func TestSourceVersionHintIsSafeToPrintAndRun(t *testing.T) {
+func TestSourceVersionHintQuotesTheRef(t *testing.T) {
 	require.Equal(t, `to get the source version in the lab: git fetch origin 'refs/heads/$(é)'`, sourceVersionHint("refs/heads/$(é)"))
 	require.Equal(t, `to get the source version in the lab: git fetch origin 'refs/heads/it'\''s'`, sourceVersionHint("refs/heads/it's"))
 	for ref, want := range map[string]string{
