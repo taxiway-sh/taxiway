@@ -4,7 +4,8 @@
 # Creates the city when missing, routes every Claude agent through the lab's
 # LiteLLM gateway with a Taxiway-managed config fragment, restarts the Gas City
 # supervisor so it carries the current lab environment, waits for the city's
-# agent sessions and opens the `gascity` workspace shell session.
+# agent sessions unless the city is suspended, and opens the `gascity`
+# workspace shell session.
 
 set -euo pipefail
 
@@ -73,7 +74,7 @@ if taxiway_is_plan; then
     else
         taxiway_plan_detail "vm guest: gc start with its systemd user unit"
     fi
-    log "Waiting for Gas City agent sessions"
+    log "Waiting for Gas City agent sessions unless the city is suspended"
     if taxiway_can_inspect && tmux has-session -t "$SESSION" 2>/dev/null; then
         log "Stopping existing tmux session '$SESSION'"
     fi
@@ -303,6 +304,17 @@ else
 fi
 (cd "$GASCITY_CITY_DIR" && timeout 300 gc start "$GASCITY_CITY_DIR") || supervisor_failed
 
+# city_is_suspended reports whether the user paused the city with `gc suspend`.
+# A suspended city starts no agent session until `gc resume`.
+city_is_suspended() {
+    [[ "$(cd "$GASCITY_CITY_DIR" && timeout 60 gc status --json 2>/dev/null | jq -r '.suspended' 2>/dev/null)" == true ]]
+}
+
+report_suspended_city() {
+    log "The city is suspended: no agent runs until you resume it"
+    echo "In 'taxiway shell ${TAXIWAY_LAB:-<lab>}', run: cd $GASCITY_CITY_DIR && gc resume"
+}
+
 # wait_for_sessions waits until the city reports active agent sessions and no
 # session is still pending creation.
 wait_for_sessions() {
@@ -323,14 +335,23 @@ PY
         fi
         sleep 3
     done
+    # The first check may have failed or timed out while the city was starting.
+    if city_is_suspended; then
+        report_suspended_city
+        return 0
+    fi
     echo "ERROR: timed out after ${READY_TIMEOUT}s waiting for Gas City agent sessions" >&2
     (cd "$GASCITY_CITY_DIR" && timeout 30 gc session list) >&2 || true
     tail -n 40 "$HOME/.gc/supervisor.log" >&2 2>/dev/null || true
     return 1
 }
 
-log "Waiting for Gas City agent sessions"
-wait_for_sessions
+if city_is_suspended; then
+    report_suspended_city
+else
+    log "Waiting for Gas City agent sessions"
+    wait_for_sessions
+fi
 # Only Lima labs forward the dashboard to the host; Docker labs do not publish it.
 if [[ "${TAXIWAY_GUEST_KIND:-}" == vm && -n "${TAXIWAY_DASHBOARD_HOST_PORT:-}" ]]; then
     echo "Dashboard: http://127.0.0.1:${TAXIWAY_DASHBOARD_HOST_PORT}"

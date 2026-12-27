@@ -75,9 +75,10 @@ login, as with the other Claude Code adapters.
 `taxiway start` stops a running city and the machine-wide Gas City supervisor,
 then starts them again with Gas City's official method for the lab's
 environment type (`TAXIWAY_GUEST_KIND`), so the supervisor carries the current
-lab environment and fragment. It then waits (bounded, 240 seconds by default)
-until the city reports active agent sessions and none is still being created,
-and opens the `gascity` tmux session used by `taxiway shell` and
+lab environment and fragment. Unless the city is
+[suspended](#pause-the-city), it then waits (bounded, 240 seconds by default)
+until the city reports active agent sessions and none is still being created.
+It then opens the `gascity` tmux session used by `taxiway shell` and
 `taxiway record`.
 
 | Lab | Guest | Supervisor |
@@ -134,8 +135,8 @@ The adapter exposes these settings through `--set`:
 | Setting | Description | Default |
 |---|---|---|
 | `version` | Exact Gas City release, verified against its published checksums | `1.5.0` |
-| `beads-version` | [Beads](https://github.com/gastownhall/beads) (`bd`) release override; omitted uses the Gas City compatibility matrix | Adapter default (`1.3.1`) |
-| `dolt-version` | [Dolt](https://github.com/dolthub/dolt) release override; omitted uses the Gas City compatibility matrix | Adapter default (`2.2.0`) |
+| `beads-version` | [Beads](https://github.com/gastownhall/beads) (`bd`) release override; omitted uses the Gas City compatibility matrix, except in a [lab that holds data](#dolt-and-existing-data) | Adapter default (`1.3.1`) |
+| `dolt-version` | [Dolt](https://github.com/dolthub/dolt) release override; omitted uses the Gas City compatibility matrix, except in a [lab that holds data](#dolt-and-existing-data) | Adapter default (`2.1.7`) |
 | `template` | Template for a new city: `gastown` or `minimal` (both define always-on sessions, which start waits for) | `gastown` |
 | `claude-code-version` | Claude Code CLI release used by Gas City agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed with `--model` to every agent through LiteLLM | `claude-opus-5-5` |
@@ -150,9 +151,10 @@ release without a mapping requires both `beads-version` and `dolt-version`.
 Gas City and Beads archives are verified against their published checksums, and
 the default Dolt archive against a pinned digest.
 
-Settings persist with the lab; `--clear-set` restores the default. Gateway,
-model, effort and MCP settings apply at the next `taxiway start`, which
-restarts the city.
+Settings persist with the lab; `--clear-set` restores the default, except for
+the installed releases of a [lab that holds data](#dolt-and-existing-data).
+Gateway, model, effort and MCP settings apply at the next `taxiway start`,
+which restarts the city.
 
 The install phase also disables Beads anonymous usage metrics
 (`bd metrics off`, stored in `~/.config/bd`) in Gas City labs.
@@ -163,6 +165,23 @@ Example:
 taxiway up mylab --type gascity --repo https://github.com/org/repo \
   --set template=minimal --set model=claude-sonnet-5-5
 ```
+
+### Dolt and Existing Data
+
+In a lab that already holds data in `/lab/work`, Taxiway never changes the Dolt
+release by itself: another release may change a city's data for good, or fail to
+read it. When the install phase would change it, it keeps the installed Gas
+City, Beads and Dolt, and says what it did not apply. An explicit
+`beads-version` still applies. To install another `version` on the current Dolt
+release, name that release with `dolt-version`.
+
+When the lab holds data and its Dolt release is unknown, the install phase
+stops and asks for `dolt-version`: name the release that wrote the data. The
+former default was `2.2.0`.
+
+To get another Dolt release, use a new lab. An explicit `dolt-version` still
+changes it in an existing lab, but Taxiway makes no copy of the data first and
+the change may be permanent.
 
 ## Shell Behavior
 
@@ -192,17 +211,16 @@ An idle `gastown` city keeps calling the model (see
 cd /lab/work/gc && gc suspend
 ```
 
-Before you use it again, or before a Taxiway command restarts the city:
+To use it again:
 
 ```bash
 cd /lab/work/gc && gc resume
 ```
 
 `gc suspend` stops the agent sessions, and the city stays suspended until
-`gc resume`, even when the lab is stopped and started again. Resume it before
-you stop the lab: Taxiway's start phase waits for active agent sessions, so
-restarting a suspended city times out. If that happens, `taxiway start --force`
-recreates the city, without its state; `taxiway reset` also deletes the city.
+`gc resume`, even when the lab is stopped and started again. Taxiway's start
+phase keeps it suspended: it does not wait for agents, prints the command that
+resumes the city and opens the `gascity` session.
 
 ## Reset
 
