@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -42,6 +43,24 @@ func TestListShowsHealthyLabsWhenOthersCannotBeInspected(t *testing.T) {
 	require.ErrorContains(t, err, "inspect lab corrupt: labref: parse corrupt")
 	require.ErrorContains(t, err, "inspect lab refused: ")
 	require.ErrorContains(t, err, "inspection refused")
+}
+
+func TestListShowsHealthyLabsWhenADriverProgramIsMissing(t *testing.T) {
+	_, state, _, _, _ := buildUpTestRoot(t)
+	t.Setenv("PATH", t.TempDir())
+	for lab, driverName := range map[string]string{"healthy": "mock", "vm": "lima"} {
+		require.NoError(t, config.WriteLabRef(state.Flags.StateDir, lab, config.LabRef{Lab: lab, Orch: "gastown", Driver: driverName}))
+		require.NoError(t, config.EnsureCreatedAt(state.Flags.StateDir, lab))
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(state.Flags.StateDir, "healthy", "state"), []byte("stopped"), 0o644))
+
+	var out bytes.Buffer
+	err := printList(context.Background(), state, &out)
+
+	require.Regexp(t, `(?m)^healthy +gastown +stopped `, out.String())
+	require.Regexp(t, `(?m)^vm +gastown +unknown .* lima `, out.String())
+	require.ErrorContains(t, err, "inspect lab vm: ")
+	require.ErrorIs(t, err, exec.ErrNotFound)
 }
 
 func TestListOfOneLabReportsOnlyItsInspectionError(t *testing.T) {

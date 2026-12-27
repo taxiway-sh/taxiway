@@ -45,8 +45,8 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 A lab that cannot be inspected is listed with the status `unknown`.
 `taxiway list` and `taxiway status` still show every other lab, then print the
 error and exit with a nonzero status. `taxiway list` itself needs the program
-of the selected driver, `docker` or `limactl`. Any other state that Docker or
-Lima reports, such as `paused` or `broken`, is shown under its own name.
+of the selected driver, `docker` or `limactl`. States such as `paused`, `dead`
+or `broken` are shown under their own name instead of `stopped`.
 
 ## Runtime
 
