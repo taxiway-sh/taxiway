@@ -723,11 +723,17 @@ func resumeStoppedLab(ctx context.Context, state *RootState, ref config.LabRef, 
 	}
 	if !ready {
 		if running {
-			fmt.Fprintf(opts.out, "Lab %q was not completely created — finishing its setup\n", ref.Lab)
+			fmt.Fprintf(opts.out, "Lab %q is already running — checking its setup\n", ref.Lab)
 		} else {
 			fmt.Fprintf(opts.out, "Lab %q is stopped — starting it\n", ref.Lab)
 			if err := clearStoppedLabMarkers(state, stateDir, id); err != nil {
 				return false, err
+			}
+		}
+		// The lab mounts both directories, so they must exist before it starts.
+		for _, name := range []string{"git", "recordings"} {
+			if err := os.MkdirAll(filepath.Join(stateDir, ref.Lab, name), 0o755); err != nil {
+				return false, fmt.Errorf("create %s dir for %s: %w", name, id, err)
 			}
 		}
 		if err := d.Start(ctx, id); err != nil {

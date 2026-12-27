@@ -30,7 +30,8 @@ taxiway gateway <lab>
 ```
 
 `taxiway up <lab>` and `taxiway run <lab>` also run the `gateway` phase
-automatically.
+automatically. On a lab whose gateway is already set up, `taxiway create <lab>`
+and `taxiway up <lab> --from <phase>`, with a later phase, reconcile it too.
 
 Print the lab endpoint and key:
 

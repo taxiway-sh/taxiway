@@ -856,6 +856,30 @@ func TestResumeRestartsStoppedLab(t *testing.T) {
 	}
 }
 
+func TestResumeWithSkipGatewayLeavesTheGatewayAlone(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	gatewayStarts := 0
+	orig := ensureLabLiteLLMSidecarForUp
+	ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef) error {
+		gatewayStarts++
+		return nil
+	}
+	t.Cleanup(func() { ensureLabLiteLLMSidecarForUp = orig })
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+	require.NoError(t, err)
+	require.True(t, phases.Done(state.Flags.StateDir, idName("gastown"), phases.PhaseGateway))
+	_, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+	require.NoError(t, err)
+	starts := countStr(mock.ExecLog, "start.sh")
+	gatewayStarts = 0
+
+	_, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "start", "--skip-gateway")
+
+	require.NoError(t, err)
+	require.Zero(t, gatewayStarts)
+	require.Equal(t, starts+1, countStr(mock.ExecLog, "start.sh"))
+}
+
 func TestResumeRetryStartsAgentsAfterGatewayFailure(t *testing.T) {
 	for _, command := range [][]string{{"up", "gastown"}, {"up", "gastown", "--from", "start"}, {"run", "gastown"}} {
 		t.Run(strings.Join(command, " "), func(t *testing.T) {
