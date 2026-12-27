@@ -46,6 +46,9 @@ type RootState struct {
 	Proxy         proxyRuntime
 
 	dockerMemoryChecked bool
+	// repoRefGiven is set when the current command names the repository's ref,
+	// which may otherwise come from the saved lab.
+	repoRefGiven bool
 }
 
 // Execute builds the root command and runs it.
