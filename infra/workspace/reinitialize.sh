@@ -74,7 +74,7 @@ taxiway_unpushed_git_work() {
             "$(_taxiway_count_lines "$changes")" "$commits" "$(_taxiway_count_lines "$stashes")"
     done < <(printf '%s\n' "$found" | sort)
     if [[ "$incomplete" == true ]]; then
-        printf '  - some folders could not be read; the list may be incomplete\n'
+        printf '  - some folders could not be searched; the list may be incomplete\n'
     fi
 }
 

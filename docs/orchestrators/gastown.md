@@ -104,7 +104,8 @@ mail. Without `--yes`, the command lists the Git work it would delete and stops.
 
 The command stops the services of the HQ first. If something still works in the HQ
 or its database port stays in use, it fails and deletes nothing; `taxiway up <lab>
---from start --force` then starts the services again.
+--from start --force` then starts the services again. If the new HQ cannot be
+created, `taxiway up <lab> --from gateway --force` tries again.
 
 The new HQ has no rig. With a repository, add it back and start its crew:
 
