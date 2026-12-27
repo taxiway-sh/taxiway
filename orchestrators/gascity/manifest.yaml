@@ -5,20 +5,22 @@ agents:
   - claude-code
 settings:
   - name: version
-    description: Gas City release installed in the Lab; an exact release, verified against its published checksums
+    description: Gas City release installed in the Lab; an exact release, verified against its published checksums. A lab that holds data keeps its installed release if the default would change Dolt.
     default: "1.5.0"
     examples:
       - "1.5.0"
     phases:
       - install
   - name: beads-version
-    description: Beads (bd) release override; omitted uses the Gas City compatibility matrix, or keeps the installed release if that would change Dolt in a lab that holds data
+    description: Beads (bd) release override
+    default_note: selected from the Gas City compatibility matrix; a lab that holds data keeps its installed release if the matrix would change Dolt
     examples:
       - "1.3.1"
     phases:
       - install
   - name: dolt-version
-    description: Dolt release override; omitted uses the Gas City compatibility matrix, or keeps the installed release if that would change Dolt in a lab that holds data
+    description: Dolt release override
+    default_note: selected from the Gas City compatibility matrix; a lab that holds data keeps its installed release if the matrix would change Dolt
     examples:
       - "2.1.7"
     phases:

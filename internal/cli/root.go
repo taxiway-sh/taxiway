@@ -13,9 +13,11 @@ import (
 	"github.com/taxiway-sh/taxiway/internal/driver"
 )
 
+// Set at link time by a release (.goreleaser.yaml) and by make build. A plain go
+// build keeps these values, which name no release.
 var (
-	Version   = "0.1.0"
-	Commit    = "dev"
+	Version   = "dev"
+	Commit    = "unknown"
 	BuildDate = "unknown"
 )
 
@@ -55,7 +57,8 @@ func Execute() {
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// Skip driver init for built-in cobra commands and no-driver commands.
-			skip := map[string]bool{"version": true, "completion": true, "help": true}
+			// Suggestions only read files.
+			skip := map[string]bool{"version": true, "completion": true, "help": true, cobra.ShellCompRequestCmd: true}
 			if skip[cmd.Name()] {
 				return nil
 			}
@@ -106,6 +109,7 @@ func Execute() {
 		newVersionCmd(state),
 	)
 	configureCommandGroups(root)
+	configureCompletion(root)
 
 	if err := root.Execute(); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)

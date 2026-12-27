@@ -24,11 +24,10 @@ func TestNormaliseDockerState(t *testing.T) {
 		{"running", "running"},
 		{"exited", "stopped"},
 		{"created", "stopped"}, // container stuck at docker run (never started)
-		{"paused", "stopped"},
-		{"dead", "stopped"},
-		{"restarting", "stopped"},
-		{"removing", "stopped"},
-		{"", "stopped"},
+		{"paused", "paused"},
+		{"dead", "dead"},
+		{"restarting", "restarting"},
+		{"removing", "removing"},
 	}
 	for _, tc := range cases {
 		got := normaliseDockerState(tc.in)
@@ -419,6 +418,14 @@ exit 1
 	require.Equal(t, "stopped", status.State)
 	require.Equal(t, "docker", status.Driver)
 	require.False(t, status.Created.IsZero())
+}
+
+func TestDockerStatusWithoutReportedStateFails(t *testing.T) {
+	installFakeDocker(t, "#!/bin/sh\nexit 0\n")
+
+	_, err := NewDockerDriver(t.TempDir()).Status(context.Background(), "taxiway-demo")
+
+	require.ErrorContains(t, err, "docker inspect taxiway-demo: no state reported")
 }
 
 func TestDockerMissingInspectionMeansAbsent(t *testing.T) {
