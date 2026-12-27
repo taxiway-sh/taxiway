@@ -58,9 +58,8 @@ print_add_repository() {
 # then fails and says why.
 gastown_rig_known() {
     local rigs
-    rigs="$(gt rig list 2>/dev/null)" || return 0
-    # A rig's line holds a status sign and the name, and nothing else.
-    awk -v name="$TAXIWAY_RIG_NAME" 'NF == 2 && $2 == name { found = 1 } END { exit !found }' <<<"$rigs"
+    rigs="$(gastown_list_names gt rig list 2>/dev/null)" || return 0
+    grep -Fxq "$TAXIWAY_RIG_NAME" <<<"$rigs"
 }
 
 if taxiway_is_plan; then

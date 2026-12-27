@@ -61,3 +61,24 @@ gastown_wait_for_free_port() {
         sleep 1
     done
 }
+
+# gastown_list_names <gt list command...> prints the names that the command lists,
+# one per line. The display starts each line with a status sign, so it is not read.
+gastown_list_names() {
+    local answer
+    answer="$("$@" --json)" || return 1
+    python3 -c '
+import json, sys
+
+answer = sys.argv[1].strip()
+# With nothing to list, Gas Town prints a sentence instead of JSON. About rigs, it
+# prints the first sentence alone when it cannot read its registry.
+no_rig = answer.startswith("No rigs configured.") and "Add one with:" in answer
+if not no_rig and answer != "No crew workspaces found.":
+    try:
+        names = [item["name"] for item in json.loads(answer)]
+    except (KeyError, TypeError, ValueError):
+        sys.exit("ERROR: Gas Town did not answer with a list of names")
+    print("\n".join(names))
+' "$answer"
+}

@@ -367,6 +367,15 @@ func runE2EStartForceActions(t *testing.T, root *cobra.Command, tb *dockerTestBu
 				runE2EAssert(t, "assert:workspace-agent-started", func(t *testing.T) { expectations.assertWorkspaceStarted(t, state, id) })
 			}
 		})
+		draft := expectations.workspace(t).repository + "/e2e-draft.txt"
+		runE2EStep(t, "fixture:add-draft-to-workspace", func(t *testing.T) { runScript(t, "echo draft > '"+draft+"'") })
+		t.Cleanup(func() {
+			_, _ = state.Driver.Exec(context.Background(), id, driver.ExecRequest{Argv: []string{"rm", "-f", draft}})
+		})
+		runE2EStep(t, e2eCommandStepAt("existing-rig", "workspace"), func(t *testing.T) {
+			runE2ECommand(t, root, tb, "workspace", lab)
+			runE2EAssert(t, "assert:workspace-draft-preserved", func(t *testing.T) { runScript(t, "test -f '"+draft+"'") })
+		})
 	}
 }
 

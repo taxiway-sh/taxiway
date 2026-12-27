@@ -148,6 +148,10 @@ differs, then fails with an explicit error.
 Use distinct lab names or rename one repository upstream to avoid the
 post-sanitization collision.
 
+Running the workspace phase again on the same repository keeps the clones of the
+rig and its crew, with their uncommitted work. It replaces work that was pushed
+only to the lab's repository: fetch it first.
+
 ## Reset
 
 `taxiway reset` stops the services of the HQ, its agents and the lab's tmux
