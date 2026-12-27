@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -437,9 +438,11 @@ func newRunCmd(state *RootState) *cobra.Command {
 			if err := preflightWorkspaceWorkingDirectory(state, ref, id, stateDir, opts); err != nil {
 				return err
 			}
+			settingsBefore := ref.Settings
 			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
 				return err
 			}
+			opts.agentVersionChanged = agentVersionChanged(settingsBefore, ref.Settings)
 			if opts.profileChanged, err = applyProfileSelection(ctx, state, id, &ref, profileSel); err != nil {
 				return err
 			}
@@ -463,6 +466,7 @@ type runUpOpts struct {
 	force                   bool
 	from                    phases.Phase
 	requirePrepareCompleted bool
+	agentVersionChanged     bool
 	prepareOnly             bool
 	skipGateway             bool
 	skipWorkspace           bool
@@ -523,6 +527,15 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		inspectionAvailable, err = d.Exists(ctx, id)
 		if err != nil {
 			return err
+		}
+		if opts.requirePrepareCompleted && !inspectionAvailable {
+			// The markers may be left: prepare would then install nothing in a new lab.
+			plan.Step(opts.planName, "The lab does not exist: without --dry-run, this command saves nothing and stops")
+			plan.Detail("to create it from the beginning: " + resumeFromBeginningCommand(ref))
+		} else if opts.requirePrepareCompleted && (opts.agentVersionChanged || !phases.Done(stateDir, id, phases.PhaseVerify)) {
+			// A new version clears the marker of verify, which a dry run keeps.
+			plan.Step(opts.planName, "The lab must be prepared first: without --dry-run, this command saves its new settings, if any, and stops")
+			plan.Detail("then run: " + prepareCommand(ref) + ", and this command again")
 		}
 	}
 
@@ -1131,14 +1144,23 @@ func newShellCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
+// shellInputEnterDelay separates the text from Enter. Codex (0.180.0) makes Enter a
+// new line for 120 ms after it handles fast input (PASTE_ENTER_SUPPRESS_WINDOW).
+// Claude Code also leaves some prompts unsent without a wait, for a reason not
+// known. This is a mitigation: no fixed wait is enough while the agent is busy.
+const shellInputEnterDelay = 300 * time.Millisecond
+
 func sendShellInput(ctx context.Context, d driver.Driver, id string, target shellTarget, input string) error {
 	if target.SessionName == "" || !target.RequiresTmux {
 		return fmt.Errorf("shell --input requires a tmux-backed shell target")
 	}
-	for _, argv := range [][]string{
-		{"tmux", "send-keys", "-l", "-t", target.SessionName, input},
+	for i, argv := range [][]string{
+		{"tmux", "send-keys", "-l", "-t", target.SessionName, "--", input},
 		{"tmux", "send-keys", "-t", target.SessionName, "Enter"},
 	} {
+		if i > 0 {
+			time.Sleep(shellInputEnterDelay)
+		}
 		var stdout, stderr strings.Builder
 		res, err := d.Exec(ctx, id, driver.ExecRequest{
 			Argv:   argv,
