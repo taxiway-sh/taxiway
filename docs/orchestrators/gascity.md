@@ -246,10 +246,11 @@ fails without deleting anything.
   bundles [gastownhall/gascity-packs#205](https://github.com/gastownhall/gascity-packs/pull/205)
   is tracked in #260.
 - `gc start` can refuse a city that its supervisor is still starting, with
-  "its hosting mode is unavailable"
-  ([gastownhall/gascity#9946](https://github.com/gastownhall/gascity/issues/9946)),
-  so start waits for that city first in a Docker lab. This workaround goes away
-  once a release that fixes it is pinned.
+  "its hosting mode is unavailable", so start waits for that city first in a
+  Docker lab.
+  [gastownhall/gascity#9946](https://github.com/gastownhall/gascity/issues/9946)
+  reports the same refusal in another case, and its fix may not cover this one.
+  This workaround goes away once restarting a stopped lab works without it.
 - On Lima, the gateway key is also stored in Gas City's supervisor unit, and
   sessions receive it through `tmux -e` arguments; see
   [Gateway key exposure](#gateway-key-exposure) (tracked in #180).

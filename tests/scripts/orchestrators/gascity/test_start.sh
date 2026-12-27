@@ -154,10 +154,11 @@ case "$status" in
   died) rm -f "$GC_RUNNING"; exit 7 ;;
   none)
     # A city that left the list no longer holds its lock.
-    ((asked == 0)) || touch "$GC_RUNNING.city"
+    [[ ! -f "$GC_RUNNING.listed" ]] || touch "$GC_RUNNING.city"
     printf '{"items":[]}\n'; exit 0 ;;
   running) running=true; status=""; touch "$GC_RUNNING.city" ;;
   init_failed) touch "$GC_RUNNING.city" "$GC_RUNNING.failed" ;;
+  *) touch "$GC_RUNNING.listed" ;;
 esac
 printf '{"items":[{"name":"other","path":"/other","running":true},{"name":"gc","path":"%s","running":%s,"status":"%s"}]}\n' \
   "$GC_CITY_LISTED" "$running" "$status"
@@ -367,7 +368,7 @@ echo "=== gascity start waits for a city that the new supervisor starts by itsel
 # at once, and `gc start` refuses it until the supervisor reports it.
 restart_listed_city() { # <statuses> [env assignment...]
   local statuses="$1"; shift
-  rm -f "$tmp/running" "$tmp/running.city" "$tmp/running.asked" "$tmp/running.failed"
+  rm -f "$tmp/running" "$tmp/running.city" "$tmp/running.asked" "$tmp/running.failed" "$tmp/running.listed"
   : > "$tmp/gc.log"
   status=0
   out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_GUEST_KIND=container \
@@ -437,6 +438,17 @@ rm -f "$tmp/running"
 : > "$tmp/gc.log"
 out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_GUEST_KIND=container)"
 _assert_not_contains "does not wait for a city that is not registered" "$(cat "$tmp/gc.log")" "curl "
+
+for limit in 5m 0 -1; do
+  : > "$tmp/gc.log"
+  status=0
+  out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_GUEST_KIND=container TAXIWAY_GASCITY_START_TIMEOUT_SECONDS="$limit")" || status=$?
+  if [[ "$status" != 0 && ! -s "$tmp/gc.log" && "$out" == *"TAXIWAY_GASCITY_START_TIMEOUT_SECONDS must be a positive whole number"* ]]; then
+    _pass "rejects a start limit of $limit before any change"
+  else
+    _fail "rejects a start limit of $limit before any change" "status=$status" "$out"
+  fi
+done
 
 echo ""
 echo "=== gascity start uses gc start alone in a VM guest ==="

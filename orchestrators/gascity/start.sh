@@ -2,10 +2,11 @@
 # start.sh — start phase for gascity.
 #
 # Creates the city when missing, routes every Claude agent through the lab's
-# LiteLLM gateway with a Taxiway-managed config fragment, restarts the Gas City
-# supervisor so it carries the current lab environment, waits for a city that
-# the new supervisor starts by itself, waits for the city's agent sessions unless the city is suspended, and opens the `gascity`
-# workspace shell session.
+# LiteLLM gateway with a Taxiway-managed config fragment and restarts the Gas
+# City supervisor so it carries the current lab environment. It then waits for a
+# city that the new supervisor starts by itself, and for the city's agent
+# sessions unless the city is suspended, and opens the `gascity` workspace shell
+# session.
 
 set -euo pipefail
 
@@ -37,6 +38,10 @@ FRAGMENT="taxiway.toml"
 GASCITY_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
 TAXIWAY_LITELLM_BASE_URL="${TAXIWAY_LITELLM_BASE_URL:-http://${TAXIWAY_LAB:-lab}.litellm.internal:4000}"
 START_TIMEOUT="${TAXIWAY_GASCITY_START_TIMEOUT_SECONDS:-300}"
+if [[ ! "$START_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+    echo "ERROR: TAXIWAY_GASCITY_START_TIMEOUT_SECONDS must be a positive whole number (got '$START_TIMEOUT')" >&2
+    exit 1
+fi
 READY_TIMEOUT="${TAXIWAY_GASCITY_READY_TIMEOUT_SECONDS:-240}"
 # Gas City's official runtime differs by environment: its container images run
 # the supervisor in the foreground under an init, while `gc start` installs a
@@ -307,13 +312,17 @@ PY
 
 # wait_for_listed_city waits until the supervisor has started a city that is
 # still registered. A stopped lab never ran `gc stop`, which unregisters the
-# city, so a new supervisor starts it by itself. Until that ends, `gc start`
-# can find the city's lock taken by a controller that does not answer yet, and
-# refuses it (gastownhall/gascity#9946). A suspended city runs too, without
-# agents. A start that failed is left to `gc start`, which reports it. Remove
-# this wait once a release that fixes gastownhall/gascity#9946 is pinned.
+# city, so a new supervisor starts it by itself. Meanwhile it can hold the city's
+# controller lock without a controller socket, and `gc start` then refuses the
+# city. With Gas City 1.5.3, the cause is probably the supervisor's check of the
+# stores under Beads 1.3.x, which takes that lock early in the start (read in its
+# sources, not traced). A suspended city runs too, without agents. A start that
+# failed is left to `gc start`, which reports it.
+# gastownhall/gascity#9946 reports the same refusal after `gc start` restarted
+# the supervisor itself, so its fix may not cover this case: remove this wait
+# only when `taxiway down` then `taxiway up` passes ten times of ten without it.
 wait_for_listed_city() {
-    local city listed url state last="" deadline=$((SECONDS + START_TIMEOUT))
+    local city listed url state last="" deadline
     city="$(cd "$GASCITY_CITY_DIR" && pwd -P)"
     if ! listed="$(timeout 30 gc cities --json | jq --arg city "$city" 'any(.cities[]; .path == $city)')"; then
         echo "Could not read the registered cities; not waiting for the supervisor to start one" >&2
@@ -322,6 +331,7 @@ wait_for_listed_city() {
     [[ "$listed" == true ]] || return 0
     url="$(supervisor_api_url)" || return 1
     echo "The supervisor is starting the registered city; waiting for it"
+    deadline=$((SECONDS + START_TIMEOUT))
     while (( SECONDS < deadline )); do
         # curl does not exempt the loopback address from a proxy by itself.
         if state="$(curl --silent --fail --noproxy '*' --max-time 10 "$url/v0/cities" 2>/dev/null \
