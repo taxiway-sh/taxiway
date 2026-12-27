@@ -35,7 +35,7 @@ func newCreateCmd(state *RootState) *cobra.Command {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
-			ref, err := makeLabRef(a[0], orchType)
+			ref, err := labRefToCreate(context.Background(), state, a[0], orchType)
 			if err != nil {
 				return err
 			}
@@ -50,6 +50,9 @@ func newCreateCmd(state *RootState) *cobra.Command {
 				}
 				plan.Finish()
 				return nil
+			}
+			if err := saveRestoredName(ctx, state, ref.Lab); err != nil {
+				return err
 			}
 			if err := labUp(ctx, state, ref, os.Stderr); err != nil {
 				return err
@@ -111,6 +114,9 @@ func newRmCmd(state *RootState) *cobra.Command {
 				forkName := repoBasename(ref.Workspace.Fork)
 				fmt.Fprintf(cmd.OutOrStdout(), "Warning: lab %q has a workspace fork that must be deleted manually:\n  Repo: %s\n  URL:  %s\n\n", lab, forkName, ref.Workspace.Fork)
 			}
+			for _, other := range labsSharingGateway(state, ref) {
+				fmt.Fprintf(cmd.OutOrStdout(), "Warning: labs %q and %q share one gateway, which is removed too.\n  To give %q its own again: taxiway gateway %s\n\n", lab, other, other, other)
+			}
 			if state.Flags.DryRun {
 				plan := newDryRunPlan(cmd.OutOrStdout(), "operation", "rm", ref.Lab)
 				if err := planRemove(state, ref, plan); err != nil {
@@ -164,6 +170,25 @@ func newRmCmd(state *RootState) *cobra.Command {
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "skip confirmation prompt")
 	addDryRunFlag(cmd, state)
 	return cmd
+}
+
+// labsSharingGateway returns the other labs whose gateway is also that of ref.
+// Names such as my-lab and my_lab give the same one; new labs cannot have it.
+func labsSharingGateway(state *RootState, ref config.LabRef) []string {
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	if !labGatewayStateExists(stateDir, ref) {
+		return nil
+	}
+	runtime := state.proxyRuntime()
+	project := labLiteLLMComposeProject(runtime.Context, runtime.ContextID, ref.Lab)
+	var labs []string
+	for _, other := range readableLabRefs(stateDir) {
+		if idName(other.Lab) != idName(ref.Lab) && labGatewayStateExists(stateDir, other) &&
+			labLiteLLMComposeProject(runtime.Context, runtime.ContextID, other.Lab) == project {
+			labs = append(labs, other.Lab)
+		}
+	}
+	return labs
 }
 
 func labGatewayStateExists(stateDir string, ref config.LabRef) bool {

@@ -82,6 +82,8 @@ type MockDriver struct {
 	// FailWriteLabRef, when true, makes WriteLabRef always return an error.
 	// Used to test rollback behaviour in labUp.
 	FailWriteLabRef bool
+	// RecordingsDirs maps a lab ID to the host directory it mounts at /lab/recordings.
+	RecordingsDirs map[string]string
 }
 
 // NewMockDriver creates a MockDriver backed by stateDir.
@@ -415,4 +417,12 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 		}
 	}
 	return ExecResult{ExitCode: code, Duration: dur}, nil
+}
+
+// RecordingsDir returns the directory that a test gave to the lab.
+func (m *MockDriver) RecordingsDir(_ context.Context, id string) (string, error) {
+	if dir := m.RecordingsDirs[id]; dir != "" {
+		return dir, nil
+	}
+	return "", fmt.Errorf("mock: no recordings mount for %q", id)
 }

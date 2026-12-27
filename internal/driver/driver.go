@@ -37,6 +37,10 @@ type Driver interface {
 	WriteLabRef(ctx context.Context, id string, ref config.LabRef) error
 	ReadLabRef(ctx context.Context, id string) (config.LabRef, bool, error)
 
+	// RecordingsDir returns the host directory that the lab mounts at
+	// /lab/recordings, which holds the lab's name at its creation.
+	RecordingsDir(ctx context.Context, id string) (string, error)
+
 	// File transfer
 	// Copy copies a local file into the lab at the given destination path.
 	Copy(ctx context.Context, id, srcHost, dstLab string) error

@@ -13,6 +13,8 @@ import (
 	"text/template"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/taxiway-sh/taxiway/internal/config"
 	"github.com/taxiway-sh/taxiway/internal/event"
 )
@@ -411,4 +413,27 @@ func (l *LimaDriver) WriteLabRef(_ context.Context, id string, ref config.LabRef
 // ReadLabRef reads the lab ref sidecar via the config package.
 func (l *LimaDriver) ReadLabRef(_ context.Context, id string) (config.LabRef, bool, error) {
 	return config.ReadLabRef(l.stateDir, id)
+}
+
+// RecordingsDir reads the recordings mount in the configuration kept at creation.
+func (l *LimaDriver) RecordingsDir(_ context.Context, id string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(l.stateDir, config.LabDirOf(id), "agent-lab.yaml"))
+	if err != nil {
+		return "", fmt.Errorf("read the configuration of lab %q: %w", id, err)
+	}
+	var lab struct {
+		Mounts []struct {
+			Location   string `yaml:"location"`
+			MountPoint string `yaml:"mountPoint"`
+		} `yaml:"mounts"`
+	}
+	if err := yaml.Unmarshal(data, &lab); err != nil {
+		return "", fmt.Errorf("read the configuration of lab %q: %w", id, err)
+	}
+	for _, mount := range lab.Mounts {
+		if mount.MountPoint == "/lab/recordings" && mount.Location != "" {
+			return mount.Location, nil
+		}
+	}
+	return "", fmt.Errorf("lab %q does not mount /lab/recordings", id)
 }

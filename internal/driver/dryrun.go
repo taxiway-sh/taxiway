@@ -87,3 +87,7 @@ func (dr *dryRunDriver) Exec(ctx context.Context, id string, req ExecRequest) (E
 	}
 	return ExecResult{}, nil
 }
+
+func (dr *dryRunDriver) RecordingsDir(ctx context.Context, id string) (string, error) {
+	return dr.inner.RecordingsDir(ctx, id)
+}

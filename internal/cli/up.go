@@ -152,7 +152,7 @@ Use --from <phase> to resume from a specific phase.`,
 				return err
 			}
 
-			ref, err := makeLabRef(args[0], orchType)
+			ref, err := labRefToCreate(context.Background(), state, args[0], orchType)
 			if err != nil {
 				return err
 			}
@@ -268,6 +268,9 @@ Use --from <phase> to resume from a specific phase.`,
 				return err
 			}
 
+			if err := saveRestoredName(ctx, state, ref.Lab); err != nil {
+				return err
+			}
 			return runUp(context.Background(), state, ref, id, stateDir, opts)
 		},
 	}
@@ -312,7 +315,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ref, err := makeLabRef(args[0], orchType)
+			ref, err := labRefToCreate(context.Background(), state, args[0], orchType)
 			if err != nil {
 				return err
 			}
@@ -354,6 +357,9 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			if err := saveRestoredName(ctx, state, ref.Lab); err != nil {
+				return err
+			}
 			return runUp(ctx, state, ref, id, stateDir, runUpOpts{
 				planName:             "prepare",
 				force:                force,
