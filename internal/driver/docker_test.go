@@ -319,6 +319,56 @@ done
 	}, readCommandLog(t, logPath))
 }
 
+// A lab created as "taxiway-<name>" has its shared directories under that name.
+func TestDockerDeleteRemovesSharedFilesUnderTheFullName(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root may delete anything")
+	}
+	stateDir := t.TempDir()
+	fullNameDir := filepath.Join(stateDir, "taxiway-demo")
+	t.Setenv("TAXIWAY_FAKE_LAB_DIR", fullNameDir)
+	logPath := installFakeDocker(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_DOCKER_LOG"
+[ "$1" = run ] || exit 0
+/bin/chmod -R u+rwx "$TAXIWAY_FAKE_LAB_DIR"
+/bin/rm -rf "$TAXIWAY_FAKE_LAB_DIR"/git/* "$TAXIWAY_FAKE_LAB_DIR"/recordings/*
+`)
+	require.NoError(t, config.WriteLabRef(stateDir, "demo", config.LabRef{Lab: "taxiway-demo", Orch: "codex", Driver: "docker"}))
+	for _, shared := range []string{"git", "recordings"} {
+		locked := filepath.Join(fullNameDir, shared, "locked")
+		require.NoError(t, os.MkdirAll(locked, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(locked, "file"), nil, 0o644))
+		require.NoError(t, os.Chmod(locked, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	}
+	require.NoError(t, os.MkdirAll(filepath.Join(fullNameDir, "source", "repo.git"), 0o700))
+
+	require.NoError(t, NewDockerDriver(stateDir).Delete(context.Background(), "taxiway-demo"))
+
+	require.NoDirExists(t, fullNameDir)
+	require.NoDirExists(t, filepath.Join(stateDir, "demo"))
+	require.Equal(t, []string{
+		"rm -f taxiway-demo",
+		"volume rm taxiway-taxiway-demo-lab",
+		"run --rm --network none -v " + fullNameDir + "/git:/shared/full-name/git -v " + fullNameDir + "/recordings:/shared/full-name/recordings " +
+			DefaultDockerImage + " find /shared/full-name/git /shared/full-name/recordings -mindepth 1 -delete",
+	}, readCommandLog(t, logPath))
+}
+
+// What a linked lab directory leads to is not Taxiway's to delete.
+func TestDockerDeleteKeepsTheTargetOfALinkedLabDirectory(t *testing.T) {
+	installFakeDocker(t, "#!/bin/sh\nexit 0\n")
+	stateDir, target := t.TempDir(), t.TempDir()
+	recording := filepath.Join(target, "recordings", "demo.cast")
+	require.NoError(t, os.MkdirAll(filepath.Dir(recording), 0o755))
+	require.NoError(t, os.WriteFile(recording, nil, 0o644))
+	require.NoError(t, os.Symlink(target, filepath.Join(stateDir, "demo")))
+
+	require.NoError(t, NewDockerDriver(stateDir).Delete(context.Background(), "taxiway-demo"))
+
+	require.FileExists(t, recording)
+}
+
 // A failed deletion keeps the lab listed, so that rm can be run again.
 func TestDockerDeleteKeepsTheLabListedAfterAFailure(t *testing.T) {
 	if os.Getuid() == 0 {

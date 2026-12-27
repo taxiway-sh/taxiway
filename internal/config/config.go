@@ -65,6 +65,10 @@ func ValidateLabName(name string) error {
 	if reservedLabNames[name] {
 		return fmt.Errorf("invalid lab name %q — reserved word", name)
 	}
+	if LabDirOf(name) == "" {
+		// Its directory would be the one of all labs.
+		return fmt.Errorf("invalid lab name %q: a name must follow the prefix", name)
+	}
 	return nil
 }
 

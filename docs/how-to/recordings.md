@@ -183,6 +183,9 @@ provided.
 
 ## Remove A Recording
 
+`taxiway rm` and `taxiway destroy` delete a lab's recordings with the lab. To keep
+one, copy its cast file first.
+
 Remove a stopped recording and its cast file:
 
 ```bash
