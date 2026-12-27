@@ -22,6 +22,7 @@ const (
 	defaultProxyContainerName      = "taxiway-proxy"
 	proxyImage                     = "caddy:2.8-alpine"
 	langfuseProxyHost              = "langfuse.localhost"
+	proxyStartAttempts             = 3
 )
 
 type proxyRuntime struct {
@@ -148,7 +149,8 @@ func ensureDevProxyRuntimeState(runtime *proxyRuntime) error {
 	// Choose a free host port before launching so the proxy can be published on
 	// a pinned <port>:4000 mapping. The port is persisted only after the
 	// container actually starts (refreshProxyPublishedPort), so a launch that
-	// loses the port race leaves no stale state and the next attempt re-picks.
+	// loses the port race leaves no stale state and startProxyOnFreePort picks
+	// another port.
 	if runtime.Port == 0 {
 		port, err := allocateLocalPort()
 		if err != nil {
@@ -773,11 +775,54 @@ func ensureProxyRunning(state *RootState, stateDir string) (bool, bool, error) {
 		}
 		return false, false, nil
 	}
-	restarted, err := startProxy(state, stateDir)
+	restarted, err := startProxyOnFreePort(state, stateDir)
 	if err != nil {
 		return false, false, err
 	}
 	return true, restarted, nil
+}
+
+// startProxyOnFreePort starts the proxy, on another port when a process took the
+// one that this command had chosen. A recorded port never changes here: the labs
+// of the context already have it in their gateway address.
+func startProxyOnFreePort(state *RootState, stateDir string) (bool, error) {
+	runtime := state.proxyRuntime()
+	chosen := false
+	if runtime.Context == "dev" || runtime.Context == "e2e" {
+		recorded, _, err := readDevProxyRuntimeState(runtime.StateDir)
+		if err != nil {
+			return false, err
+		}
+		chosen = recorded.Port == 0
+	}
+	for attempt := 1; ; attempt++ {
+		restarted, err := startProxy(state, stateDir)
+		if err == nil || !chosen || !proxyPortTaken(err, state.proxyRuntime().Port) {
+			return restarted, err
+		}
+		// Docker keeps the container that it could not start.
+		if _, removeErr := dockerRemoveContainerIfExists(runtime.Container); removeErr != nil {
+			return false, errors.Join(err, removeErr)
+		}
+		if attempt == proxyStartAttempts {
+			return false, err
+		}
+		taken := state.proxyRuntime().Port
+		state.Proxy.Port = 0
+		next, portErr := state.ensureProxyRuntime()
+		if portErr != nil {
+			return false, errors.Join(err, portErr)
+		}
+		fmt.Fprintf(os.Stderr, "Another process took port %d before the proxy started: trying port %d.\n", taken, next.Port)
+	}
+}
+
+// proxyPortTaken reports whether Docker could not publish the proxy because the
+// port is in use, on the host or by another container.
+func proxyPortTaken(err error, port int) bool {
+	detail := err.Error()
+	return strings.Contains(detail, fmt.Sprintf(":%d", port)) &&
+		(strings.Contains(detail, "address already in use") || strings.Contains(detail, "port is already allocated"))
 }
 
 func stopProxyContainer(state *RootState) (bool, error) {
