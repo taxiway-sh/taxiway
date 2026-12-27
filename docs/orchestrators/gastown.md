@@ -29,10 +29,13 @@ The preset launches Claude through `orchestrators/gastown/launch-agent.sh`.
 Before each launch, the launcher calls the Claude workspace-trust hook to trust
 the current directory in `~/.claude.json`, then replaces itself with Claude,
 preserving the arguments and environment. The hook only approves a supplied
-path; it does not launch agents. This also covers dynamically created workers
-using the preset. The preset explicitly declares `claude` and `node` as its
-`process_names` so Gas Town recognizes the final process rather than treating
-the completed launcher as a dead agent.
+path; it does not launch agents. It takes Claude Code's own lock on that file, so
+that sessions saving it at the same time keep the entry. On a very busy machine,
+Claude Code can still save without its lock and remove the entry. If the hook
+cannot have the lock within 20 seconds, the launch stops. Trust also covers
+dynamically created workers using the preset. The preset explicitly declares
+`claude` and `node` as its `process_names` so Gas Town recognizes the final
+process rather than treating the completed launcher as a dead agent.
 Automatic trust is restricted to the configured Gas Town directory (normally
 `/lab/work/gt`); directories outside it, including symlink escapes, are rejected.
 The preset passes this root as a launcher argument so it survives `gt handoff`.
