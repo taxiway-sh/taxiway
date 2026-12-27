@@ -111,7 +111,9 @@ import time
 hook, root = sys.argv[1], Path(sys.argv[2])
 started = []
 # Runs the hook's program, but another session takes the lock at the moment when
-# the hook takes over an abandoned one, and again if the hook has moved it away.
+# the hook takes over an abandoned one. The hook renews that lock in place. A hook
+# that moved or removed it instead would meet the other session there too, so that
+# this case notices such a change.
 INTERRUPTED_PYTHON = f"""#!{sys.executable}
 import os
 import sys
