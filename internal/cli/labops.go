@@ -574,8 +574,17 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		d = resolved
 	}
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	gitDir := filepath.Join(stateDir, ref.Lab, "git")
-	recordingsDir := filepath.Join(stateDir, ref.Lab, "recordings")
+	labDir := filepath.Join(stateDir, ref.Lab)
+	gitDir := filepath.Join(labDir, "git")
+	recordingsDir := filepath.Join(labDir, "recordings")
+	// A lab whose container or VM was removed outside Taxiway still has its
+	// pushed work and recordings here: roll back only a directory made below.
+	_, statErr := os.Stat(labDir)
+	rollback := func() {
+		if os.IsNotExist(statErr) {
+			_ = os.RemoveAll(labDir)
+		}
+	}
 
 	exists, err := d.Exists(ctx, id)
 	if err != nil {
@@ -633,11 +642,11 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 	if !state.Flags.DryRun {
 		ref.Driver = d.Name()
 		if err := d.WriteLabRef(ctx, id, ref); err != nil {
-			_ = os.RemoveAll(filepath.Join(stateDir, ref.Lab))
+			rollback()
 			return fmt.Errorf("labUp: write lab ref for %s: %w", id, err)
 		}
 		if err := config.EnsureCreatedAt(stateDir, id); err != nil {
-			_ = os.RemoveAll(filepath.Join(stateDir, ref.Lab))
+			rollback()
 			return fmt.Errorf("labUp: write created_at for %s: %w", id, err)
 		}
 	}
