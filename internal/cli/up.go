@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -1217,14 +1218,23 @@ func newShellCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
+// shellInputEnterDelay separates the text from Enter. Codex (0.180.0) makes Enter a
+// new line for 120 ms after it handles fast input (PASTE_ENTER_SUPPRESS_WINDOW).
+// Claude Code also leaves some prompts unsent without a wait, for a reason not
+// known. This is a mitigation: no fixed wait is enough while the agent is busy.
+const shellInputEnterDelay = 300 * time.Millisecond
+
 func sendShellInput(ctx context.Context, d driver.Driver, id string, target shellTarget, input string) error {
 	if target.SessionName == "" || !target.RequiresTmux {
 		return fmt.Errorf("shell --input requires a tmux-backed shell target")
 	}
-	for _, argv := range [][]string{
-		{"tmux", "send-keys", "-l", "-t", target.SessionName, input},
+	for i, argv := range [][]string{
+		{"tmux", "send-keys", "-l", "-t", target.SessionName, "--", input},
 		{"tmux", "send-keys", "-t", target.SessionName, "Enter"},
 	} {
+		if i > 0 {
+			time.Sleep(shellInputEnterDelay)
+		}
 		var stdout, stderr strings.Builder
 		res, err := d.Exec(ctx, id, driver.ExecRequest{
 			Argv:   argv,
