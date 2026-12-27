@@ -2353,6 +2353,81 @@ func TestDryRunOfAVersionChangeKeepsPhaseMarkers(t *testing.T) {
 	require.Equal(t, "0.159.0", saved.Settings["codex-version"])
 }
 
+func TestDryRunOfRunSaysThatTheLabNeedsPrepare(t *testing.T) {
+	for _, tc := range []struct {
+		version  string
+		verified bool
+		dryRun   bool
+		stops    bool
+	}{
+		{"0.160.0", true, true, true},
+		{"0.160.0", true, false, true},
+		{"0.159.0", true, true, false},
+		// The real command has already saved this version, or prepare is not finished.
+		{"0.159.0", false, true, true},
+		{"0.159.0", false, false, true},
+	} {
+		root, state, mock, out, errOut := buildUpTestRoot(t)
+		ref := config.LabRef{Lab: "pinned", Orch: "gastown", Driver: "mock", Settings: map[string]string{"codex-version": "0.159.0"}}
+		id := idName(ref.Lab)
+		require.NoError(t, mock.Create(context.Background(), id, driver.CreateOptions{}))
+		require.NoError(t, mock.WriteLabRef(context.Background(), id, ref))
+		for _, phase := range phases.Order {
+			require.NoError(t, phases.Mark(state.Flags.StateDir, id, phase))
+		}
+		if !tc.verified {
+			require.NoError(t, phases.Clear(state.Flags.StateDir, id, phases.PhaseVerify))
+		}
+		if tc.dryRun {
+			state.Driver = driver.NewDryRun(mock)
+		}
+
+		plan, _, err := execUpRoot(t, root, out, errOut, "run", ref.Lab, "--set", "codex-version="+tc.version, fmt.Sprintf("--dry-run=%v", tc.dryRun))
+
+		if !tc.dryRun {
+			require.ErrorContains(t, err, "taxiway prepare pinned")
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, tc.stops, strings.Contains(plan, "taxiway prepare pinned"), plan)
+	}
+}
+
+// missingLabDriver has the state of a lab whose container or VM is gone.
+type missingLabDriver struct{ driver.Driver }
+
+func (missingLabDriver) Exists(context.Context, string) (bool, error) { return false, nil }
+
+func TestRunOfAMissingLabSaysToStartFromTheBeginning(t *testing.T) {
+	for _, dryRun := range []bool{true, false} {
+		root, state, mock, out, errOut := buildUpTestRoot(t)
+		ref := config.LabRef{Lab: "pinned", Orch: "gastown", Driver: "mock", Settings: map[string]string{"codex-version": "0.159.0"}}
+		id := idName(ref.Lab)
+		require.NoError(t, mock.WriteLabRef(context.Background(), id, ref))
+		for _, phase := range phases.Order {
+			require.NoError(t, phases.Mark(state.Flags.StateDir, id, phase))
+		}
+		state.Driver = missingLabDriver{mock}
+		if dryRun {
+			state.Driver = driver.NewDryRun(state.Driver)
+		}
+
+		plan, _, err := execUpRoot(t, root, out, errOut, "run", ref.Lab, "--set", "codex-version=0.160.0", fmt.Sprintf("--dry-run=%v", dryRun))
+
+		advice := "taxiway up pinned --type gastown --force"
+		if dryRun {
+			require.NoError(t, err)
+			require.Contains(t, plan, advice)
+			require.NotContains(t, plan, "taxiway prepare")
+		} else {
+			require.ErrorContains(t, err, advice)
+		}
+		saved, _, err := config.ReadLabRef(state.Flags.StateDir, id)
+		require.NoError(t, err)
+		require.Equal(t, "0.159.0", saved.Settings["codex-version"])
+	}
+}
+
 func TestVersionChangeUsesPersistedLabDriver(t *testing.T) {
 	_, state, _, _, _ := buildUpTestRoot(t)
 	bin := t.TempDir()

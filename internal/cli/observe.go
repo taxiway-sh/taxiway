@@ -1276,6 +1276,7 @@ func newInitCmd(state *RootState) *cobra.Command {
 			fmt.Fprintln(cmd.OutOrStdout(), "Taxiway runtime initialized.")
 			fmt.Fprintln(cmd.OutOrStdout())
 			fmt.Fprintln(cmd.OutOrStdout(), "Next:")
+			fmt.Fprintln(cmd.OutOrStdout(), "  Prepare the Codex credentials with `taxiway credentials codex`")
 			fmt.Fprintln(cmd.OutOrStdout(), "  Create your first lab with `taxiway up mylab --type codex`")
 			return nil
 		},

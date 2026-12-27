@@ -32,7 +32,7 @@ taxiway auth mylab claude-code
 ```
 
 The login session, like the normal one, runs without Claude Code's nonessential
-traffic, which Remote Control needs.
+traffic. Remote Control needs it, so it is not available in a lab.
 
 If host OAuth credentials exist at `~/.claude/.credentials.json`, Taxiway can
 copy them into the lab during `taxiway auth`. Claude Code Max still needs
