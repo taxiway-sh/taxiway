@@ -24,6 +24,9 @@ _check() {
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/bin"
+# The hooks also stop what the agent recorded in its home.
+export HOME="$tmp/home"
+unset CODEX_HOME
 # The pane is process 41 with a child 42. $ENDS_ON names what ends them.
 cat > "$tmp/bin/tmux" <<'EOS'
 #!/usr/bin/env bash

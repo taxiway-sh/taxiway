@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# tests/scripts/agents/test_codex_server.sh - Codex background server tests: the stop
+# hook ends it, and a pinned release also applies to it.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+
+pass=0
+fail=0
+_assert() {
+    local name="$1"
+    shift
+    if "$@"; then
+        echo "  PASS: $name"
+        ((pass++)) || true
+    else
+        echo "  FAIL: $name"
+        [[ ! -f "$tmp/out" ]] || sed 's/^/        /' "$tmp/out" "$tmp/calls"
+        ((fail++)) || true
+    fi
+}
+
+tmp="$(mktemp -d)"
+processes=()
+cleanup() {
+    ((${#processes[@]} == 0)) || kill -KILL "${processes[@]}" 2>/dev/null || true
+    rm -rf "$tmp"
+}
+trap cleanup EXIT
+unset CODEX_HOME
+fake_bin="$tmp/bin"
+home="$tmp/home"
+state="$home/.codex/app-server-daemon"
+copy="$home/.codex/packages/app-server-daemon/current/bin"
+mkdir -p "$fake_bin"
+
+cat > "$fake_bin/codex" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+    --version) echo "codex-cli 2.0.0" ;;
+    "app-server daemon update --help") echo "${FAKE_UPDATE_HELP---from-cli}" ;;
+    *) echo "$*" >> "$CALLS"; exit "${FAKE_STOP_STATUS:-0}" ;;
+esac
+SH
+# The guest has coreutils' timeout; hosts such as macOS do not. The first command can
+# be made to run out of time.
+cat > "$fake_bin/timeout" <<'SH'
+#!/usr/bin/env bash
+shift
+"$@" || exit
+[[ -z "${FAKE_FIRST_TIMEOUT:-}" || "$(wc -l < "$CALLS")" -gt 1 ]] || exit 124
+SH
+printf '#!/usr/bin/env bash\n[[ "$1" != list-panes ]]\n' > "$fake_bin/tmux"
+chmod +x "$fake_bin/"*
+
+fresh_home() {
+    rm -rf "$home"
+    mkdir -p "$state"
+}
+server() {
+    : > "$tmp/calls"
+    env PATH="$fake_bin:$PATH" HOME="$home" CALLS="$tmp/calls" "$@" > "$tmp/out" 2>&1
+}
+stop_hook() { server "$@" bash "$REPO_ROOT/orchestrators/codex/stop.sh"; }
+policy() { server bash -c 'set -euo pipefail; source "$1"; codex_server_version_policy "$2"' _ "$REPO_ROOT/agents/codex/server.sh" "$1"; }
+refused() { ! "$@"; }
+calls() { [[ "$(cat "$tmp/calls")" == "$1" ]]; }
+says() { grep -q "$1" "$tmp/out"; }
+setting() { [[ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("updater", {}).get("autoUpdateEnabled"))' "$state/settings.json")" == "$1" ]]; }
+
+daemon_stop="app-server daemon stop"
+
+echo "=== Stop hook ==="
+fresh_home
+_assert "the hook succeeds without a background server" stop_hook env
+_assert "nothing is asked of Codex then" calls ""
+echo '{}' > "$state/daemon.pid"
+_assert "the hook stops a background server" stop_hook env
+_assert "through Codex's own command, once" calls "$daemon_stop"
+_assert "the hook ends a task that goes on" stop_hook env FAKE_FIRST_TIMEOUT=1
+_assert "with a second request" calls "$daemon_stop"$'\n'"$daemon_stop"
+_assert "and says so" says "A task is still running"
+_assert "the hook fails when the server cannot be stopped" refused stop_hook env FAKE_STOP_STATUS=1
+_assert "with the reason" says "ERROR: could not stop the Codex background server"
+
+if [[ -r /proc/sys/kernel/random/boot_id ]]; then
+    # record <tick offset>: starts a process and records it as Codex records its updater
+    record() {
+        setsid sleep 300 &
+        updater=$!
+        processes+=("$updater")
+        until [[ "$(ps -o comm= -p "$updater")" == sleep ]]; do sleep 0.1; done
+        python3 - "$updater" "$1" > "$state/daemon-updater.pid" <<'PY'
+import json, sys
+pid = int(sys.argv[1])
+ticks = int(open(f"/proc/{pid}/stat").read().rpartition(")")[2].split()[19])
+boot = open("/proc/sys/kernel/random/boot_id").read().strip()
+print(json.dumps({"pid": pid, "processStartTime": "", "processIdentity": {"bootId": boot, "startTicks": ticks + int(sys.argv[2])}}))
+PY
+    }
+    runs() { [[ "$(ps -o stat= -p "$updater")" == [!Z]* ]]; }
+    record 0
+    _assert "the hook succeeds with a running updater" stop_hook env
+    _assert "and ends it" refused runs
+    record 1
+    _assert "the hook succeeds with a stale record" stop_hook env
+    _assert "and leaves the process that reuses its number" runs
+    echo "{\"pid\": $updater, \"processStartTime\": \"\"}" > "$state/daemon-updater.pid"
+    _assert "the hook fails when nothing identifies the updater" refused stop_hook env
+    _assert "and leaves that process" runs
+else
+    echo "  SKIP: the updater is identified through /proc, which this host does not have"
+fi
+
+echo "=== Pinned release ==="
+fresh_home
+echo '{"shutdownGraceSeconds": 5}' > "$state/settings.json"
+_assert "a pinned release is accepted" policy 2.0.0
+_assert "it turns the updater off" setting False
+_assert "it keeps the other settings" grep -q shutdownGraceSeconds "$state/settings.json"
+_assert "it starts and stops nothing" calls ""
+_assert "clearing the pin is accepted" policy latest
+_assert "it gives the updater back" setting None
+
+echo '{"updater": {"autoUpdateEnabled": true}}' > "$state/settings.json"
+policy 2.0.0
+_assert "a pin keeps updates that the user turned on" setting True
+echo '{"updater": {"autoUpdateEnabled": false}}' > "$state/settings.json"
+policy 2.0.0
+policy latest
+_assert "clearing a pin keeps updates that the user turned off" setting False
+
+fresh_home
+mkdir -p "$copy"
+printf '#!/bin/sh\necho "codex-cli 1.0.0"\n' > "$copy/codex"
+chmod +x "$copy/codex"
+echo '{}' > "$state/daemon.pid"
+_assert "a pin accepts a server at another release" policy 2.0.0
+_assert "it stops the server, then moves it to the pinned release" \
+    calls "$daemon_stop"$'\n'"app-server daemon update --from-cli --yes"
+FAKE_UPDATE_HELP="" policy 2.0.0
+_assert "it leaves the copy when this Codex cannot replace it" calls ""
+policy latest
+_assert "without a pin the server keeps its release" calls ""
+sed -i.bak 's/1\.0\.0/2.0.0/' "$copy/codex"
+policy 2.0.0
+_assert "a server at the pinned release is left alone" calls ""
+
+echo ""
+echo "Results: $pass passed, $fail failed"
+[[ "$fail" -eq 0 ]]

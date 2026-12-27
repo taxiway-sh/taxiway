@@ -196,6 +196,6 @@ assert_contains "$output" "Stopping the Gas City city, supervisor and nudge poll
 output="$(run_plan "$ROOT_DIR/orchestrators/claude-code/stop.sh")"
 assert_contains "$output" "Stopping the Claude Code session when present"
 output="$(run_plan "$ROOT_DIR/orchestrators/codex/stop.sh")"
-assert_contains "$output" "Stopping the Codex session when present"
+assert_contains "$output" "Stopping the Codex session and background server when present"
 
 printf 'dry-run plan scripts: OK\n'

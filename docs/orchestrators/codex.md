@@ -108,6 +108,23 @@ refresh that observation in the lab's `agent-versions.json` state; the requested
 version remains in its saved settings. Verification fails if the executable on
 the launch PATH differs from an exact pin.
 
+## Background Server
+
+Since `0.157.0`, Codex starts a background server shared by its sessions, which runs
+from its own copy of Codex, and an updater that keeps this copy at the latest release.
+Codex uses the server for the agents dashboard and for "Run in background".
+
+- `taxiway reset` stops the server and its updater, also when you started them
+  yourself. A running task has 10 seconds to end. If one of them cannot be stopped,
+  the reset fails before it clears the workspace. Another process that the agent
+  detached from its session, such as a development server, is left running.
+- With an exact `codex-version`, Taxiway turns the updater off
+  (`updater.autoUpdateEnabled` in the lab's `~/.codex/app-server-daemon/settings.json`)
+  and moves the server's copy to this release when the agent starts. A value that you
+  set yourself is kept.
+- With `latest`, the updater runs as Codex intends: the server can then be more recent
+  than the installed `codex`.
+
 ## Autonomous permissions
 
 Codex runs with Full Access inside the guest: `approval_policy = "never"` and

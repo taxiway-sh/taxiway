@@ -85,7 +85,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			model: e2ePrincipalModel(t, orch), recordInput: "/status",
 			workspaceAssertion: "assert:workspace-cloned", workspace: e2ePlainFixtureWorkspace,
 			workspaceTrustedBeforeStart: true,
-			resetStopLabel:              "Stopping the Codex session when present",
+			resetStopLabel:              "Stopping the Codex session and background server when present",
 			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}
 	case "gastown":
