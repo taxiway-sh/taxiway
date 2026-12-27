@@ -1905,20 +1905,19 @@ def native_agent_running():
 def compact(text):
     # The agents wrap a long prompt themselves, so compare without white space.
     return ''.join(text.split())
-def screen():
-    return run('capture-pane', '-p', '-J', '-S', '-100', '-t', session)
-def in_input_box(text):
+def wait_for_text(text, inside, failure):
     # A submitted prompt stays on the screen, above the sign of the empty box.
-    # None: no sign on the screen, so no input box to look at.
-    _, sign, box = screen().rpartition('›' if session == 'codex' else '❯')
-    return compact(text) in compact(box) if sign else None
-def wait_for(condition, seconds):
-    limit = time.monotonic() + seconds
-    while not condition():
-        if time.monotonic() > limit:
-            return False
+    # Look at the visible screen only: older signs in the history are no input box.
+    started = time.monotonic()
+    while True:
+        capture = run('capture-pane', '-p', '-J', '-t', session)
+        _, sign, box = capture.rpartition('›' if session == 'codex' else '❯')
+        if sign and (compact(text) in compact(box)) == inside:
+            return time.monotonic() - started
+        if time.monotonic() - started > 20:
+            print(capture[-2400:], file=sys.stderr)
+            raise RuntimeError(failure if sign else 'prompt perhaps not submitted: no input box on the screen')
         time.sleep(.1)
-    return True
 def submit(request_nonce):
     text = 'Reply only with the SHA256 hex digest of this nonce: ' + request_nonce
     if native:
@@ -1937,20 +1936,14 @@ def submit(request_nonce):
         run('send-keys', '-t', session, '-l', text)
     # An agent that still starts can read the text and Enter together, and then
     # takes Enter for a new line. So press it once the agent shows the text.
-    typed = time.monotonic()
-    if not wait_for(lambda: in_input_box(text), 20):
-        print(screen()[-2400:], file=sys.stderr)
-        raise RuntimeError('prompt not submitted: its text did not appear in the input box; Enter was not pressed')
-    shown = time.monotonic() - typed
+    shown = wait_for_text(text, True, 'prompt not submitted: its text did not appear in the input box; '
+                                      'Enter was not pressed')
+    print('prompt visible %.1f s after typing' % shown)
+    # A margin: the agent can show the text just before it is ready for Enter.
     time.sleep(.3)
     run('send-keys', '-t', session, 'Enter')
     # Never press Enter again: a user would meet the same lost prompt.
-    if not wait_for(lambda: in_input_box(text) is False, 20):
-        print(screen()[-2400:], file=sys.stderr)
-        if in_input_box(text) is None:
-            raise RuntimeError('prompt perhaps not submitted: no input box on the screen after Enter')
-        raise RuntimeError('prompt not submitted: its text is still in the input box after one Enter, '
-                           'pressed %.1f s after typing; the text had appeared after %.1f s' % (shown + .3, shown))
+    wait_for_text(text, False, 'prompt not submitted: its text is still in the input box after one Enter')
 while True:
     pane = run('display-message', '-p', '-t', session, '#{pane_dead}|#{pane_current_command}')
     assert pane.split('|')[0] == '0', 'interactive agent exited before request'
@@ -1976,7 +1969,7 @@ while time.monotonic() < deadline:
     time.sleep(.5)
 else:
     # Fixture-only captures: bounded, no environment or credential files.
-    print(capture[-2400:], file=sys.stderr)
+    print(run('capture-pane', '-p', '-J', '-S', '-100', '-t', session)[-2400:], file=sys.stderr)
     raise RuntimeError('no completed interactive response; inspect startup/dialog or gateway errors')
 if session == 'codex':
     # A live pane and gateway are insufficient: the controlled upstream rejects
