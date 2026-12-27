@@ -29,8 +29,9 @@ Drivers create and operate labs.
 Taxiway auto-selects Lima when `limactl` is available, then Docker when Docker is
 available.
 
-Use `--driver <name>` to force a driver for one command, or set `LAB_DRIVER` to
-choose a default driver for the current shell.
+Use `--driver <name>` to choose the driver of a new lab, or set `LAB_DRIVER` to
+choose a default driver for the current shell. See
+[Configuration](reference/configuration.md#drivers) for existing labs.
 
 ## Orchestrators
 

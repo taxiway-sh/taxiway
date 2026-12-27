@@ -40,7 +40,7 @@ Taxiway supports:
 | `lima` | `limactl` available on `PATH` |
 | `docker` | `docker` on `PATH` and daemon |
 
-Force a driver for one command:
+Choose the driver of a new lab:
 
 ```bash
 taxiway up mylab --driver docker

@@ -1553,26 +1553,61 @@ func TestExplicitDriverOtherThanTheSavedOneIsRefused(t *testing.T) {
 	})
 }
 
-func TestUnreadableLabRefLeavesTheLabUntouched(t *testing.T) {
-	forEachCreatingCommand(t, func(t *testing.T, args []string) {
-		root, state, mock, stdout, stderr := buildUpTestRoot(t)
-		require.NoError(t, mock.WriteLabRef(testCtx(t), idName("gastown"), config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "docker"}))
-		path := filepath.Join(state.Flags.StateDir, "gastown", "ref.json")
-		require.FileExists(t, path)
-		require.NoError(t, os.WriteFile(path, []byte("{damaged"), 0o600))
-		absent := false
-		selected := &namedTestDriver{MockDriver: mock, name: "lima", exists: &absent}
-		state.Driver = selected
+func TestUnusableLabRefLeavesTheLabUntouched(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		damage  func(ref string) string
+		wantErr string
+	}{
+		{"damaged", func(string) string { return "{damaged" }, "read lab ref"},
+		{"no driver", func(ref string) string { return strings.Replace(ref, `"docker"`, `""`, 1) }, `lab "gastown" is missing driver in ref.json`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			forEachCreatingCommand(t, func(t *testing.T, args []string) {
+				root, state, mock, stdout, stderr := buildUpTestRoot(t)
+				require.NoError(t, mock.WriteLabRef(testCtx(t), idName("gastown"), config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "docker"}))
+				path := filepath.Join(state.Flags.StateDir, "gastown", "ref.json")
+				ref, err := os.ReadFile(path)
+				require.NoError(t, err)
+				unusable := tc.damage(string(ref))
+				require.NotEqual(t, string(ref), unusable)
+				require.NoError(t, os.WriteFile(path, []byte(unusable), 0o600))
+				absent := false
+				selected := &namedTestDriver{MockDriver: mock, name: "lima", exists: &absent}
+				state.Driver = selected
 
-		_, _, err := execUpRoot(t, root, stdout, stderr, args...)
+				_, _, err = execUpRoot(t, root, stdout, stderr, args...)
 
-		require.ErrorContains(t, err, "read lab ref")
-		require.Empty(t, selected.createCalls)
-		require.Empty(t, selected.startCalls)
-		data, err := os.ReadFile(path)
-		require.NoError(t, err)
-		require.Equal(t, "{damaged", string(data))
-	})
+				require.ErrorContains(t, err, tc.wantErr)
+				require.Empty(t, selected.createCalls)
+				require.Empty(t, selected.startCalls)
+				data, err := os.ReadFile(path)
+				require.NoError(t, err)
+				require.Equal(t, unusable, string(data))
+			})
+		})
+	}
+}
+
+func TestUp_RepoIsNotSavedWhenTheLabCannotBeInspected(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	saved := config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "docker"}
+	require.NoError(t, mock.WriteLabRef(testCtx(t), idName("gastown"), saved))
+	binDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "docker"), []byte("#!/bin/sh\necho 'daemon unavailable' >&2\nexit 1\n"), 0o755))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	absent := false
+	selected := &namedTestDriver{MockDriver: mock, name: "lima", exists: &absent}
+	state.Driver = selected
+
+	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--prepare-only", "--repo", "https://github.com/org/proj")
+
+	require.ErrorContains(t, err, "check lab state")
+	require.ErrorContains(t, err, "daemon unavailable")
+	require.Empty(t, selected.createCalls)
+	got, _, err := mock.ReadLabRef(testCtx(t), idName("gastown"))
+	require.NoError(t, err)
+	require.Equal(t, saved, got)
 }
 
 func TestCreate_UsesTheSavedDriver(t *testing.T) {
@@ -1664,7 +1699,7 @@ func TestChoicesAreSavedForALabOnAnotherDriver(t *testing.T) {
 	}{
 		{[]string{"up", "gastown", "--prepare-only", "--repo", repo}, withRepo},
 		{[]string{"up", "gastown", "--prepare-only", "--profile", "budget"}, withProfile},
-		{[]string{"prepare", "gastown", "--profile", "budget"}, withProfile},
+		{[]string{"prepare", "gastown", "--type", "codex", "--profile", "budget"}, withProfile},
 		{[]string{"run", "gastown", "--profile", "budget", "--skip-gateway", "--skip-auth-check"}, withProfile},
 		{[]string{"up", "gastown", "--prepare-only", "--repo", repo, "--dry-run"}, saved},
 		{[]string{"prepare", "gastown", "--profile", "budget", "--dry-run"}, saved},

@@ -72,7 +72,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 
 | Flag | Description |
 |---|---|
-| `--driver <name>` | Force a driver: `lima` or `docker` |
+| `--driver <name>` | Choose the [driver of a new lab](configuration.md#drivers): `lima` or `docker` |
 | `--dry-run` | Preview lab lifecycle operations without changing runtime or state |
 | `--state-dir <path>` | Override state directory |
 | `-v`, `--verbose` | Enable verbose logging |
