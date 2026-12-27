@@ -238,8 +238,9 @@ On a pull request:
 
 - [`scripts/select-e2e.sh`](https://github.com/taxiway-sh/taxiway/blob/main/scripts/select-e2e.sh) chooses the orchestrators from the changed files.
   An adapter selects its orchestrator, and an agent those whose manifest lists
-  it. `infra/`, the Go code of the CLI and the scenarios themselves select all.
-  Documentation, the site and other tests select none.
+  it. `infra/`, the Go code of the CLI, the scenarios themselves and the files they
+  load (`tests/live/*.py`, `tests/fixtures/`) select all. Documentation, the site
+  and other tests select none.
 - A pull request uses four runners at most at the same time, one per
   orchestrator, after a short selection job. A new push cancels the former run.
 - Nothing runs on a draft, on a pull request from a fork, or while the pull

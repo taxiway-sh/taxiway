@@ -27,11 +27,11 @@ for name in one two solo; do mkdir -p "$TMPDIR/orchestrators/$name"; done
 printf 'name: one\nagents:\n  - shared\nsettings:\n  - solo-agent\n' > "$TMPDIR/orchestrators/one/manifest.yaml"
 printf 'name: two\nagents:\n  - shared\n' > "$TMPDIR/orchestrators/two/manifest.yaml"
 printf 'name: solo\nagents:\n  - solo-agent\n' > "$TMPDIR/orchestrators/solo/manifest.yaml"
-for name in shared solo-agent; do
+for name in shared solo-agent unlisted; do
   mkdir -p "$TMPDIR/agents/$name"
   echo "name: $name" > "$TMPDIR/agents/$name/manifest.yaml"
 done
-_select() { printf '%s\n' "$@" | TAXIWAY_SELECT_ROOT="$TMPDIR" bash "$SELECT"; }
+_select() { printf '%s\0' "$@" | TAXIWAY_SELECT_ROOT="$TMPDIR" bash "$SELECT"; }
 all='["one","solo","two"]'
 
 _expect "every orchestrator" "$all" "$(TAXIWAY_SELECT_ROOT="$TMPDIR" bash "$SELECT" --all </dev/null)"
@@ -39,14 +39,18 @@ _expect "an adapter script" '["one"]' "$(_select orchestrators/one/start.sh)"
 _expect "a nested adapter file" '["two"]' "$(_select orchestrators/two/profiles/budget/settings/config.json)"
 _expect "an agent, for the adapters that list it" '["one","two"]' "$(_select agents/shared/install.sh)"
 _expect "an agent, not for a setting of the same name" '["solo"]' "$(_select agents/solo-agent/env.sh)"
+_expect "an agent that no manifest seems to list" "$all" "$(_select agents/unlisted/env.sh)"
+_expect "names with a quote, a backslash, a tab, a line break and an accent" '["one","two"]' \
+  "$(_select 'orchestrators/one/a"b\c.sh' $'orchestrators/two/a\tb\nc.sh' 'orchestrators/one/é.sh')"
 _expect "a removed adapter" "$all" "$(_select orchestrators/gone/start.sh)"
 _expect "a removed agent" "$all" "$(_select agents/gone/env.sh)"
 for path in infra/commands/reset.sh internal/driver/docker.go internal/cli/up.go cmd/taxiway/main.go go.mod \
   internal/cli/orchestrator_e2e_test.go internal/cli/e2e_support_test.go Makefile \
+  tests/live/taxiway_live.py tests/fixtures/claude-onboarding.json \
   .github/workflows/e2e.yml scripts/select-e2e.sh; do
   _expect "$path" "$all" "$(_select "$path")"
 done
-for path in docs/README.md README.md site/package.json internal/driver/docker_test.go tests/scripts/test_workflow.sh \
+for path in docs/README.md README.md site/package.json internal/driver/docker_test.go tests/scripts/test_workflow.sh tests/live/AGENTS.md \
   internal/modelupdate/update.go cmd/model-catalog-update/main.go .github/workflows/ci.yml; do
   _expect "$path" '[]' "$(_select "$path")"
 done
@@ -55,7 +59,7 @@ _expect "no file" '[]' "$(TAXIWAY_SELECT_ROOT="$TMPDIR" bash "$SELECT" </dev/nul
 
 echo "=== this repository ==="
 _expect "a Docker driver change runs a real up of every orchestrator" \
-  '["claude-code","codex","gascity","gastown"]' "$(echo internal/driver/docker.go | bash "$SELECT")"
+  '["claude-code","codex","gascity","gastown"]' "$(printf 'internal/driver/docker.go\0' | bash "$SELECT")"
 for manifest in "$REPO_DIR"/orchestrators/*/manifest.yaml; do
   name="$(basename "$(dirname "$manifest")")"
   for scenario in up prepare-run phase-by-phase; do
@@ -66,6 +70,12 @@ done
 echo "=== workflow ==="
 _count() { grep -vE '^[[:space:]]*#' "$WORKFLOW" | grep -cE -- "$1" || true; }
 _expect "runs on pull requests" 1 "$(_count '^  pull_request:$')"
+_expect "also when a draft becomes ready" 1 "$(_count '^    types: \[opened, synchronize, reopened, ready_for_review\]$')"
+_expect "runs every night" 1 "$(_count '^    - cron: ')"
+_expect "runs on demand" 1 "$(_count '^  workflow_dispatch:$')"
+_expect "a pull request gives its changed files, renamed ones under both names" 1 \
+  "$(_count 'diff --name-only -z --no-renames HEAD\^1 HEAD \| bash scripts/select-e2e\.sh\)"$')"
+_expect "the other runs take every orchestrator" 1 "$(_count 'orchestrators="\$\(bash scripts/select-e2e\.sh --all\)"$')"
 _expect "never with the rights of the base repository" 0 "$(_count 'pull_request_target')"
 _expect "one permissions block" 1 "$(_count 'permissions:')"
 _expect "which only reads" 1 "$(_count '^  contents: read$')"
@@ -77,7 +87,8 @@ _expect "forks are left out" 1 "$(_count 'pull_request\.head\.repo\.full_name ==
 _expect "drafts are left out" 1 "$(_count '!github\.event\.pull_request\.draft')"
 _expect "a new push cancels the former run" 1 "$(_count '^  cancel-in-progress: true$')"
 _expect "the matrix is the selection" 1 "$(_count 'orchestrator: \$\{\{ fromJSON\(needs\.select\.outputs\.orchestrators\) \}\}')"
-_expect "the last two scenarios run after a failure" 2 "$(_count 'if: \$\{\{ !cancelled\(\) && steps\.docker\.outcome')"
+_expect "the last two scenarios run after a failure" 2 "$(_count "if: \\$\\{\\{ !cancelled\\(\\) && steps\\.docker\\.outcome == 'success' \\}\\}$")"
+_expect "the step they depend on has its name" 1 "$(_count '^        id: docker$')"
 
 echo ""
 echo "Results: $pass passed, $fail failed"
