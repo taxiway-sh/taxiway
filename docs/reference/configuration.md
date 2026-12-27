@@ -53,11 +53,13 @@ export LAB_DRIVER=docker
 taxiway up mylab
 ```
 
-Driver resolution order is:
+Driver resolution order for a new lab is:
 
 1. `--driver <name>`
 2. `LAB_DRIVER`
 3. auto-detection: Lima when `limactl` is available, then Docker
+
+An existing lab keeps the driver it was created with.
 
 See [Drivers](../README.md#drivers) for Lima and Docker details.
 

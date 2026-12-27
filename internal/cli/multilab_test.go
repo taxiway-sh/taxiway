@@ -275,7 +275,7 @@ func TestLabUp_AntiCollision_DifferentType(t *testing.T) {
 	err = labUp(testCtx(t), state, config.LabRef{Lab: "mon-lab", Orch: "codex", Driver: "mock"}, &logs)
 	require.ErrorContains(t, err, "mon-lab")
 	require.Contains(t, logs.String(), "   For another type, create another lab; this one stays as it is: taxiway up <new-lab> --type <type>\n"+
-		"   If its container or VM is still there, omit --type to re-use it.\n"+
+		"   If its container or VM is still there, re-use it with: taxiway up mon-lab\n"+
 		"   `taxiway rm mon-lab` would delete this lab, with its work, pushes, tasks, recordings and traces.\n")
 }
 
