@@ -268,7 +268,12 @@ if [ -d "$2/objects" ]; then echo taxiway-mirror=present; else echo taxiway-mirr
 		if requestedErr != nil {
 			return missingWorkspaceRef(requestedErr)
 		}
-		if err := git(mirror, "init", "--quiet", "--bare"); err != nil {
+		// Later refreshes need the same object format on both sides.
+		format, err := runWorkspaceGit(ctx, filepath.Dir(source), source, "rev-parse", "--show-object-format")
+		if err != nil {
+			return err
+		}
+		if err := git(mirror, "init", "--quiet", "--bare", "--object-format="+strings.TrimSpace(format)); err != nil {
 			return err
 		}
 		return git(mirror, setHead...)
@@ -463,7 +468,8 @@ func syncWorkspaceMirror(git workspaceLabGit, staged string, sourceRefs map[stri
 	if err != nil {
 		return nil, err
 	}
-	// On the command's input: skipped names have no limit in number.
+	// On the command's input: skipped names have no limit in number. Git then lets
+	// fetch.pruneTags apply, which would delete the lab's own tags.
 	refspecs := []string{"+refs/*:" + workspaceSourceRefs + "*", "^" + workspaceOwnRefs + "*"}
 	var skipped []string
 	for name := range ambiguous {
@@ -476,7 +482,7 @@ func syncWorkspaceMirror(git workspaceLabGit, staged string, sourceRefs map[stri
 		sort.Strings(skipped)
 		fmt.Fprintf(os.Stderr, "WARN: not updated from the source, because this filesystem confuses names that differ only by case: %s\n", strings.Join(skipped, ", "))
 	}
-	if _, err := git(strings.Join(refspecs, "\n")+"\n", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--prune", "--stdin", staged); err != nil {
+	if _, err := git(strings.Join(refspecs, "\n")+"\n", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--prune", "--no-prune-tags", "--stdin", staged); err != nil {
 		return nil, err
 	}
 	if refs, err = workspaceRefs(git); err != nil {
@@ -509,14 +515,14 @@ func syncWorkspaceMirror(git workspaceLabGit, staged string, sourceRefs map[stri
 // from a lab. A failure only costs speed.
 func packWorkspaceRefs(git workspaceLabGit) {
 	if _, err := git("", "pack-refs", "--all"); err != nil {
-		fmt.Fprintf(os.Stderr, "WARN: could not pack the refs of the workspace repository: %v\n", err)
+		fmt.Fprintf(os.Stderr, "WARN: could not pack the refs of the workspace repository: %q\n", err)
 	}
 }
 
 // deleteWorkspaceRefsGoneFromSource deletes the refs the source no longer has,
 // except those the lab changed. It keeps refs up to date.
 func deleteWorkspaceRefsGoneFromSource(git workspaceLabGit, refs, sourceRefs map[string]string) error {
-	updates := ""
+	var updates strings.Builder
 	var deleted []string
 	for appliedRef, applied := range refs {
 		name, ok := strings.CutPrefix(appliedRef, workspaceAppliedRefs)
@@ -529,18 +535,18 @@ func deleteWorkspaceRefsGoneFromSource(git workspaceLabGit, refs, sourceRefs map
 		}
 		for _, ref := range gone {
 			if refs[ref] != "" {
-				updates += deleteWorkspaceRef(ref, refs[ref])
+				updates.WriteString(deleteWorkspaceRef(ref, refs[ref]))
 				deleted = append(deleted, ref)
 			}
 		}
 	}
-	if updates == "" {
+	if updates.Len() == 0 {
 		return nil
 	}
 	// Where case is ignored, deleting "Fix" would reach the file of a "fix" that
 	// the lab pushed. Packed refs have no such file.
 	packWorkspaceRefs(git)
-	if err := updateWorkspaceRefs(git, updates); err != nil {
+	if err := updateWorkspaceRefs(git, updates.String()); err != nil {
 		return err
 	}
 	for _, ref := range deleted {
@@ -780,7 +786,7 @@ func runWorkspaceGitCommand(ctx context.Context, dir, repo string, args ...strin
 
 // labOutput keeps what a lab prints, which the lab chooses, up to a limit.
 type labOutput struct {
-	strings.Builder
+	text  strings.Builder // Not embedded: its other methods have no limit.
 	limit int
 }
 
@@ -792,11 +798,13 @@ var (
 )
 
 func (o *labOutput) Write(p []byte) (int, error) {
-	if o.Len()+len(p) > o.limit {
+	if o.text.Len()+len(p) > o.limit {
 		return 0, fmt.Errorf("the lab printed more than %d bytes", o.limit)
 	}
-	return o.Builder.Write(p)
+	return o.text.Write(p)
 }
+
+func (o *labOutput) String() string { return o.text.String() }
 
 func runInWorkspaceLabCommand(ctx context.Context, state *RootState, ref config.LabRef, stdin string, argv ...string) (string, error) {
 	d, err := driverForRef(state, ref)

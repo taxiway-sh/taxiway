@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -193,7 +194,7 @@ func TestWorkspaceHostGitIgnoresWhatTheLabWrites(t *testing.T) {
 		require.NoError(t, os.Symlink(other, r.mirror))
 		respond := r.mock.ExecResponder
 		r.mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
-			if strings.Contains(strings.Join(req.Argv, " "), "+refs/*:refs/taxiway/source/*") {
+			if slices.Contains(req.Argv, "fetch") && slices.Contains(req.Argv, "--stdin") {
 				return driver.MockExecResponse{ExitCode: 1}
 			}
 			return respond(id, req)
@@ -324,14 +325,18 @@ func TestWorkspaceMirrorHasTheRequestedRef(t *testing.T) {
 }
 
 func TestWorkspaceMirrorOfAnUnusualSource(t *testing.T) {
-	t.Run("empty", func(t *testing.T) {
-		r := newWorkspaceRemotes(t, "")
-		r.prepare(t)
-		gitOutput(t, r.source, "clone", "-q", r.mirror, filepath.Join(t.TempDir(), "clone"))
-		first := commitFile(t, r.source, "first")
-		r.prepare(t)
-		require.Equal(t, first, r.mirrorRef(t, "refs/heads/main"))
-	})
+	for _, format := range []string{"sha1", "sha256"} {
+		t.Run("empty, "+format, func(t *testing.T) {
+			r := newWorkspaceRemotes(t, "")
+			require.NoError(t, os.RemoveAll(r.source))
+			gitOutput(t, filepath.Dir(r.source), "init", "-q", "-b", "main", "--object-format="+format, r.source)
+			r.prepare(t)
+			gitOutput(t, r.source, "clone", "-q", r.mirror, filepath.Join(t.TempDir(), "clone"))
+			first := commitFile(t, r.source, "first")
+			r.prepare(t)
+			require.Equal(t, first, r.mirrorRef(t, "refs/heads/main"))
+		})
+	}
 	t.Run("empty after a first preparation", func(t *testing.T) {
 		r := newWorkspaceRemotes(t, "")
 		first := commitFile(t, r.source, "first")
@@ -907,8 +912,11 @@ func TestWorkspaceRefreshSucceedsWhenRefsCannotBePacked(t *testing.T) {
 	updated := commitFile(t, r.source, "source-work")
 	require.NoError(t, os.WriteFile(filepath.Join(r.mirror, "packed-refs.lock"), nil, 0o600))
 
-	r.prepare(t)
+	warnings := captureProxyNetworkWarnings(t, func() { r.prepare(t) })
 
+	for _, line := range strings.Split(strings.TrimSpace(warnings), "\n") {
+		require.Contains(t, line, "WARN: could not pack the refs")
+	}
 	require.Equal(t, updated, r.mirrorRef(t, "refs/heads/main"))
 }
 
