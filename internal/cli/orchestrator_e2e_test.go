@@ -77,12 +77,16 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceAssertion: "assert:workspace-cloned", workspace: e2ePlainFixtureWorkspace,
 			workspaceTrustedBeforeStart: true,
 			assertSessions:              assertE2EClaudeCodeSession,
+			resetStopLabel:              "Stopping the Claude Code session when present",
+			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}
 	case "codex":
 		return e2eOrchestratorExpectations{
 			model: e2ePrincipalModel(t, orch), recordInput: "/status",
 			workspaceAssertion: "assert:workspace-cloned", workspace: e2ePlainFixtureWorkspace,
 			workspaceTrustedBeforeStart: true,
+			resetStopLabel:              "Stopping the Codex session when present",
+			assertServicesStopped:       assertE2ENoProcessInDeletedDirectory,
 		}
 	case "gastown":
 		return e2eOrchestratorExpectations{
@@ -2541,6 +2545,18 @@ while True:
     assert time.monotonic() < deadline, 'the init left orphan zombies: %s' % orphans
     time.sleep(0.5)
 `)
+}
+
+// The native client worked in /lab/work, which reset cleared.
+func assertE2ENoProcessInDeletedDirectory(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c",
+		`for p in /proc/[0-9]*; do d="$(readlink "$p/cwd" 2>/dev/null)" || continue; case "$d" in "/lab/work"*"(deleted)") echo "${p#/proc/} $d"; found=1 ;; esac; done; [ -z "${found:-}" ]`}, Stdout: &stdout, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "processes still running in a deleted directory after reset: %s%s", stdout.String(), stderr.String())
 }
 
 // After reset, the stop hook left no Gas City supervisor or deferred-nudge
