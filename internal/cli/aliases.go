@@ -162,15 +162,21 @@ func newRmCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-			if !state.Flags.DryRun && labGatewayStateExists(stateDir, ref) {
+			hasGateway := labGatewayStateExists(stateDir, ref)
+			if hasGateway {
 				fmt.Fprintf(cmd.ErrOrStderr(), "\nStopping LiteLLM sidecar for lab %q\n", lab)
 				if err := stopLabLiteLLMSidecarForRm(ctx, state, ref); err != nil {
 					return err
 				}
+			}
+			// The gateway's files may be gone while the traces are still there: say so.
+			if hasGateway || fileExists(observabilityEnvPath(state)) {
 				fmt.Fprintf(cmd.ErrOrStderr(), "\nRemoving Langfuse project for lab %q\n", lab)
 				if err := removeLabLangfuseProjectForRm(state, stateDir, ref); err != nil {
 					return err
 				}
+			}
+			if hasGateway {
 				fmt.Fprintf(cmd.ErrOrStderr(), "\nRemoving LiteLLM sidecar state for lab %q\n", lab)
 				if err := removeLabLiteLLMSidecarForRm(ctx, state, ref); err != nil {
 					return err
