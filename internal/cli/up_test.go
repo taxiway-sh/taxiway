@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -140,22 +141,32 @@ func (d *namedTestDriver) Start(ctx context.Context, id string) error {
 	return d.MockDriver.Start(ctx, id)
 }
 
+// installFakeWorkspaceGit replaces Git on the host and in the lab.
 func installFakeWorkspaceGit(t *testing.T, commands *[]string) {
 	t.Helper()
-	origRunWorkspaceGit := runWorkspaceGit
-	runWorkspaceGit = func(_ context.Context, dir string, args ...string) error {
+	origHost, origLab := runWorkspaceGit, runInWorkspaceLab
+	t.Cleanup(func() { runWorkspaceGit, runInWorkspaceLab = origHost, origLab })
+	record := func(where string, args []string) {
 		if commands != nil {
-			*commands = append(*commands, strings.TrimSpace(dir+" git "+strings.Join(args, " ")))
+			*commands = append(*commands, where+" "+strings.Join(args, " "))
 		}
-		if len(args) >= 4 && args[0] == "clone" && args[1] == "--mirror" {
-			require.NoError(t, os.MkdirAll(filepath.Join(args[3], "objects"), 0o755))
-		}
-		if len(args) >= 5 && args[0] == "-c" && args[2] == "clone" {
-			require.NoError(t, os.MkdirAll(filepath.Join(args[4], ".git"), 0o755))
-		}
-		return nil
 	}
-	t.Cleanup(func() { runWorkspaceGit = origRunWorkspaceGit })
+	runWorkspaceGit = func(_ context.Context, _, repo string, args ...string) (string, error) {
+		record("host "+repo+" git", args)
+		switch {
+		case args[0] == "clone":
+			return "", os.MkdirAll(args[len(args)-1], 0o755)
+		case args[0] == "for-each-ref":
+			return "ref\n", nil
+		case slices.Contains(args, "bundle"):
+			return "", os.WriteFile(args[len(args)-2], nil, 0o600)
+		}
+		return "", nil
+	}
+	runInWorkspaceLab = func(_ context.Context, _ *RootState, _ config.LabRef, argv ...string) (string, error) {
+		record("lab", argv)
+		return "taxiway-mirror=absent\n", nil
+	}
 }
 
 func installFakeDockerForStoppedLab(t *testing.T) string {
@@ -1994,8 +2005,8 @@ func TestUp_PreparesLocalWorkspaceRepositoryBeforeWorkspaceScript(t *testing.T) 
 	require.Equal(t, "file:///lab/git/proj.git", wsEnv["TAXIWAY_REPO_FORK_URL"])
 	require.Equal(t, "/lab/work/proj", wsEnv["TAXIWAY_WORKSPACE_DIR"])
 
-	require.True(t, containsSubstring(gitCommands, "clone --mirror https://github.com/acme/proj"), "workspace preparation must mirror the source repo: %v", gitCommands)
-	require.True(t, containsSubstring(gitCommands, "proj.git"), "workspace preparation must use the lab-local bare repo: %v", gitCommands)
+	require.True(t, containsSubstring(gitCommands, "host  git clone --quiet --mirror https://github.com/acme/proj "), "workspace preparation must clone the source repo on the host: %v", gitCommands)
+	require.True(t, containsSubstring(gitCommands, "clone --quiet --mirror /lab/work/taxiway-proj.bundle /lab/git/proj.git.partial"), "workspace preparation must create the lab's bare repo from the lab: %v", gitCommands)
 	require.False(t, containsSubstring(gitCommands, "work/proj"), "workspace preparation must not clone the working tree: %v", gitCommands)
 }
 
@@ -2340,6 +2351,81 @@ func TestDryRunOfAVersionChangeKeepsPhaseMarkers(t *testing.T) {
 	saved, _, err := mock.ReadLabRef(context.Background(), id)
 	require.NoError(t, err)
 	require.Equal(t, "0.159.0", saved.Settings["codex-version"])
+}
+
+func TestDryRunOfRunSaysThatTheLabNeedsPrepare(t *testing.T) {
+	for _, tc := range []struct {
+		version  string
+		verified bool
+		dryRun   bool
+		stops    bool
+	}{
+		{"0.160.0", true, true, true},
+		{"0.160.0", true, false, true},
+		{"0.159.0", true, true, false},
+		// The real command has already saved this version, or prepare is not finished.
+		{"0.159.0", false, true, true},
+		{"0.159.0", false, false, true},
+	} {
+		root, state, mock, out, errOut := buildUpTestRoot(t)
+		ref := config.LabRef{Lab: "pinned", Orch: "gastown", Driver: "mock", Settings: map[string]string{"codex-version": "0.159.0"}}
+		id := idName(ref.Lab)
+		require.NoError(t, mock.Create(context.Background(), id, driver.CreateOptions{}))
+		require.NoError(t, mock.WriteLabRef(context.Background(), id, ref))
+		for _, phase := range phases.Order {
+			require.NoError(t, phases.Mark(state.Flags.StateDir, id, phase))
+		}
+		if !tc.verified {
+			require.NoError(t, phases.Clear(state.Flags.StateDir, id, phases.PhaseVerify))
+		}
+		if tc.dryRun {
+			state.Driver = driver.NewDryRun(mock)
+		}
+
+		plan, _, err := execUpRoot(t, root, out, errOut, "run", ref.Lab, "--set", "codex-version="+tc.version, fmt.Sprintf("--dry-run=%v", tc.dryRun))
+
+		if !tc.dryRun {
+			require.ErrorContains(t, err, "taxiway prepare pinned")
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, tc.stops, strings.Contains(plan, "taxiway prepare pinned"), plan)
+	}
+}
+
+// missingLabDriver has the state of a lab whose container or VM is gone.
+type missingLabDriver struct{ driver.Driver }
+
+func (missingLabDriver) Exists(context.Context, string) (bool, error) { return false, nil }
+
+func TestRunOfAMissingLabSaysToStartFromTheBeginning(t *testing.T) {
+	for _, dryRun := range []bool{true, false} {
+		root, state, mock, out, errOut := buildUpTestRoot(t)
+		ref := config.LabRef{Lab: "pinned", Orch: "gastown", Driver: "mock", Settings: map[string]string{"codex-version": "0.159.0"}}
+		id := idName(ref.Lab)
+		require.NoError(t, mock.WriteLabRef(context.Background(), id, ref))
+		for _, phase := range phases.Order {
+			require.NoError(t, phases.Mark(state.Flags.StateDir, id, phase))
+		}
+		state.Driver = missingLabDriver{mock}
+		if dryRun {
+			state.Driver = driver.NewDryRun(state.Driver)
+		}
+
+		plan, _, err := execUpRoot(t, root, out, errOut, "run", ref.Lab, "--set", "codex-version=0.160.0", fmt.Sprintf("--dry-run=%v", dryRun))
+
+		advice := "taxiway up pinned --type gastown --force"
+		if dryRun {
+			require.NoError(t, err)
+			require.Contains(t, plan, advice)
+			require.NotContains(t, plan, "taxiway prepare")
+		} else {
+			require.ErrorContains(t, err, advice)
+		}
+		saved, _, err := config.ReadLabRef(state.Flags.StateDir, id)
+		require.NoError(t, err)
+		require.Equal(t, "0.159.0", saved.Settings["codex-version"])
+	}
 }
 
 func TestVersionChangeUsesPersistedLabDriver(t *testing.T) {
