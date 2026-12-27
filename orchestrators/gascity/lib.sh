@@ -132,9 +132,20 @@ gascity_rig_path() {
         | head -n 1
 }
 
+# gascity_second_prefix <rig name> prints the task prefix for a rig whose own prefix is
+# the city's. It depends on the name alone, so each run gives the same one. Four
+# characters or fewer could be the city's prefix again, or one that Gas City reserves.
+gascity_second_prefix() {
+    local prefix
+    prefix="$(printf '%s' "$1" | LC_ALL=C tr '[:upper:]' '[:lower:]' | LC_ALL=C tr -cd 'a-z0-9')"
+    prefix="${prefix:0:8}"
+    ((${#prefix} > 4)) || prefix+="rig"
+    printf '%s\n' "$prefix"
+}
+
 # gascity_ensure_rig registers the workspace repository as a rig (idempotent).
 gascity_ensure_rig() {
-    local root name existing
+    local root name existing messages prefix
     root="$(gascity_rig_root)"
     name="$(gascity_rig_name)" || return 1
     [[ -d "$root/.git" ]] || { echo "ERROR: workspace repository not found at $root" >&2; return 1; }
@@ -148,5 +159,25 @@ gascity_ensure_rig() {
         return 0
     fi
     echo "Adding rig '$name' from $root"
-    (cd "$GASCITY_CITY_DIR" && gc rig add "$root" --name "$name")
+    if { messages="$(cd "$GASCITY_CITY_DIR" && gc rig add "$root" --name "$name" 2>&1 >&3 3>&-)"; } 3>&1; then
+        [[ -z "$messages" ]] || printf '%s\n' "$messages" >&2
+        return 0
+    fi
+    # Gas City makes a rig's prefix from its name: go-cli gives gc, as the city does. It
+    # checks this before it changes anything. A clone at the city's path is the city
+    # itself: with another prefix, Gas City could add the city as its own rig.
+    if [[ "$messages" != *'collides with HQ.'* ]] || gascity_clone_takes_city_path; then
+        printf '%s\n' "$messages" >&2
+        return 1
+    fi
+    prefix="$(gascity_second_prefix "$name")"
+    echo "The prefix that Gas City makes from '$name' is the city's own; using '$prefix' for its tasks"
+    if ! (cd "$GASCITY_CITY_DIR" && gc rig add "$root" --name "$name" --prefix "$prefix"); then
+        {
+            printf 'ERROR: Gas City could not add the rig %q with the prefix %q either.\n' "$name" "$prefix"
+            printf '       If another rig has that prefix, choose one in the lab, then run the workspace phase again:\n'
+            printf '       cd %q && gc rig add %q --name %q --prefix <prefix>\n' "$GASCITY_CITY_DIR" "$root" "$name"
+        } >&2
+        return 1
+    fi
 }
