@@ -229,6 +229,41 @@ func TestRecordingsAreFoundByThePrefixedName(t *testing.T) {
 	require.Contains(t, out, "kept")
 }
 
+// A renamed lab can have a recording saved under its other name. The state shown
+// is that of the recorder in the lab, whichever name the recording has.
+func TestRecordingUnderTheOtherNameShowsItsRealState(t *testing.T) {
+	for _, names := range []struct{ lab, saved string }{{"demo", "taxiway-demo"}, {"taxiway-demo", "demo"}} {
+		t.Run(names.lab+", saved as "+names.saved, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+			root.AddCommand(newRecordCmd(state))
+			id := createNamedLab(t, state, names.lab)
+			store := recording.NewStore(config.StateDir(state.Flags.StateDir, state.RepoDir), names.saved)
+			require.NoError(t, store.Save(recording.Index{Sessions: []recording.Session{{
+				ID: "one", Name: "evidence", Lab: names.saved, State: recording.StateRecording, RecorderSession: "recorder",
+			}}}))
+			for _, tc := range []struct {
+				want  string
+				probe driver.MockExecResponse
+			}{
+				{"recording", driver.MockExecResponse{}},
+				{"ended", driver.MockExecResponse{ExitCode: 1, Stderr: "can't find session: recorder"}},
+			} {
+				var asked []string
+				mock.ExecResponder = func(lab string, _ driver.ExecRequest) driver.MockExecResponse {
+					asked = append(asked, lab)
+					return tc.probe
+				}
+
+				out, _, err := execAlias(t, root, stdout, stderr, "record", "list")
+
+				require.NoError(t, err)
+				require.Regexp(t, `evidence\s+`+tc.want+`\s`, out)
+				require.Equal(t, []string{id}, asked)
+			}
+		})
+	}
+}
+
 // Written by hand, so that the test does not depend on the disk ignoring case.
 func TestStateOfAnotherLabIsRefused(t *testing.T) {
 	root, state, _, stdout, stderr := buildAliasTestRoot(t)
