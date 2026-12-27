@@ -289,11 +289,59 @@ supervisor_failed() {
     tail -n 40 "$HOME/.gc/supervisor.log" >&2 2>/dev/null || true
     exit 1
 }
+
+# supervisor_api_url prints the supervisor's API address, as gc resolves it.
+supervisor_api_url() {
+    python3 - "$HOME/.gc/supervisor.toml" <<'PY'
+import sys, tomllib
+from pathlib import Path
+path = Path(sys.argv[1])
+config = tomllib.loads(path.read_text()).get("supervisor", {}) if path.exists() else {}
+bind = config.get("bind") or "127.0.0.1"
+bind = {"0.0.0.0": "127.0.0.1", "::": "::1", "[::]": "::1"}.get(bind, bind)
+port = config.get("port", 0)
+print(f"http://{f'[{bind}]' if ':' in bind else bind}:{port if port > 0 else 8372}")
+PY
+}
+
+# wait_for_listed_city waits until the supervisor has started a city that is
+# still registered. A stopped lab never ran `gc stop`, which unregisters the
+# city, so a new supervisor starts it by itself. Until that ends, `gc start`
+# can find the city's lock taken by a controller that does not answer yet, and
+# refuses it (gastownhall/gascity#9946). A suspended city runs too, without
+# agents. A start that failed is left to `gc start`, which reports it.
+wait_for_listed_city() {
+    local city url state last="" deadline=$((SECONDS + READY_TIMEOUT))
+    city="$(cd "$GASCITY_CITY_DIR" && pwd -P)"
+    timeout 30 gc cities --json | jq -e --arg city "$city" 'any(.cities[]; .path == $city)' >/dev/null || return 0
+    url="$(supervisor_api_url)" || return 1
+    echo "The supervisor is starting the registered city; waiting for it"
+    while (( SECONDS < deadline )); do
+        if state="$(curl --silent --fail --max-time 10 "$url/v0/cities" 2>/dev/null \
+            | jq -er --arg city "$city" '[.items[] | select(.path == $city)][0]
+                | if . == null then "unlisted" elif .running then "running" else .status // "unknown" end' 2>/dev/null)"; then
+            case "$state" in
+                running|init_failed) return 0 ;;
+                # Not listed yet, or no longer: its start ended early.
+                unlisted) [[ -z "$last" ]] || return 0 ;;
+                *) last="$state" ;;
+            esac
+        elif ! timeout 30 gc supervisor status >/dev/null 2>&1; then
+            echo "ERROR: the Gas City supervisor stopped while it was starting $GASCITY_CITY_DIR (last status: ${last:-unknown})" >&2
+            return 1
+        fi
+        sleep 1
+    done
+    echo "ERROR: the Gas City supervisor did not finish starting $GASCITY_CITY_DIR within ${READY_TIMEOUT}s (last status: ${last:-unknown})" >&2
+    return 1
+}
+
 if [[ "$GUEST_KIND" == container ]]; then
     # Detached `gc supervisor run` inherits this environment (the fragment's
     # $TAXIWAY_LITELLM_API_KEY references); no service unit is installed.
     echo "Starting the Gas City supervisor detached (container guest)"
     timeout 120 gc supervisor start || supervisor_failed
+    wait_for_listed_city || supervisor_failed
     echo "gc start may report that a per-user systemd instance is not available:" \
         "expected in a container guest, which uses the detached supervisor above"
 else
