@@ -252,20 +252,24 @@ func TestRealLimaTemplateRecoversAStuckLogind(t *testing.T) {
 	require.Equal(t, "system", first.Mode)
 	// Checked before the script runs here: any other one could install packages.
 	require.Contains(t, first.Script, "systemd-logind")
+	const lingerDir = "/var/lib/systemd/linger"
+	require.Contains(t, first.Script, lingerDir)
 
 	const (
 		probe   = "timeout 10 loginctl list-sessions\n"
-		restart = "systemctl kill --signal=SIGKILL systemd-logind.service\nsystemctl start systemd-logind.service\n"
+		restart = "systemctl kill --signal=SIGKILL systemd-logind.service\nsystemctl restart systemd-logind.service\n"
 		linger  = "loginctl enable-linger labuser\n"
 	)
 	for name, tc := range map[string]struct {
-		timeout, systemctl, loginctl int // exit codes
+		timeout, systemctl, loginctl int  // exit codes
+		lingering                    bool // already on before the script
 		want, warning                string
 	}{
 		"healthy":           {want: probe},
 		"stuck":             {timeout: 124, want: probe + restart + linger},
 		"cannot restart":    {timeout: 124, systemctl: 1, want: probe + restart, warning: "WARNING: systemd-logind could not be restarted"},
 		"cannot set linger": {timeout: 124, loginctl: 1, want: probe + restart + linger, warning: "WARNING: lingering is off"},
+		"linger already on": {timeout: 124, loginctl: 1, lingering: true, want: probe + restart + linger},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -275,7 +279,10 @@ func TestRealLimaTemplateRecoversAStuckLogind(t *testing.T) {
 				fake := fmt.Sprintf("#!/bin/sh\necho \"%s $*\" >> \"$FAKE_LOG\"\nexit %d\n", command, code)
 				require.NoError(t, os.WriteFile(filepath.Join(dir, command), []byte(fake), 0o755))
 			}
-			cmd := exec.Command("bash", "-c", first.Script)
+			if tc.lingering {
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "labuser"), nil, 0o600))
+			}
+			cmd := exec.Command("bash", "-c", strings.ReplaceAll(first.Script, lingerDir, dir))
 			// Only the fakes are on PATH.
 			cmd.Env = []string{"PATH=" + dir, "FAKE_LOG=" + log, "LIMA_CIDATA_USER=labuser"}
 			out, err := cmd.CombinedOutput()
