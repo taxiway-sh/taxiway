@@ -362,12 +362,22 @@ func limaOperation(ctx context.Context, args ...string) error {
 	return nil
 }
 
+// limaWorkdirArg defaults to /lab, as the Docker driver does. Without a
+// directory, limactl first tries those of the host, and the errors of the guest's
+// shell come before the command's own output.
+func limaWorkdirArg(workdir string) string {
+	if workdir == "" {
+		workdir = "/lab"
+	}
+	return "--workdir=" + workdir
+}
+
 // Shell opens an interactive shell in the lab at /lab (the lab repo root).
 func (l *LimaDriver) Shell(_ context.Context, id, workdir string) error {
 	if err := l.prepareInternalDirs(context.Background(), id); err != nil {
 		return err
 	}
-	cmd := exec.Command("limactl", "shell", "--workdir="+workdir, id)
+	cmd := exec.Command("limactl", "shell", limaWorkdirArg(workdir), id)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -381,7 +391,7 @@ func (l *LimaDriver) ShellExec(_ context.Context, id, workdir, shellCmd string) 
 	if err := l.prepareInternalDirs(context.Background(), id); err != nil {
 		return err
 	}
-	args := []string{"shell", "--workdir=" + workdir, id, "--"}
+	args := []string{"shell", limaWorkdirArg(workdir), id, "--"}
 	args = append(args, "sh", "-c", shellCmd)
 	cmd := exec.Command("limactl", args...)
 	cmd.Stdin = os.Stdin
@@ -394,14 +404,10 @@ func (l *LimaDriver) InteractiveExec(ctx context.Context, id string, req Interac
 	if err := l.prepareInternalDirs(ctx, id); err != nil {
 		return err
 	}
-	workdir := req.Workdir
-	if workdir == "" {
-		workdir = "/lab"
-	}
 	if len(req.Argv) == 0 {
 		return fmt.Errorf("lima: InteractiveExec called with empty argv")
 	}
-	args := []string{"shell", "--workdir=" + workdir, id, "--"}
+	args := []string{"shell", limaWorkdirArg(req.Workdir), id, "--"}
 	args = append(args, req.Argv...)
 	//nolint:gosec
 	cmd := exec.CommandContext(ctx, "limactl", args...)
@@ -419,7 +425,7 @@ func (l *LimaDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 	if err := l.prepareInternalDirs(ctx, id); err != nil {
 		return ExecResult{}, err
 	}
-	args := append([]string{"shell", "--workdir=" + req.Workdir, id, "--"}, req.Argv...)
+	args := append([]string{"shell", limaWorkdirArg(req.Workdir), id, "--"}, req.Argv...)
 	//nolint:gosec
 	cmd := exec.CommandContext(ctx, "limactl", args...)
 
