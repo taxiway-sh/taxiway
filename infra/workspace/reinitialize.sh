@@ -78,12 +78,13 @@ taxiway_unpushed_git_work() {
     fi
 }
 
-# taxiway_confirm_reinitialize <name> <dir> <contents> says what the deletion of
-# <dir> loses. It fails, before anything is deleted, unless the user confirmed.
+# taxiway_confirm_reinitialize <name> <dir> <contents> [<advice>] says what the
+# deletion of <dir> loses. It fails, before anything is deleted, unless the user
+# confirmed. <advice> replaces the command that restarts without a deletion.
 # Task data is always at stake and Git does not see it, so a directory without
 # unpushed Git work needs the confirmation too.
 taxiway_confirm_reinitialize() {
-    local name="$1" dir="$2" contents="$3" unpushed
+    local name="$1" dir="$2" contents="$3" advice="${4:-}" unpushed
     if [[ ! -d "$dir" || -z "$(ls -A "$dir")" ]]; then
         return 0
     fi
@@ -101,7 +102,7 @@ taxiway_confirm_reinitialize() {
     fi
     {
         printf 'ERROR: nothing was deleted. To delete it and start again: taxiway start %s --force --yes\n' "${TAXIWAY_LAB:-<lab>}"
-        printf '       To restart without deleting it: taxiway up %s --from start --force\n' "${TAXIWAY_LAB:-<lab>}"
+        printf '       %s\n' "${advice:-To restart without deleting it: taxiway up ${TAXIWAY_LAB:-<lab>} --from start --force}"
     } >&2
     return 1
 }

@@ -375,6 +375,14 @@ _assert_contains "names the directory" "$out" "--force deletes the Gas City city
 _assert_contains "warns about the tasks of other repositories" "$out" "Tasks of repositories added by hand may be in it and would be lost"
 _assert_contains "names the worktree with work" "$out" "$city/worktrees/demo: uncommitted files: 1, commits not pushed: 0, stashes: 0"
 _assert_contains "says how to confirm" "$out" "taxiway start demo --force --yes"
+_assert_contains "says how to restart without a deletion" "$out" "taxiway up demo --from start --force"
+mv "$city/city.toml" "$tmp/city.toml"
+set +e
+out="$(run_start_alone TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
+set -e
+_assert_contains "without city.toml, says that any start replaces the directory" "$out" "any start replaces this directory without asking"
+_assert_not_contains "without city.toml, does not advise a start" "$out" "--from start"
+mv "$tmp/city.toml" "$city/city.toml"
 out="$(run_start_alone TAXIWAY_EXECUTION_MODE=plan TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
 _assert_contains "the plan says that --yes is needed" "$out" "Without --yes, nothing is deleted"
 _assert_not_contains "the plan of a refused command announces no new city" "$out" "Initializing Gas City city"
@@ -418,6 +426,12 @@ refuses "without --yes" 1 TAXIWAY_FORCE_CONFIRMED=false
 refuses "with --yes" 1 TAXIWAY_FORCE_CONFIRMED=true
 refuses "dry run" 0 TAXIWAY_FORCE_CONFIRMED=false TAXIWAY_EXECUTION_MODE=plan
 refuses "dry run with --yes" 0 TAXIWAY_FORCE_CONFIRMED=true TAXIWAY_EXECUTION_MODE=plan
+_assert_contains "says how to restart without a deletion" "$out" "taxiway up demo --from start --force"
+mv "$city/city.toml" "$tmp/city.toml"
+refuses "without city.toml" 1 TAXIWAY_FORCE_CONFIRMED=true
+_assert_contains "without city.toml, says that any start replaces the directory" "$out" "any start replaces this directory without asking"
+_assert_not_contains "without city.toml, does not advise a start" "$out" "--from start"
+mv "$tmp/city.toml" "$city/city.toml"
 out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=true TAXIWAY_EXECUTION_MODE=plan TAXIWAY_PLAN_INSPECTION=unavailable)"
 _assert_contains "the plan of a stopped lab says that the city is kept" "$out" "--force is then refused, even with --yes"
 _assert_not_contains "the plan of a stopped lab announces no deletion" "$out" "Removing the Gas City city"
@@ -431,6 +445,14 @@ else
   _fail "without a city, --force creates one" "$out"
 fi
 _assert_not_contains "without a city, nothing is removed" "$out" "Removing existing city"
+rm -rf "$city"
+mkdir "$city"
+out="$(run_start env GC_RIG_PATH= TAXIWAY_FORCE=true TAXIWAY_FORCE_CONFIRMED=false)"
+if [[ -f "$city/city.toml" ]]; then
+  _pass "with an empty directory, --force goes on like a plain start"
+else
+  _fail "with an empty directory, --force goes on like a plain start" "$out"
+fi
 
 echo ""
 echo "=== gascity start fails when sessions never become active ==="
