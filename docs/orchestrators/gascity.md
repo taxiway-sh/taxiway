@@ -244,9 +244,8 @@ The start and workspace phases replace a `/lab/work/gc` directory that has no
 `city.toml`, without asking. First save what you need in it.
 
 `taxiway up --force` keeps the city, but its workspace phase drops
-[work pushed only to the lab's repository](../reference/concepts.md#read-what-a-lab-pushed);
-`taxiway reset` deletes it along with the
-repository clone.
+[work pushed only to the lab's repository](../reference/concepts.md#read-what-a-lab-pushed).
+`taxiway reset` deletes the city along with the repository clone.
 
 ### Start Again with a Repository
 
