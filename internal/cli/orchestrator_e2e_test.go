@@ -1909,8 +1909,9 @@ def screen():
     return run('capture-pane', '-p', '-J', '-S', '-100', '-t', session)
 def in_input_box(text):
     # A submitted prompt stays on the screen, above the sign of the empty box.
-    sign = '›' if session == 'codex' else '❯'
-    return compact(text) in compact(screen().rpartition(sign)[2])
+    # None: no sign on the screen, so no input box to look at.
+    _, sign, box = screen().rpartition('›' if session == 'codex' else '❯')
+    return compact(text) in compact(box) if sign else None
 def wait_for(condition, seconds):
     limit = time.monotonic() + seconds
     while not condition():
@@ -1944,8 +1945,10 @@ def submit(request_nonce):
     time.sleep(.3)
     run('send-keys', '-t', session, 'Enter')
     # Never press Enter again: a user would meet the same lost prompt.
-    if not wait_for(lambda: not in_input_box(text), 20):
+    if not wait_for(lambda: in_input_box(text) is False, 20):
         print(screen()[-2400:], file=sys.stderr)
+        if in_input_box(text) is None:
+            raise RuntimeError('prompt perhaps not submitted: no input box on the screen after Enter')
         raise RuntimeError('prompt not submitted: its text is still in the input box after one Enter, '
                            'pressed %.1f s after typing; the text had appeared after %.1f s' % (shown + .3, shown))
 while True:
