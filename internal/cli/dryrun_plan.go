@@ -172,7 +172,7 @@ func planCreate(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 func planGateway(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 	plan.Step("gateway", "Configuring lab gateway environment")
 	plan.Detail(fmt.Sprintf("lab: %s", ref.Lab))
-	plan.Step("gateway", "Reconciling LiteLLM sidecar")
+	plan.Step("gateway", "Reconciling LiteLLM sidecar; a running one restarts if its configuration changed")
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	if labGatewayStateExists(stateDir, ref) {
 		plan.Detail("existing sidecar state will be inspected and updated")

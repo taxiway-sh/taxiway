@@ -131,7 +131,8 @@ and say so, except with `--skip-gateway` or `--prepare-only`:
   for a setting unrelated to models
 - `taxiway up <lab>` and `taxiway run <lab>` when they run the `gateway` phase
   again: with `--force`, after `taxiway reset`, or when that phase has never
-  completed
+  completed. `taxiway up <lab> --from <phase>` with a later phase does not run
+  it again, even with `--force`
 
 **The restart can interrupt model responses in progress in that lab.** The
 gateway accepts no new call until it is back, and a response that needs more

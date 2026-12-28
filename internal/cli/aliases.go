@@ -253,7 +253,7 @@ func newGatewayCmd(state *RootState) *cobra.Command {
 	var setValues, clearSet []string
 	cmd := &cobra.Command{
 		Use:               "gateway <lab>",
-		Short:             "Reconcile lab gateway access",
+		Short:             "Reconcile lab gateway access; restarts a gateway whose configuration changed",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, a []string) error {

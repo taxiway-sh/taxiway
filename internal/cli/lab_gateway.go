@@ -127,17 +127,13 @@ func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.L
 	if leaveRunning {
 		reportLabGatewayLeftRunning(os.Stderr, state, ref.Lab, gateway)
 	}
-	if !leaveRunning || !fileExists(files.ComposePath) {
+	if !leaveRunning || plan.filesMissing() {
 		if gateway != labGatewayCurrent {
 			if err := plan.markApplying(); err != nil {
 				return err
 			}
 		}
 		if err := plan.write(); err != nil {
-			return err
-		}
-	} else if !fileExists(labLiteLLMRoutePath(stateDir, ref)) {
-		if err := writeLabLiteLLMRoute(stateDir, ref, plan.route); err != nil {
 			return err
 		}
 	}

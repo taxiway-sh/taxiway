@@ -67,6 +67,7 @@ case "$1" in
 info) echo 68719476736 ;;
 inspect) echo running ;;
 ps)
+    case "$*" in *status=running*) [ ! -e "$FAKE_GATEWAY/failing" ] || exit 0 ;; esac
     [ -e "$FAKE_GATEWAY/label" ] || exit 0
     read -r label <"$FAKE_GATEWAY/label"
     echo "running $label"
@@ -187,12 +188,20 @@ func TestRunningGatewayChangesModelsOnlyOnRequest(t *testing.T) {
 	require.Contains(t, run(true), restarting)
 	require.Equal(t, 3, starts())
 
-	// A stopped gateway takes the current configuration without a word.
+	// A stopped gateway takes the current configuration without a word, and so does
+	// one that keeps failing to start.
 	setCatalog(gatewayCatalogOne)
 	require.NoError(t, os.Remove(filepath.Join(docker, "label")))
 	require.Empty(t, run(false))
 	require.Equal(t, 4, starts())
 	require.NotContains(t, read(configPath), "model_name: two")
+	setCatalog(gatewayCatalogTwo)
+	require.NoError(t, os.WriteFile(filepath.Join(docker, "failing"), nil, 0o600))
+	require.Empty(t, run(false))
+	require.NoError(t, os.Remove(filepath.Join(docker, "failing")))
+	require.Equal(t, 5, starts())
+	require.Contains(t, read(configPath), "model_name: two")
+	require.Empty(t, run(false))
 }
 
 // A plain up applies another Compose definition, and says that it restarts the gateway.
@@ -280,6 +289,10 @@ func TestRunningGatewayAppliesAChangedDefinition(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(docker, "label"), label, 0o600))
 	requireRestart("a command cut while the gateway was stopped")
 
+	require.NoError(t, os.Remove(composePath))
+	setKeys("fixture-key-e", "fixture-secret-b")
+	requireRestart("another key while the Compose file is missing")
+
 	// The line that this version adds is not a change of definition.
 	formerVersion(withoutLabel)
 	require.NoError(t, os.WriteFile(filepath.Join(docker, "label"), []byte("\n"), 0o600))
@@ -312,9 +325,12 @@ func TestInterruptedGatewayChangeAlwaysRestartsTheGateway(t *testing.T) {
 	require.Contains(t, run(false), "still runs with an earlier configuration")
 	require.Equal(t, 1, starts())
 
-	require.NoError(t, os.Remove(labLiteLLMRoutePath(stateDir, ref)))
-	run(false)
-	require.FileExists(t, labLiteLLMRoutePath(stateDir, ref), "a gateway left alone keeps its route")
+	for _, path := range []string{labLiteLLMRoutePath(stateDir, ref), liteLLMConfigStatePath(labGatewayDir(stateDir, ref))} {
+		require.NoError(t, os.Remove(path))
+		require.Contains(t, run(false), "still runs with an earlier configuration")
+		require.FileExists(t, path, "a gateway left alone gets its missing file back")
+	}
+	require.Equal(t, 1, starts())
 
 	require.Contains(t, run(true), "Restarting the gateway of lab \"demo\"")
 	require.Equal(t, 2, starts(), "the announced restart must happen")

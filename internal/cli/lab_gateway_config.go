@@ -154,7 +154,8 @@ const (
 // definitionChanged compares the Compose file with the plan, without the label that
 // follows the mounted files. The texts hold keys: they are compared in memory only.
 // The file describes the gateway that runs, unless a command stopped while it
-// applied another definition.
+// applied another definition. Without the file, only a restart is sure to bring the
+// lab's key to the gateway.
 func (plan labLiteLLMSidecarPlan) definitionChanged() (bool, error) {
 	applying, err := os.ReadFile(plan.applyingPath())
 	if err != nil && !os.IsNotExist(err) {
@@ -165,7 +166,7 @@ func (plan labLiteLLMSidecarPlan) definitionChanged() (bool, error) {
 	}
 	compose, err := os.ReadFile(plan.Files.ComposePath)
 	if os.IsNotExist(err) {
-		return false, nil
+		return true, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("read lab LiteLLM compose: %w", err)
@@ -173,11 +174,20 @@ func (plan labLiteLLMSidecarPlan) definitionChanged() (bool, error) {
 	return composeConfigLabel.ReplaceAllString(string(compose), "") != composeConfigLabel.ReplaceAllString(plan.compose, ""), nil
 }
 
+// filesMissing reports whether a file that the gateway needs to start again, or that
+// the proxy needs to reach it, is gone.
+func (plan labLiteLLMSidecarPlan) filesMissing() bool {
+	return !fileExists(liteLLMConfigStatePath(filepath.Dir(plan.Files.ComposePath))) ||
+		!fileExists(plan.tokenDir) || !fileExists(labLiteLLMRoutePath(plan.labStateDir, plan.ref))
+}
+
 // runningState compares the plan with the running container's label, not with the
 // files alone: a command can stop between writing them and restarting the gateway.
+// A container that keeps failing to start does not count as running: it needs the
+// current files, and there is no response to interrupt.
 func (plan labLiteLLMSidecarPlan) runningState(ctx context.Context) (labGatewayConfigState, error) {
 	container := plan.container()
-	out, err := exec.CommandContext(ctx, "docker", "ps", "--filter", "name=^/?"+container+"$",
+	out, err := exec.CommandContext(ctx, "docker", "ps", "--filter", "status=running", "--filter", "name=^/?"+container+"$",
 		"--format", `running {{.Label "`+labGatewayConfigLabel+`"}}`).Output()
 	if err != nil {
 		var exit *exec.ExitError
