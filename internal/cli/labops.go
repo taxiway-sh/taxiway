@@ -85,6 +85,7 @@ type labRuntimeRow struct {
 	lab         string
 	orch        string
 	status      string
+	runtime     string // state of the container or VM
 	phase       string
 	driver      string
 	created     string
@@ -139,6 +140,7 @@ func collectLabRuntimeRows(ctx context.Context, state *RootState, stateDir strin
 			lab:         lab.lab,
 			orch:        lab.orch,
 			status:      labRuntimeStatus(lab.state, lab.phase, gatewayState, ok, proxy, docker),
+			runtime:     lab.state,
 			phase:       lab.phase,
 			driver:      lab.driver,
 			created:     lab.created,
@@ -521,6 +523,9 @@ func execScriptToWithRefMode(ctx context.Context, state *RootState, ref config.L
 	labScript, err := hostScriptToLab(state.RepoDir, scriptPath)
 	if err != nil {
 		return fmt.Errorf("execScript: %w", err)
+	}
+	if err := checkLabScript(ctx, state, ref, labScript, stderr); err != nil {
+		return err
 	}
 
 	// Build argv: prepend env vars as explicit `env KEY=VAL ...` arguments so

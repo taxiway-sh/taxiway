@@ -1708,14 +1708,17 @@ func printStatusLabs(w interface{ Write([]byte) (int, error) }, state *RootState
 		fmt.Fprintln(w, "(no labs found)")
 		return nil
 	}
-	printStatusLabDetails(w, rows)
+	printStatusLabDetails(w, rows, statusLabScripts(context.Background(), state, stateDir, rows))
 	return labInspectionErrors(rows)
 }
 
-func printStatusLabDetails(w interface{ Write([]byte) (int, error) }, rows []labRuntimeRow) {
+func printStatusLabDetails(w interface{ Write([]byte) (int, error) }, rows []labRuntimeRow, scripts map[string]string) {
 	for _, row := range rows {
 		fmt.Fprintf(w, "  %s:\n", row.lab)
 		fmt.Fprintf(w, "    Status: %s\n", row.status)
+		if text := scripts[row.lab]; text != "" {
+			fmt.Fprintf(w, "    Scripts: %s\n", text)
+		}
 		fmt.Fprintf(w, "    Phase: %s\n", row.phase)
 		fmt.Fprintf(w, "    State dir: %s\n", row.stateDir)
 		fmt.Fprintln(w, "    Gateway:")

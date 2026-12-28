@@ -364,6 +364,19 @@ exit 9
 	}, readCommandLog(t, logPath))
 }
 
+func TestLimaReadOnlyExecDoesNotPrepareTheGuest(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+`)
+	_, err := NewLimaDriver(t.TempDir()).Exec(context.Background(), "taxiway-demo", ExecRequest{
+		Workdir: "/", Argv: []string{"cat", "/lab/file"}, ReadOnly: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		`shell --workdir=/ taxiway-demo -- sh -c test -s /run/lima-boot-done || exit 1; exec "$@" sh cat /lab/file`,
+	}, readCommandLog(t, logPath), "one call, without mkdir or chown")
+}
+
 func TestLimaExecForwardsInput(t *testing.T) {
 	logPath := installFakeLimactl(t, `#!/bin/sh
 [ "$2" = "--workdir=/" ] || /bin/cat >> "$TAXIWAY_FAKE_LIMACTL_LOG"

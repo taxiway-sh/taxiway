@@ -11,7 +11,8 @@ version:
 - `orchestrators/`
 
 The installer replaces the runtime assets in `~/.taxiway/runtime/` and installs
-the binary to `$HOME/.local/bin` by default.
+the binary to `$HOME/.local/bin` by default. Labs that run during an update must
+be restarted: see [Update Taxiway](../reference/installation.md#update-taxiway).
 
 ## Cut a Release
 

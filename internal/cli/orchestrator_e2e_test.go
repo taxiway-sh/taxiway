@@ -215,6 +215,9 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 		runE2EAssert(t, "assert:phase-started", func(t *testing.T) {
 			assertE2EPhase(t, stateDir, id, phases.PhaseStart)
 		})
+		runE2EAssert(t, "assert:lab-has-installed-scripts", func(t *testing.T) {
+			assertE2ELabHasInstalledScripts(t, state, id)
+		})
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "running", "started")
 		})
@@ -601,6 +604,9 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2ECommand(t, root, tb, "start", lab)
 		runE2EAssert(t, "assert:phase-started", func(t *testing.T) {
 			assertE2EPhase(t, stateDir, id, phases.PhaseStart)
+		})
+		runE2EAssert(t, "assert:lab-has-installed-scripts", func(t *testing.T) {
+			assertE2ELabHasInstalledScripts(t, state, id)
 		})
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "running", "started")
@@ -1049,6 +1055,9 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 		runE2ECommand(t, root, tb, args...)
 		runE2EAssert(t, "assert:phase-started", func(t *testing.T) {
 			assertE2EPhase(t, stateDir, id, phases.PhaseStart)
+		})
+		runE2EAssert(t, "assert:lab-has-installed-scripts", func(t *testing.T) {
+			assertE2ELabHasInstalledScripts(t, state, id)
 		})
 		runE2EAssert(t, "assert:node-toolchain-ready", func(t *testing.T) {
 			assertE2ENodeToolchain(t, state, id)
@@ -1737,6 +1746,21 @@ func runE2ESubtest(t *testing.T, name string, fn func(t *testing.T)) {
 	if !t.Run(name, fn) {
 		t.FailNow()
 	}
+}
+
+// Without an answer from the lab, commands stay silent: only this shows that the
+// comparison works in a real one.
+func assertE2ELabHasInstalledScripts(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ref, ok, err := state.Driver.ReadLabRef(context.Background(), id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	d, err := driverForRef(state, ref)
+	require.NoError(t, err)
+	scripts, err := readLabScripts(context.Background(), d, state.RepoDir, ref, labScriptsTimeout)
+	require.NoError(t, err)
+	require.NotEmpty(t, scripts.inLab)
+	require.Equal(t, scripts.installed, scripts.inLab)
 }
 
 func configureE2EFixtureWorkspace(t *testing.T, state *RootState, id string) {
