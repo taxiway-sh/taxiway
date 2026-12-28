@@ -810,6 +810,86 @@ func TestRecordingsStayUsableAfterStateDirectoryMoves(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(state.Flags.StateDir, "demo", "recordings", "one.cast"))
 }
 
+func TestRecordStopWorksAfterStateDirectoryMoves(t *testing.T) {
+	root, state, mock, out, errs := buildRecordTestRoot(t)
+	createRecordLab(t, state, mock, "demo", "sampleorch")
+	mock.ExecResponder = recordingLifecycleResponder()
+	old := filepath.Join(t.TempDir(), "demo", "recordings", "one.cast")
+	store := recording.NewStore(state.Flags.StateDir, "demo")
+	require.NoError(t, store.Save(recording.Index{Sessions: []recording.Session{{
+		ID: "one", Name: "evidence", Lab: "demo", State: recording.StateRecording, RecorderSession: "recorder",
+		CastPath: "/lab/recordings/one.cast", CastPathHost: old,
+	}}}))
+	_, _, err := execRoot(t, root, out, errs, "record", "stop", "demo")
+	require.NoError(t, err)
+	idx, err := store.Load()
+	require.NoError(t, err)
+	require.Equal(t, recording.StateStopped, idx.Sessions[0].State)
+	require.Equal(t, filepath.Join(store.Dir(), "one.cast"), idx.Sessions[0].CastPathHost)
+}
+
+func TestRecordStartReportsACastThatIsOnlyInTheLab(t *testing.T) {
+	for name, test := range map[string]struct {
+		answer string
+		exit   int
+		onHost bool
+		fails  bool
+	}{
+		"in the lab and on the host": {answer: "present\n", onHost: true},
+		"only in the lab":            {answer: "present\n", fails: true},
+		"slow to start":              {},
+		"lab does not answer":        {exit: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, state, mock, out, errs := buildRecordTestRoot(t)
+			createRecordLab(t, state, mock, "demo", "sampleorch")
+			store := recording.NewStore(state.Flags.StateDir, "demo")
+			mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+				if !strings.Contains(strings.Join(req.Argv, " "), "echo present") {
+					return driver.MockExecResponse{}
+				}
+				if test.onHost {
+					idx, err := store.Load()
+					require.NoError(t, err)
+					require.NoError(t, os.WriteFile(idx.Sessions[0].CastPathHost, nil, 0o600))
+				}
+				return driver.MockExecResponse{Stdout: test.answer, ExitCode: test.exit}
+			}
+			output, _, err := execRoot(t, root, out, errs, "record", "start", "demo", "--name", "next")
+			if test.fails {
+				require.ErrorContains(t, err, "records in another host folder than "+store.Dir())
+				require.ErrorContains(t, err, "record stop -- 'demo'")
+				require.NotContains(t, output, "Recording started")
+			} else {
+				require.NoError(t, err)
+				require.Contains(t, output, "Recording started: next")
+			}
+			idx, err := store.Load()
+			require.NoError(t, err)
+			require.Len(t, idx.Sessions, 1)
+			require.Equal(t, recording.StateRecording, idx.Sessions[0].State, "record stop needs the entry")
+		})
+	}
+}
+
+func TestListRecordingAgainKeepsWhatChangedMeanwhile(t *testing.T) {
+	store := recording.NewStore(t.TempDir(), "demo")
+	meanwhile := recording.Session{ID: "two", Name: "started", State: recording.StateRecording}
+	require.NoError(t, store.Save(recording.Index{Sessions: []recording.Session{meanwhile}}))
+	removed := recording.Session{ID: "one", Name: "evidence", State: recording.StateStopped}
+	require.NoError(t, listRecordingAgain(store, removed))
+	idx, err := store.Load()
+	require.NoError(t, err)
+	require.ElementsMatch(t, []recording.Session{removed, meanwhile}, idx.Sessions)
+
+	index := filepath.Join(store.Dir(), "recordings.json")
+	require.NoError(t, os.WriteFile(index, []byte("not an index"), 0o600))
+	require.ErrorContains(t, listRecordingAgain(store, removed), "parse index")
+	data, err := os.ReadFile(index)
+	require.NoError(t, err)
+	require.Equal(t, "not an index", string(data))
+}
+
 func saveRecordingsWithInvalidEntry(t *testing.T, store recording.Store, valid, invalid recording.Session) {
 	t.Helper()
 	require.NoError(t, store.Save(recording.Index{}))

@@ -39,8 +39,8 @@ type Session struct {
 
 type Index struct {
 	Sessions []Session `json:"sessions"`
-	// Invalid holds the entries that LoadValid refused. Save writes them back
-	// unchanged; nothing reads or removes what they point to.
+	// Invalid holds the entries that LoadValid refused. Save keeps them, with the
+	// fields that Session knows; nothing reads or removes what they point to.
 	Invalid []InvalidSession `json:"-"`
 }
 

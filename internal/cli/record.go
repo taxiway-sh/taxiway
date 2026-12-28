@@ -365,6 +365,10 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 	if err := startRecordingProcess(ctx, d, driverID, target, recorderSession, castlab); err != nil {
 		return err
 	}
+	if castIsOnlyInLab(ctx, d, driverID, castlab, castHost) {
+		return fmt.Errorf("lab %q records in another host folder than %s, where Taxiway looks for the cast: a lab keeps the folders mounted at its creation, even after the state directory moved\nRun: %s record stop -- %s\nTo record in this lab again, see \"After A Move\" in docs/how-to/recordings.md",
+			lab, filepath.Dir(castHost), taxiwayCommand(state), shellQuote(lab))
+	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Recording started: %s\nCast: %s\n", name, castHost)
 	return nil
@@ -649,8 +653,7 @@ func removeRecording(cmd *cobra.Command, state *RootState, lab, name, recordingI
 	}
 	if err := store.RemoveCast(session); err != nil && !errors.Is(err, os.ErrNotExist) {
 		err = fmt.Errorf("cast %s could not be deleted: %w", session.CastPathHost, err)
-		idx.Upsert(session)
-		if saveErr := store.Save(idx); saveErr != nil {
+		if saveErr := listRecordingAgain(store, session); saveErr != nil {
 			return errors.Join(err, fmt.Errorf("recording %q is no longer listed, delete its cast by hand: %w", session.Name, saveErr))
 		}
 		return fmt.Errorf("%w\nRecording %q is still listed. Solve the cause, then run: %s record rm --id %s -- %s",
@@ -658,6 +661,16 @@ func removeRecording(cmd *cobra.Command, state *RootState, lab, name, recordingI
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Recording removed: %s\n", session.Name)
 	return nil
+}
+
+// listRecordingAgain reads the index again: another command may have changed it.
+func listRecordingAgain(store recording.Store, session recording.Session) error {
+	idx, err := store.LoadValid()
+	if err != nil {
+		return err
+	}
+	idx.Upsert(session)
+	return store.Save(idx)
 }
 
 func recordingCastDisplay(session recording.Session) string {
@@ -1561,6 +1574,26 @@ func checkRecordingMount(ctx context.Context, d driver.Driver, id string) error 
 		return fmt.Errorf("recording mount %s is not available in lab %q; recreate or update the lab so it mounts the recordings state directory", labRecordingDir, lab)
 	}
 	return nil
+}
+
+// castIsOnlyInLab reports a lab whose recordings folder is not the one on this
+// host. The lab itself waits for its cast: a recorder that is slow to start, or a
+// lab that cannot answer, is never taken for that case.
+func castIsOnlyInLab(ctx context.Context, d driver.Driver, id, castPath, castHost string) bool {
+	answer := labOutput{limit: 1 << 10}
+	wait := "for i in $(seq 50); do if test -f " + shellQuote(castPath) + "; then echo present; exit 0; fi; sleep 0.1; done"
+	res, err := d.Exec(ctx, id, driver.ExecRequest{Argv: []string{"/bin/sh", "-c", wait}, Stdout: &answer})
+	if err != nil || res.ExitCode != 0 || strings.TrimSpace(answer.String()) != "present" {
+		return false
+	}
+	// A shared folder may show a new file on the host a moment later.
+	for range 20 {
+		if _, err := os.Lstat(castHost); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return true
 }
 
 func stopRecordingProcess(ctx context.Context, d driver.Driver, id, recorderSession string) error {

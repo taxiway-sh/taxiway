@@ -94,13 +94,10 @@ the lab stops. What followed is not in the cast. Run `record stop` to close the
 entry, then start a new recording. Global listing warns by lab name when an index cannot be read and
 continues with the healthy labs.
 
-Recordings stay usable after you move the state directory with its contents.
-Taxiway looks for each cast by its file name, only in the lab's recordings
-directory.
-
-An index entry is invalid when its cast path is not one that `record start`
-writes for this lab, or when its cast is a symbolic link. Taxiway never opens
-what such an entry points to:
+An index entry is invalid when its ID is missing or malformed, when it names
+another lab, when its cast path is not one that `record start` writes for this
+lab, when its host and lab cast paths disagree, or when its cast is a symbolic
+link. The commands below never open what such an entry points to:
 
 | Command | With an invalid entry |
 |---|---|
@@ -110,8 +107,28 @@ what such an entry points to:
 | `record start` | Refuses only if the entry is marked active |
 | `record analyze` | Refuses to run, even for another recording |
 
-No command changes or removes an invalid entry. The message names the index
-file: correct or delete the entry there.
+`record player` does not read the index with these checks. No command corrects
+or removes an invalid entry. The message names the index file: correct or delete
+the entry there. When the file is not valid JSON or a field has the wrong type,
+the whole index is refused.
+
+## After A Move
+
+Saved recordings stay usable after you move the state directory with its
+contents. Taxiway looks for each cast by its file name, only in the lab's
+recordings directory.
+
+An existing lab does not follow the move: it keeps the host folders that were
+mounted when it was created. `record start` then exits 1, because the lab writes
+the new cast in the old place. Run `record stop` to close that entry. To record
+in this lab again:
+
+1. Stop the lab with `taxiway down <lab>`.
+2. Move the state directory back to its old path. The lab may have written files
+   there since the move: keep them, do not overwrite them.
+3. Start the lab with `taxiway up <lab>`.
+
+Do not use `taxiway rm` for this: it deletes the lab with its recordings.
 
 ## Replay Recordings
 
