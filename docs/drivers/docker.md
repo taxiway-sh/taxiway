@@ -95,10 +95,19 @@ Desktop, or a GitHub Actions `ubuntu-latest` runner.
 
 ### Orphan Containers
 
-Taxiway registers cleanup on exit, but a hard crash can leave containers behind:
+The end-to-end tests clean up when they end, but a killed run leaves containers,
+volumes, networks and temporary files behind. The next end-to-end run removes them.
+To remove them without running a test:
 
 ```bash
-docker ps -aq --filter "name=taxiway-e2e-" | xargs -r docker rm -f
+make test-e2e-clean
 ```
 
-The matching volumes are named `taxiway-<container>-lab`.
+It removes only the resources of end-to-end runs that have ended. Labs, other runs in
+progress and resources that Taxiway did not label stay.
+
+- It finds the runs in the temporary directory of your session (`TMPDIR`): run it with
+  the same one as the interrupted tests, and with the same Docker context.
+- The proxy's own container is not covered yet. When one is left, the command prints
+  how to remove it.
+- Runs from before this command existed carry no mark, so it leaves them alone.

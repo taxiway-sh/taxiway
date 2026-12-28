@@ -58,7 +58,16 @@ func TestMain(m *testing.M) {
 		}
 	}
 
-	testRoot, err := os.MkdirTemp("", "taxiway-cli-e2e-tests-*")
+	// Before HOME changes, so that Docker is the one that the former runs used.
+	if err := reapE2ERuns(os.TempDir(), os.Stderr); err != nil {
+		fmt.Fprintf(os.Stderr, "WARN could not remove every leftover of interrupted E2E runs; the next run tries again: %v\n", err)
+	}
+
+	testRoot, err := os.MkdirTemp("", e2eRunRootPrefix+"*")
+	if err != nil {
+		panic(err)
+	}
+	runLock, err := lockE2ERun(testRoot)
 	if err != nil {
 		panic(err)
 	}
@@ -75,6 +84,7 @@ func TestMain(m *testing.M) {
 
 	code := m.Run()
 	_ = os.RemoveAll(testRoot)
+	_ = runLock.Close()
 	os.Exit(code)
 }
 
