@@ -58,7 +58,7 @@ The adapter exposes these settings through `--set`:
 | `beads-version` | [Beads](https://github.com/gastownhall/beads) (Gas Town's Git-backed work-tracking unit) version override | Selected from the compatibility matrix |
 | `claude-code-version` | Claude Code CLI release used by Gas Town agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed through LiteLLM | `claude-opus-5-5` |
-| `auth-mode` | How the agent logs in: `subscription` or `api-key` | `subscription` |
+| `auth-mode` | How the agent logs in: `subscription`, or `api-key`, which needs a provider API key in LiteLLM: see [Claude Code](claude-code.md) | `subscription` |
 | `tool-search` | Load MCP tool definitions on demand: `true`, `false`, `auto`, or `auto:N` | `true` |
 | `claudeai-mcp-servers` | Import Claude.ai connectors: `true` or `false` | `false` |
 
