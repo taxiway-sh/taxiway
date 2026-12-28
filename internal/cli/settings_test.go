@@ -77,7 +77,7 @@ auth:
 
 func TestNewSettingsAreChecked(t *testing.T) {
 	const unknown = "Warning: gastown does not declare the setting \"modle\". Supported settings: auth-mode, beads-version, model.\n" +
-		"  To remove it from the lab, use: --clear-set modle\n"
+		"  If it is saved in the lab, remove it with: --clear-set modle\n"
 	for _, tc := range []struct {
 		name  string
 		set   []string
@@ -129,7 +129,7 @@ func TestNewSettingWithoutAManifestIsReported(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, "Warning: gastown does not declare the setting \"modle\". Supported settings: none.\n"+
-		"  To remove it from the lab, use: --clear-set modle\n", shown)
+		"  If it is saved in the lab, remove it with: --clear-set modle\n", shown)
 }
 
 // The refused key is not saved, so there is nothing to remove from the lab.
@@ -147,7 +147,7 @@ func TestRefusedSettingGetsNoWarning(t *testing.T) {
 }
 
 func TestWrongAuthModeIsRefusedBeforeItIsSaved(t *testing.T) {
-	for _, args := range [][]string{{"up", "demo"}, {"run", "demo"}, {"auth", "demo"}, {"auth", "demo", "claude-code"}} {
+	for _, args := range [][]string{{"up", "demo"}, {"up", "demo", "--from", "auth"}, {"run", "demo"}, {"auth", "demo"}, {"auth", "demo", "claude-code"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			root, state, mock, stdout, stderr := buildUpTestRoot(t)
 			setManifest(t, state, "gastown", "name: gastown\nagents: [claude-code]\n")
