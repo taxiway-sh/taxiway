@@ -11,8 +11,11 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
 )
@@ -66,7 +69,7 @@ func newLabGatewayFingerprint(generated liteLLMGeneratedConfig, callbackPaths ma
 		ForwardHeaders:   generated.GeneralSettings.ForwardClientHeadersToLLMAPI,
 	}
 	if group := generated.LiteLLMSettings.ModelGroupSettings; group != nil {
-		fingerprint.ForwardHeaderModels = group.ForwardClientHeadersToLLMAPI
+		fingerprint.ForwardHeaderModels = slices.Sorted(slices.Values(group.ForwardClientHeadersToLLMAPI))
 	}
 	for _, entry := range generated.ModelList {
 		model := labGatewayFingerprintModel{
@@ -80,6 +83,8 @@ func newLabGatewayFingerprint(generated liteLLMGeneratedConfig, callbackPaths ma
 		}
 		fingerprint.Models = append(fingerprint.Models, model)
 	}
+	// The order of the catalog changes nothing for the gateway.
+	slices.SortFunc(fingerprint.Models, func(a, b labGatewayFingerprintModel) int { return strings.Compare(a.Name, b.Name) })
 	for _, callback := range generated.LiteLLMSettings.Callbacks {
 		module, _, _ := strings.Cut(callback, ".")
 		path, ours := callbackPaths[module]
@@ -113,11 +118,11 @@ func countedCredential(value string) string {
 	return "set"
 }
 
-// countedEndpoint keeps the scheme, host and port: the rest of a URL can hold a
-// credential.
+// countedEndpoint keeps the name of an environment variable, or the scheme, host
+// and port of a URL: the rest can hold a credential.
 func countedEndpoint(value string) string {
-	if value == "" {
-		return ""
+	if value == "" || environmentReference.MatchString(value) {
+		return value
 	}
 	parsed, err := url.Parse(value)
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
@@ -136,9 +141,18 @@ const (
 	labGatewayUnknown
 )
 
-// readLabGatewayConfigState compares the running container, not the files on
-// disk: a command can stop between writing them and restarting the gateway.
-func readLabGatewayConfigState(ctx context.Context, container, wanted string) (labGatewayConfigState, error) {
+func (gateway labGatewayConfigState) needsRestart() bool {
+	return gateway == labGatewayOutdated || gateway == labGatewayUnknown
+}
+
+// runningState compares the plan with the running container's label, not with the
+// files alone: a command can stop between writing them and restarting the gateway.
+//
+// The label covers no credential. A new gateway or Langfuse key shows only in the
+// Compose file, which describes the running gateway unless a command stopped
+// while it applied another one.
+func (plan labLiteLLMSidecarPlan) runningState(ctx context.Context) (labGatewayConfigState, error) {
+	container := plan.container()
 	out, err := exec.CommandContext(ctx, "docker", "ps", "--filter", "name=^/?"+container+"$",
 		"--format", `running {{.Label "`+labGatewayConfigLabel+`"}}`).Output()
 	if err != nil {
@@ -154,11 +168,40 @@ func readLabGatewayConfigState(ctx context.Context, container, wanted string) (l
 		return labGatewayNotRunning, nil
 	case len(fields) == 1:
 		return labGatewayUnknown, nil
-	case fields[1] == wanted:
-		return labGatewayCurrent, nil
-	default:
+	case fields[1] != plan.ConfigHash || fileExists(plan.applyingPath()):
 		return labGatewayOutdated, nil
 	}
+	compose, err := os.ReadFile(plan.Files.ComposePath)
+	if err != nil && !os.IsNotExist(err) {
+		return labGatewayNotRunning, fmt.Errorf("read lab LiteLLM compose: %w", err)
+	}
+	if string(compose) != plan.compose {
+		return labGatewayOutdated, nil
+	}
+	return labGatewayCurrent, nil
+}
+
+// applyingPath exists while the files may describe a gateway that does not run yet.
+func (plan labLiteLLMSidecarPlan) applyingPath() string {
+	return filepath.Join(filepath.Dir(plan.Files.ComposePath), "applying")
+}
+
+func (plan labLiteLLMSidecarPlan) markApplying() error {
+	path := plan.applyingPath()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("create lab LiteLLM sidecar dir: %w", err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		return fmt.Errorf("record the lab gateway change: %w", err)
+	}
+	return nil
+}
+
+func (plan labLiteLLMSidecarPlan) markApplied() error {
+	if err := os.Remove(plan.applyingPath()); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("record the lab gateway change: %w", err)
+	}
+	return nil
 }
 
 // reportLabGatewayLeftRunning names the command that applies the current
@@ -167,7 +210,7 @@ func reportLabGatewayLeftRunning(w io.Writer, state *RootState, lab string, gate
 	var problem string
 	switch gateway {
 	case labGatewayOutdated:
-		problem = "still runs with an earlier configuration, so its models can differ from the current ones"
+		problem = "still runs with an earlier configuration, so its models or keys can differ from the current ones"
 	case labGatewayUnknown:
 		problem = "was created before Taxiway recorded gateway configurations, so Taxiway cannot tell whether it has the current one"
 	default:
@@ -177,10 +220,7 @@ func reportLabGatewayLeftRunning(w io.Writer, state *RootState, lab string, gate
 		lab, problem, labGatewayCommand(state, lab))
 }
 
-func reportLabGatewayRestart(w io.Writer, lab string, gateway labGatewayConfigState) {
-	if gateway != labGatewayOutdated && gateway != labGatewayUnknown {
-		return
-	}
+func reportLabGatewayRestart(w io.Writer, lab string) {
 	fmt.Fprintf(w, "  Restarting the gateway of lab %q to apply its current configuration; this can interrupt model responses in progress in this lab\n", lab)
 }
 
@@ -205,7 +245,9 @@ func warnLabGatewayOutdated(ctx context.Context, w io.Writer, state *RootState, 
 		if err != nil {
 			return labGatewayNotRunning, err
 		}
-		return readLabGatewayConfigState(ctx, plan.container(), plan.ConfigHash)
+		ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		return plan.runningState(ctx)
 	}()
 	if err != nil {
 		fmt.Fprintf(w, "  WARN could not check the configuration of lab %q's gateway: %v\n", ref.Lab, err)
@@ -214,10 +256,13 @@ func warnLabGatewayOutdated(ctx context.Context, w io.Writer, state *RootState, 
 	reportLabGatewayLeftRunning(w, state, ref.Lab, gateway)
 }
 
-func labGatewayCommand(state *RootState, lab string) string {
-	command := "taxiway"
-	if state.Flags.StateDir != "" {
-		command += " --state-dir " + shellQuote(state.Flags.StateDir)
+func taxiwayCommand(state *RootState) string {
+	if state.Flags.StateDir == "" {
+		return "taxiway"
 	}
-	return command + " gateway " + lab
+	return "taxiway --state-dir " + shellQuote(state.Flags.StateDir)
+}
+
+func labGatewayCommand(state *RootState, lab string) string {
+	return taxiwayCommand(state) + " gateway -- " + shellQuote(lab)
 }

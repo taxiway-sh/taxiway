@@ -23,6 +23,30 @@ const (
 	gatewayCatalogTwo = "models: [{name: one, provider: anthropic, upstream: one}, {name: two, provider: anthropic, upstream: two}]"
 )
 
+func renderLiteLLMConfig(state *RootState, includeCodexModels, enableCodexSessionMapper bool, models []string) ([]byte, error) {
+	generated, err := generateLiteLLMConfig(state, includeCodexModels, enableCodexSessionMapper, models)
+	if err != nil {
+		return nil, err
+	}
+	return generated.render()
+}
+
+func ensureLiteLLMConfig(state *RootState, stateDir string, includeCodexModels, enableCodexSessionMapper bool, models []string) error {
+	data, err := renderLiteLLMConfig(state, includeCodexModels, enableCodexSessionMapper, models)
+	if err != nil {
+		return err
+	}
+	return writeLiteLLMConfig(stateDir, data)
+}
+
+func prepareLabLiteLLMSidecarFiles(state *RootState, labStateDir, authDir string, ref config.LabRef) (labLiteLLMSidecarFiles, error) {
+	plan, err := planLabLiteLLMSidecar(state, labStateDir, authDir, ref)
+	if err != nil {
+		return labLiteLLMSidecarFiles{}, err
+	}
+	return plan.Files, plan.write()
+}
+
 func writeGatewayCallbacks(t *testing.T, state *RootState) {
 	t.Helper()
 	for _, path := range []string{liteLLMCodexSessionMapperAssetPath(state), liteLLMAnthropicProtocolAssetPath(state), liteLLMChatGPTPricingAssetPath(state)} {
@@ -32,7 +56,8 @@ func writeGatewayCallbacks(t *testing.T, state *RootState) {
 }
 
 // fakeGatewayDocker keeps the label of the one gateway container that runs, and
-// recreates it as Compose does. With a "cut" file, Compose fails before that.
+// recreates it as Compose does when its label or its keys change. Each Compose run
+// brings the database back. With a "cut" file, Compose fails before anything.
 func fakeGatewayDocker(t *testing.T) (dir string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -55,17 +80,24 @@ compose)
         [ "$arg" != --no-recreate ] || keep=1
         previous=$arg
     done
-    wanted=
+    : >"$FAKE_GATEWAY/database"
+    wanted= keys=
     while read -r key value; do
-        [ "$key" != "`+labGatewayConfigLabel+`:" ] || wanted=$value
+        case "$key" in
+        "`+labGatewayConfigLabel+`:") wanted=$value ;;
+        LITELLM_MASTER_KEY: | LANGFUSE_SECRET_KEY:) keys="$keys $value" ;;
+        esac
     done <"$file"
     wanted=${wanted#\"}
     wanted=${wanted%\"}
     if [ -e "$FAKE_GATEWAY/label" ]; then
+        [ -z "$keep" ] || exit 0
         read -r label <"$FAKE_GATEWAY/label"
-        if [ "$label" = "$wanted" ] || [ -n "$keep" ]; then exit 0; fi
+        read -r running <"$FAKE_GATEWAY/keys"
+        [ "$label $running" != "$wanted${keys}" ] || exit 0
     fi
     echo "$wanted" >"$FAKE_GATEWAY/label"
+    echo "$keys" >"$FAKE_GATEWAY/keys"
     echo started >>"$FAKE_GATEWAY/starts"
     ;;
 esac
@@ -115,14 +147,15 @@ func TestRunningGatewayChangesConfigurationOnlyOnRequest(t *testing.T) {
 	}
 
 	setCatalog(gatewayCatalogTwo)
-	compose, generated, calls := read(composePath), read(configPath), countLines(t, filepath.Join(docker, "compose"))
+	compose, generated := read(composePath), read(configPath)
+	require.NoError(t, os.Remove(filepath.Join(docker, "database")))
 	shown := run(false)
 	require.Contains(t, shown, outdated)
 	require.Contains(t, shown, command)
 	require.Contains(t, shown, "can interrupt model responses in progress")
 	require.Equal(t, 1, strings.Count(shown, "\n"))
 	require.Equal(t, 1, starts())
-	require.Equal(t, calls, countLines(t, filepath.Join(docker, "compose")), "Compose must not run")
+	require.FileExists(t, filepath.Join(docker, "database"), "a stopped database comes back")
 	require.Equal(t, compose, read(composePath))
 	require.Equal(t, generated, read(configPath))
 
@@ -143,7 +176,9 @@ func TestRunningGatewayChangesConfigurationOnlyOnRequest(t *testing.T) {
 
 	// A gateway from before the label: its state is not known.
 	require.NoError(t, os.WriteFile(filepath.Join(docker, "label"), []byte("\n"), 0o600))
+	require.NoError(t, os.Remove(filepath.Join(docker, "database")))
 	shown = run(false)
+	require.FileExists(t, filepath.Join(docker, "database"))
 	require.Contains(t, shown, "Taxiway cannot tell")
 	require.Contains(t, shown, command)
 	require.NotContains(t, shown, outdated)
@@ -157,6 +192,50 @@ func TestRunningGatewayChangesConfigurationOnlyOnRequest(t *testing.T) {
 	require.Empty(t, run(false))
 	require.Equal(t, 4, starts())
 	require.NotContains(t, read(configPath), "model_name: two")
+}
+
+// The label covers no key, so a new one is found in the Compose file.
+func TestRunningGatewayChangesKeysOnlyOnRequest(t *testing.T) {
+	state, ref, stateDir, _ := gatewaySelectionTestState(t, gatewayCatalogOne, "anthropic", "")
+	docker := fakeGatewayDocker(t)
+	run := func(apply bool) string {
+		return stderrOf(t, func() {
+			require.NoError(t, ensureLabLiteLLMSidecar(context.Background(), state, ref, apply))
+		})
+	}
+	setKeys := func(gateway, langfuse string) {
+		require.NoError(t, writeLabGatewayEnv(stateDir, ref, map[string]string{
+			labLiteLLMAPIKeyEnv: gateway, labLangfuseProjectPublicKeyEnv: "fixture-public", labLangfuseProjectSecretKeyEnv: langfuse,
+		}))
+	}
+	starts := func() int { return countLines(t, filepath.Join(docker, "starts")) }
+	const restarting = "Restarting the gateway of lab \"demo\""
+	const outdated = "still runs with an earlier configuration"
+
+	setKeys("fixture-key-a", "fixture-secret-a")
+	require.Empty(t, run(true))
+	for number, keys := range [][2]string{{"fixture-key-b", "fixture-secret-a"}, {"fixture-key-b", "fixture-secret-b"}} {
+		setKeys(keys[0], keys[1])
+		for range 2 {
+			require.Contains(t, run(false), outdated)
+			require.Equal(t, number+1, starts())
+		}
+		require.Contains(t, run(true), restarting)
+		require.Equal(t, number+2, starts())
+		require.Empty(t, run(false))
+		require.Empty(t, run(true))
+	}
+
+	// Cut after the files are written: they hold the new key, the gateway does not.
+	setKeys("fixture-key-c", "fixture-secret-b")
+	require.NoError(t, os.WriteFile(filepath.Join(docker, "cut"), nil, 0o600))
+	require.Error(t, ensureLabLiteLLMSidecar(context.Background(), state, ref, true))
+	require.NoError(t, os.Remove(filepath.Join(docker, "cut")))
+	require.Contains(t, run(false), outdated)
+	require.Equal(t, 3, starts())
+	require.Contains(t, run(true), restarting)
+	require.Equal(t, 4, starts())
+	require.Empty(t, run(false))
 }
 
 func TestStartReportsAnOutdatedGateway(t *testing.T) {
@@ -237,6 +316,7 @@ func TestLabGatewayHashCoversNoCredential(t *testing.T) {
 		{"two values that are not URLs", `, api_base: fixture-a`, `, api_base: fixture-b`, true},
 		{"a key and none", `, api_key: fixture-a`, ``, false},
 		{"two references", `, api_key: os.environ/FIRST`, `, api_key: os.environ/SECOND`, false},
+		{"two endpoint references", `, api_base: os.environ/FIRST`, `, api_base: os.environ/SECOND`, false},
 		{"two hosts", `, api_base: "http://first.test"`, `, api_base: "http://second.test"`, false},
 		{"two ports", `, api_base: "http://host.test:1"`, `, api_base: "http://host.test:2"`, false},
 		{"two APIs", `, api: chat`, `, api: responses`, false},
@@ -245,6 +325,10 @@ func TestLabGatewayHashCoversNoCredential(t *testing.T) {
 		if (gatewayHashOf(t, model(tc.first)) == gatewayHashOf(t, model(tc.second))) != tc.same {
 			t.Errorf("%s: expected the same hash: %v", tc.name, tc.same)
 		}
+	}
+	reordered := "models: [{name: two, provider: anthropic, upstream: two}, {name: one, provider: anthropic, upstream: one}]"
+	if gatewayHashOf(t, reordered) != gatewayHashOf(t, gatewayCatalogTwo) {
+		t.Error("the order of the catalog must not count")
 	}
 	if gatewayHashOf(t, gatewayCatalogOne) == gatewayHashOf(t, gatewayCatalogTwo) {
 		t.Error("another model must give another hash")
@@ -275,6 +359,22 @@ func TestLabGatewayHashFollowsTheCallbacksInUse(t *testing.T) {
 	require.Equal(t, before, hash(), "this gateway does not load the Codex callback")
 	require.NoError(t, os.WriteFile(liteLLMAnthropicProtocolAssetPath(state), []byte("# changed\n"), 0o644))
 	require.NotEqual(t, before, hash())
+}
+
+func TestLabGatewayHashFollowsTracing(t *testing.T) {
+	state, ref, stateDir, authDir := gatewaySelectionTestState(t, gatewayCatalogOne, "anthropic", "")
+	hash := func(secret string) string {
+		values := map[string]string{labLiteLLMAPIKeyEnv: "fixture-key"}
+		if secret != "" {
+			values[labLangfuseProjectPublicKeyEnv], values[labLangfuseProjectSecretKeyEnv] = "fixture-public", secret
+		}
+		require.NoError(t, writeLabGatewayEnv(stateDir, ref, values))
+		plan, err := planLabLiteLLMSidecar(state, stateDir, authDir, ref)
+		require.NoError(t, err)
+		return plan.ConfigHash
+	}
+	require.NotEqual(t, hash(""), hash("fixture-secret-a"), "turning tracing on is a change")
+	require.Equal(t, hash("fixture-secret-a"), hash("fixture-secret-b"), "the hash covers no key")
 }
 
 // A new field stays out of the hash until someone decides here whether the hash

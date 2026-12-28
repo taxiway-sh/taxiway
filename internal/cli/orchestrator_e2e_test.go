@@ -474,29 +474,25 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	// LiteLLM reads its model list only when it starts, and a restart can cut the
 	// responses in progress: only a command that asks for it may restart the gateway.
 	runE2EStep(t, "taxiway:gateway[changed-catalog]", func(t *testing.T) {
-		added := addE2ECatalogModel(t, state, orch)
+		added := addE2ECatalogModel(t, state, orch, "active")
 		ref := config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()}
-		generation := func() string {
-			out, err := exec.Command("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", e2eLabLiteLLMContainer(state, ref)).CombinedOutput()
-			require.NoError(t, err, string(out))
-			return string(out)
-		}
-		before := generation()
+		before := e2eGatewayGeneration(t, state, ref)
 		shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "create", lab, "--type", orch) })
 		runE2EAssert(t, "assert:running-gateway-left-alone", func(t *testing.T) {
 			require.Contains(t, shown, "still runs with an earlier configuration")
-			require.Equal(t, before, generation(), "create must not restart a running gateway")
+			require.Equal(t, before, e2eGatewayGeneration(t, state, ref), "create must not restart a running gateway")
 			require.NotContains(t, e2eServedModelNames(t, state, ref), added)
 		})
-		runE2ECommand(t, root, tb, "gateway", lab)
-		applied := generation()
+		shown = stderrOf(t, func() { runE2ECommand(t, root, tb, "gateway", lab) })
+		applied := e2eGatewayGeneration(t, state, ref)
 		runE2EAssert(t, "assert:changed-models-served", func(t *testing.T) {
+			require.Contains(t, shown, "Restarting the gateway of lab")
 			require.NotEqual(t, before, applied, "gateway must restart a gateway whose configuration changed")
 			require.Contains(t, e2eServedModelNames(t, state, ref), added)
 		})
 		runE2ECommand(t, root, tb, "gateway", lab)
 		runE2EAssert(t, "assert:unchanged-gateway-not-restarted", func(t *testing.T) {
-			require.Equal(t, applied, generation())
+			require.Equal(t, applied, e2eGatewayGeneration(t, state, ref))
 		})
 	})
 
@@ -620,6 +616,41 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		assertE2EStartedAgents(t, state, id, orch)
 
 	})
+
+	// Shared gateway code: the single-session adapters cover it, and a new start
+	// would disturb the sessions that the other two follow.
+	if expectations.readinessActions == nil {
+		runE2EStep(t, "taxiway:up[running-lab,changed-catalog]", func(t *testing.T) {
+			added := addE2ECatalogModel(t, state, orch, "active")
+			before := e2eGatewayGeneration(t, state, ref)
+			for _, args := range [][]string{{"up", lab, "--type", orch, "--skip-auth-check"}, {"start", lab}} {
+				shown := stderrOf(t, func() { runE2ECommand(t, root, tb, args...) })
+				runE2EAssert(t, "assert:running-gateway-left-alone["+args[0]+"]", func(t *testing.T) {
+					require.Contains(t, shown, "still runs with an earlier configuration")
+					require.Equal(t, before, e2eGatewayGeneration(t, state, ref))
+					require.NotContains(t, e2eServedModelNames(t, state, ref), added)
+				})
+			}
+		})
+		runE2EStep(t, "taxiway:up[running-lab,--set=model]", func(t *testing.T) {
+			added := addE2ECatalogModel(t, state, orch, "deprecated")
+			before := e2eGatewayGeneration(t, state, ref)
+			shown := stderrOf(t, func() {
+				runE2ECommand(t, root, tb, "up", lab, "--type", orch, "--skip-auth-check", "--set", "model="+added)
+			})
+			runE2EAssert(t, "assert:selected-model-served", func(t *testing.T) {
+				require.Contains(t, shown, "Restarting the gateway of lab")
+				require.NotEqual(t, before, e2eGatewayGeneration(t, state, ref))
+				require.Contains(t, e2eServedModelNames(t, state, ref), added)
+			})
+			runE2ECommand(t, root, tb, "gateway", lab, "--set", "model="+expectations.model)
+			runE2ECommand(t, root, tb, "start", lab)
+			runE2EAssert(t, "assert:former-model-restored", func(t *testing.T) {
+				require.NotContains(t, e2eServedModelNames(t, state, ref), added)
+			})
+			assertE2EStartedAgents(t, state, id, orch)
+		})
+	}
 
 	runE2EStep(t, "taxiway:observe[down]", func(t *testing.T) {
 		runE2ECommand(t, root, tb, "observe", "down")
@@ -4310,9 +4341,16 @@ func assertE2EGatewayModelsPriced(t *testing.T, state *RootState, lab, orch stri
 	require.Empty(t, unpriced, "lab gateway has no non-zero input/output price for these models")
 }
 
-// addE2ECatalogModel adds an active model to the lab runtime's catalog until the
-// end of the step.
-func addE2ECatalogModel(t *testing.T, state *RootState, orch string) string {
+func e2eGatewayGeneration(t *testing.T, state *RootState, ref config.LabRef) string {
+	t.Helper()
+	out, err := exec.Command("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", e2eLabLiteLLMContainer(state, ref)).CombinedOutput()
+	require.NoError(t, err, string(out))
+	return string(out)
+}
+
+// addE2ECatalogModel copies the principal model under another name in the lab
+// runtime's catalog, until the end of the step.
+func addE2ECatalogModel(t *testing.T, state *RootState, orch, status string) string {
 	t.Helper()
 	path := liteLLMModelsAssetPath(state)
 	original, err := os.ReadFile(path)
@@ -4320,10 +4358,12 @@ func addE2ECatalogModel(t *testing.T, state *RootState, orch string) string {
 	t.Cleanup(func() { require.NoError(t, os.WriteFile(path, original, 0o644)) })
 	catalog, err := parseLiteLLMModelCatalog(original)
 	require.NoError(t, err)
-	name := "taxiway-e2e-added"
-	catalog.Models = append(catalog.Models, modelcatalog.Model{
-		Name: name, Provider: e2eModelProvider(orch), Upstream: e2ePrincipalModel(t, orch), Status: "active",
-	})
+	name := "taxiway-e2e-" + status
+	index := slices.IndexFunc(catalog.Models, func(model modelcatalog.Model) bool { return model.Name == e2ePrincipalModel(t, orch) })
+	require.GreaterOrEqual(t, index, 0)
+	added := catalog.Models[index]
+	added.Name, added.Status = name, status
+	catalog.Models = append(catalog.Models, added)
 	data, err := yaml.Marshal(catalog)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, data, 0o644))

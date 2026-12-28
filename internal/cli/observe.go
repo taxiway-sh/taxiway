@@ -2,7 +2,6 @@ package cli
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -320,35 +319,18 @@ type liteLLMGeneratedGeneral struct {
 	ForwardClientHeadersToLLMAPI bool   `yaml:"forward_client_headers_to_llm_api"`
 }
 
-func ensureLiteLLMConfig(state *RootState, stateDir string, includeCodexModels bool, enableCodexSessionMapper bool, selectedModels []string) (bool, error) {
+func writeLiteLLMConfig(stateDir string, data []byte) error {
 	dst := liteLLMConfigStatePath(stateDir)
-	data, err := renderLiteLLMConfig(state, includeCodexModels, enableCodexSessionMapper, selectedModels)
-	if err != nil {
-		return false, err
-	}
-
-	existing, err := os.ReadFile(dst)
-	if err == nil && bytes.Equal(existing, data) {
-		return false, nil
-	}
-	if err != nil && !os.IsNotExist(err) {
-		return false, fmt.Errorf("reading LiteLLM config: %w", err)
-	}
-
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return false, fmt.Errorf("creating LiteLLM config directory: %w", err)
+		return fmt.Errorf("creating LiteLLM config directory: %w", err)
 	}
 	if err := os.WriteFile(dst, data, 0o600); err != nil {
-		return false, fmt.Errorf("writing LiteLLM config: %w", err)
+		return fmt.Errorf("writing LiteLLM config: %w", err)
 	}
-	return true, nil
+	return nil
 }
 
-func renderLiteLLMConfig(state *RootState, includeCodexModels bool, enableCodexSessionMapper bool, selectedModels []string) ([]byte, error) {
-	generated, err := generateLiteLLMConfig(state, includeCodexModels, enableCodexSessionMapper, selectedModels)
-	if err != nil {
-		return nil, err
-	}
+func (generated liteLLMGeneratedConfig) render() ([]byte, error) {
 	out, err := yaml.Marshal(generated)
 	if err != nil {
 		return nil, fmt.Errorf("rendering LiteLLM config: %w", err)
@@ -1057,10 +1039,7 @@ const untracedGatewayFix = "Start the lab if it is stopped, check that taxiway s
 // alone do not mean an existing sidecar was configured to use them.
 func warnUntracedLabGateways(w io.Writer, state *RootState) {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	command := "taxiway"
-	if state.Flags.StateDir != "" {
-		command += " --state-dir " + shellQuote(state.Flags.StateDir)
-	}
+	command := taxiwayCommand(state)
 	sidecars, err := readLabLiteLLMSidecarStatuses(stateDir)
 	if err != nil {
 		fmt.Fprintf(w, "Warning: could not check lab gateway tracing. Check with: %s status\n", command)
@@ -1075,12 +1054,12 @@ func warnUntracedLabGateways(w io.Writer, state *RootState) {
 		data, err := os.ReadFile(sidecar.ComposePath)
 		if err != nil || yaml.Unmarshal(data, &compose) != nil {
 			// Do not print parser errors: the source includes gateway secrets.
-			fmt.Fprintf(w, "Warning: could not check Langfuse tracing for lab %q. "+untracedGatewayFix+"%s gateway -- %s\n", sidecar.Lab, command, shellQuote(sidecar.Lab))
+			fmt.Fprintf(w, "Warning: could not check Langfuse tracing for lab %q. "+untracedGatewayFix+"%s\n", sidecar.Lab, labGatewayCommand(state, sidecar.Lab))
 			continue
 		}
 		env := compose.Services["litellm"].Environment
 		if env[labLangfuseProjectPublicKeyEnv] == "" || env[labLangfuseProjectSecretKeyEnv] == "" || env["LANGFUSE_OTEL_HOST"] == "" {
-			fmt.Fprintf(w, "Warning: lab %q gateway is not configured to send Langfuse traces. "+untracedGatewayFix+"%s gateway -- %s\n", sidecar.Lab, command, shellQuote(sidecar.Lab))
+			fmt.Fprintf(w, "Warning: lab %q gateway is not configured to send Langfuse traces. "+untracedGatewayFix+"%s\n", sidecar.Lab, labGatewayCommand(state, sidecar.Lab))
 		}
 	}
 }

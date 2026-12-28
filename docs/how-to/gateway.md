@@ -31,7 +31,8 @@ taxiway gateway <lab>
 
 `taxiway up <lab>` and `taxiway run <lab>` also run the `gateway` phase
 automatically. On a lab whose gateway is already set up, `taxiway create <lab>`
-and `taxiway up <lab> --from <phase>`, with a later phase, reconcile it too.
+and `taxiway up <lab> --from <phase>`, with a later phase, reconcile it too,
+[without restarting a running gateway](#models-and-lifecycle).
 
 Print the lab endpoint and key:
 
@@ -123,21 +124,25 @@ LiteLLM reads its configuration only when it starts. When the configuration
 changed, these commands restart a running gateway and say so:
 
 - `taxiway gateway <lab>`
-- `taxiway up <lab>` and `taxiway run <lab>` with `--set` or `--clear-set`, or
-  when they run the `gateway` phase again (for example with `--force`)
+- `taxiway up <lab>` and `taxiway run <lab>` with `--set` or `--clear-set`, even
+  for a setting unrelated to models
+- `taxiway up <lab>` and `taxiway run <lab>` when they run the `gateway` phase
+  again: with `--force`, after `taxiway reset`, or after that phase failed
 
 **The restart can interrupt model responses in progress in that lab.** The
 gateway accepts no new call until it is back, and a response that needs more
-than about 10 more seconds is cut. Other labs keep their own gateways. Without a
+than about 10 more seconds can be cut. Other labs keep their own gateways. Without a
 change, nothing restarts.
 
-A plain `taxiway up`, `taxiway run`, `taxiway create` or `taxiway start` never
-restarts a running gateway: it names the lab and the command to run when the
-configuration is out of date. For a gateway created by an earlier Taxiway
+When the `gateway` phase is already done, `taxiway up` and `taxiway run` without
+these options leave a running gateway alone, as `taxiway create` and
+`taxiway start` always do. When its configuration is out of date, they name the
+lab and the command to run. For a gateway created by an earlier Taxiway
 version, it says that it cannot tell; `taxiway gateway <lab>` settles it.
 
-After you replace a key or the path of an endpoint, run `taxiway down <lab>`,
-then `taxiway up <lab>`: Taxiway does not detect these two changes.
+Taxiway does not detect a new literal `api_key` in the catalog, nor a change in
+an `api_base` outside its scheme, host and port. After one, run
+`taxiway down <lab>`, then `taxiway up <lab>`.
 
 The bundled LiteLLM version is 1.103.2. Compatibility shims preserve signed
 thinking blocks with omitted text during Anthropic tool replay and the explicit
