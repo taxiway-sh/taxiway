@@ -130,18 +130,36 @@ Saved recordings stay usable after you move the state directory with its
 contents. Taxiway looks for each cast by its file name, only in the lab's
 recordings directory.
 
-An existing lab does not follow the move: it keeps the host folders that were
-mounted when it was created, so it writes new casts in the old place. `record
-start` warns when the lab has the new cast and the host does not show it yet. If
-the file does not appear, run `record stop` to close that entry. To record in
-this lab again:
+New recordings are different. A lab keeps the paths of the host folders that it
+was created with. What `record start` does after a move depends on the driver, on
+the host, and on whether the lab was restarted:
 
-1. Stop the lab with `taxiway down <lab>`.
-2. Move the state directory back to its old path. The lab may have written files
-   there since the move: keep them, do not overwrite them.
-3. Start the lab with `taxiway up <lab>`.
+| `record start` | What it means |
+|---|---|
+| Starts, and the cast appears | The lab uses the new place. This can happen with Docker on Linux while a lab keeps running, if the state directory was renamed on the same file system. It ends when the lab restarts |
+| Warns that the cast is not visible yet | If the file does not appear, the lab writes to the old place. Run `record stop` to close the entry |
+| Exits 1: the lab cannot write to its recordings folder | For example, Docker on Linux created the old folder again when the lab started, owned by root |
+| Starts without a warning, but no cast appears | The lab could not create the cast. Run `record stop` to close the entry |
 
-Do not use `taxiway rm` for this: it deletes the lab with its recordings.
+To record in this lab again, put the state directory back. These steps come from
+reading how Docker and Lima mount folders; they have not been tried on a lab. They
+cover recordings only, not the other uses of the state directory. Do not follow
+them if you created a lab since the move: that lab uses the new path.
+
+1. Stop every lab with `taxiway down <lab>`: the state directory holds them all.
+2. Look at the old path. If it exists again, look at what it holds: labs may have
+   written recordings and Git pushes there. Do not delete it, and do not move
+   anything over it. Rename it, for example to `<old path>.aside`; when root owns
+   it, this can need `sudo`.
+3. Check that nothing is left at the old path, then move the state directory back
+   there. If you select it with `--state-dir` or `TAXIWAY_LAB_STATE_DIR`, use the
+   old path again.
+4. If the folder set aside holds casts, copy them to the `recordings` folder of
+   the same lab without replacing a file. Keep the folder set aside: its `git`
+   folders can hold pushes that exist nowhere else.
+5. Start each lab with `taxiway up <lab>`.
+
+Do not use `taxiway rm` for this: it deletes the lab with its recordings and work.
 
 ## Replay Recordings
 
@@ -263,8 +281,11 @@ taxiway record rm mylab delivery-run --force
 
 ## Troubleshooting
 
-If recording fails because `/lab/recordings` is missing, recreate or update the
-lab so the driver mounts the recordings state directory.
+If `record start` says that the lab cannot write to `/lab/recordings`, check first
+whether the state directory moved since the lab was created: see
+[After A Move](#after-a-move). Only a lab that never had this folder needs to be
+created again, and `taxiway rm` deletes the former one with its recordings and
+work.
 
 If analysis reports that no stopped recordings exist, stop the active recording
 first or select a stopped recording with `--record`.

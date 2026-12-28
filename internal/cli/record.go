@@ -371,7 +371,7 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 	}
 	if castIsOnlyInLab(ctx, d, driverID, castlab, castHost) {
 		fmt.Fprintf(cmd.OutOrStdout(), "Recording started: %s\n", name)
-		fmt.Fprintf(cmd.ErrOrStderr(), "warning: lab %q writes the cast, but the file is not visible here yet: %s\nIf it does not appear, the lab may still use the folders mounted at its creation, before the state directory moved. Then run: %s record stop -- %s\nTo record in this lab again, see \"After A Move\" in docs/how-to/recordings.md\n",
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: lab %q writes the cast, but the file is not visible here yet: %s\nIf it does not appear, the lab may still use the folders mounted at its creation, before the state directory moved. Then run: %s record stop -- %s\nTo record in this lab again, see \"After A Move\" in docs/how-to/recordings.md\n",
 			lab, castHost, taxiwayCommand(state), shellQuote(lab))
 		return nil
 	}
@@ -1639,7 +1639,9 @@ func checkRecordingMount(ctx context.Context, d driver.Driver, id string) error 
 		return fmt.Errorf("cannot check recording mount: %w", err)
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("recording mount %s is not available in lab %q; recreate or update the lab so it mounts the recordings state directory", labRecordingDir, lab)
+		return fmt.Errorf("lab %q cannot write to its recordings folder, %s\n"+
+			"If the state directory moved since the lab was created, the lab still uses its old path. See \"After A Move\" in docs/how-to/recordings.md: nothing needs to be deleted\n"+
+			"If the folder was never mounted, only a new lab gets it. "+labDeletionWarning, lab, labRecordingDir, lab)
 	}
 	return nil
 }
