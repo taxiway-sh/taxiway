@@ -337,14 +337,26 @@ func bootstrapAgentAuthCredential(ctx context.Context, d driver.Driver, ref conf
 }
 
 func labAuthCredentialFilePresent(ctx context.Context, d driver.Driver, ref config.LabRef, labPath string) (bool, error) {
-	cmd := fmt.Sprintf("test -s %s", labPathShellExpr(labPath))
-	result, err := d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{
-		Argv: []string{"/bin/sh", "-c", cmd},
-	})
+	// Only a clear "absent" lets the caller write the lab's credential. The answer
+	// has a line of its own, because a login profile may print text around it.
+	const present, absent = "taxiway-credential-present", "taxiway-credential-absent"
+	dir := labPathShellExpr(path.Dir(labPath))
+	out, err := runLabCommand(ctx, d, idName(ref.Lab), labPath, fmt.Sprintf(
+		`if [ -d %s ] && [ ! -x %s ]; then exit 1; fi; if [ -s %s ]; then printf '\n%s\n'; else printf '\n%s\n'; fi`,
+		dir, dir, labPathShellExpr(labPath), present, absent))
 	if err != nil {
 		return false, fmt.Errorf("check lab credential file %s: %w", labPath, err)
 	}
-	return result.ExitCode == 0, nil
+	answer := ""
+	for _, line := range strings.Split(out, "\n") {
+		if line = strings.TrimSpace(line); line == present || line == absent {
+			answer = line
+		}
+	}
+	if answer == "" {
+		return false, fmt.Errorf("check lab credential file %s: the lab gave no answer; check that no login profile in the lab ends the shell early", labPath)
+	}
+	return answer == present, nil
 }
 
 func copyAgentAuthCredentialFile(ctx context.Context, d driver.Driver, ref config.LabRef, agent, src string, cred config.AgentAuthCredentialFile) error {
@@ -378,9 +390,7 @@ func copyAgentAuthCredentialFile(ctx context.Context, d driver.Driver, ref confi
 			mode, shellQuotePath(cred.LabPath),
 		)
 	}
-	if _, err := d.Exec(ctx, id, driver.ExecRequest{
-		Argv: []string{"/bin/sh", "-c", installCmd},
-	}); err != nil {
+	if _, err := runLabCommand(ctx, d, id, cred.LabPath, installCmd); err != nil {
 		return fmt.Errorf("install lab credential failed: %w", err)
 	}
 	return nil

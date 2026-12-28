@@ -329,6 +329,14 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 		}
 	}
 
+	// Copy only records its call, so a command that installs a copied temporary
+	// file has nothing to install here: report success instead of running it.
+	for _, copied := range m.CopyLog {
+		if copied.ID == id && strings.HasPrefix(copied.Dst, "/tmp/") && strings.Contains(strings.Join(req.Argv, " "), copied.Dst) {
+			return ExecResult{}, nil
+		}
+	}
+
 	stdout := req.Stdout
 	if stdout == nil {
 		stdout = io.Discard

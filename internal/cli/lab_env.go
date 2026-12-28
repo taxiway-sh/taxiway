@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -21,16 +22,45 @@ func randomSuffix() string {
 	return hex.EncodeToString(b)
 }
 
-func readExistingLabEnvFile(ctx context.Context, d driver.Driver, ref config.LabRef) (string, error) {
+// labEnvFilePath is how messages name the lab's environment file.
+const labEnvFilePath = "~/.config/taxiway/env"
+
+// runLabCommand runs a shell command in the lab and returns its output. Drivers
+// report a failing command through ExitCode with a nil error, so check both. The
+// error names labPath, the file the command works on, and leaves out what the
+// command printed, which could hold a credential.
+func runLabCommand(ctx context.Context, d driver.Driver, id, labPath, command string) (string, error) {
 	var stdout bytes.Buffer
-	_, err := d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{
-		Argv:   []string{"/bin/sh", "-c", `cat "$HOME/.config/taxiway/env" 2>/dev/null || true`},
+	res, err := d.Exec(ctx, id, driver.ExecRequest{
+		Argv:   []string{"/bin/sh", "-c", command},
 		Stdout: &stdout,
+		Stderr: io.Discard,
 	})
+	if err != nil {
+		return "", err
+	}
+	if res.ExitCode != 0 {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		lab := config.LabDirOf(id)
+		if running, err := d.Running(ctx, id); err == nil && !running {
+			return "", fmt.Errorf("lab %q is not running; start it with: taxiway up %s", lab, lab)
+		}
+		return "", fmt.Errorf("the command exited with code %d in the lab; check the owner and the permissions of %s and of its directory in the lab, and the free space there", res.ExitCode, labPath)
+	}
+	return stdout.String(), nil
+}
+
+func readExistingLabEnvFile(ctx context.Context, d driver.Driver, ref config.LabRef) (string, error) {
+	// The caller writes the file back: an unreadable one must not pass for empty.
+	existing, err := runLabCommand(ctx, d, idName(ref.Lab), labEnvFilePath,
+		`if [ -d "$HOME/.config/taxiway" ] && [ ! -x "$HOME/.config/taxiway" ]; then exit 1; fi; `+
+			`if [ -e "$HOME/.config/taxiway/env" ]; then cat "$HOME/.config/taxiway/env"; fi`)
 	if err != nil {
 		return "", fmt.Errorf("read existing env file failed: %w", err)
 	}
-	return stdout.String(), nil
+	return existing, nil
 }
 
 func renderManagedEnvBlock(owner, scope string, env map[string]string) string {
@@ -102,9 +132,7 @@ func writeAndCopyEnvContentWithLabel(ctx context.Context, d driver.Driver, ref c
 		`mkdir -p "$HOME/.config/taxiway" && chmod 700 "$HOME/.config/taxiway" && mv %s "$HOME/.config/taxiway/env" && chmod 600 "$HOME/.config/taxiway/env"`,
 		shellQuotePath(remoteTmp),
 	)
-	if _, err := d.Exec(ctx, id, driver.ExecRequest{
-		Argv: []string{"/bin/sh", "-c", moveCmd},
-	}); err != nil {
+	if _, err := runLabCommand(ctx, d, id, labEnvFilePath, moveCmd); err != nil {
 		return fmt.Errorf("%s: install env file failed: %w", label, err)
 	}
 
