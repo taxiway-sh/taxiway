@@ -345,13 +345,25 @@ func ensureLiteLLMConfig(state *RootState, stateDir string, includeCodexModels b
 }
 
 func renderLiteLLMConfig(state *RootState, includeCodexModels bool, enableCodexSessionMapper bool, selectedModels []string) ([]byte, error) {
+	generated, err := generateLiteLLMConfig(state, includeCodexModels, enableCodexSessionMapper, selectedModels)
+	if err != nil {
+		return nil, err
+	}
+	out, err := yaml.Marshal(generated)
+	if err != nil {
+		return nil, fmt.Errorf("rendering LiteLLM config: %w", err)
+	}
+	return out, nil
+}
+
+func generateLiteLLMConfig(state *RootState, includeCodexModels bool, enableCodexSessionMapper bool, selectedModels []string) (liteLLMGeneratedConfig, error) {
 	data, err := os.ReadFile(liteLLMModelsAssetPath(state))
 	if err != nil {
-		return nil, fmt.Errorf("reading LiteLLM model catalog: %w", err)
+		return liteLLMGeneratedConfig{}, fmt.Errorf("reading LiteLLM model catalog: %w", err)
 	}
 	catalog, err := parseLiteLLMModelCatalog(data)
 	if err != nil {
-		return nil, err
+		return liteLLMGeneratedConfig{}, err
 	}
 
 	var models []liteLLMGeneratedModelEntry
@@ -384,7 +396,7 @@ func renderLiteLLMConfig(state *RootState, includeCodexModels bool, enableCodexS
 		}
 		if selected[model.Name] {
 			if err := model.SelectionError(modelNow()); err != nil {
-				return nil, err
+				return liteLLMGeneratedConfig{}, err
 			}
 			matchedSelected[model.Name] = true
 		} else if model.StatusAt(modelNow()) != "active" {
@@ -415,11 +427,11 @@ func renderLiteLLMConfig(state *RootState, includeCodexModels bool, enableCodexS
 	}
 	for name := range selected {
 		if !matchedSelected[name] {
-			return nil, fmt.Errorf("unknown LiteLLM model %q", name)
+			return liteLLMGeneratedConfig{}, fmt.Errorf("unknown LiteLLM model %q", name)
 		}
 	}
 	if len(models) == 0 {
-		return nil, noUsableLiteLLMModels(excluded)
+		return liteLLMGeneratedConfig{}, noUsableLiteLLMModels(excluded)
 	}
 
 	callbacks := []string{"langfuse_otel"}
@@ -452,11 +464,7 @@ func renderLiteLLMConfig(state *RootState, includeCodexModels bool, enableCodexS
 		}
 	}
 
-	out, err := yaml.Marshal(generated)
-	if err != nil {
-		return nil, fmt.Errorf("rendering LiteLLM config: %w", err)
-	}
-	return out, nil
+	return generated, nil
 }
 
 func noUsableLiteLLMModels(excluded []string) error {

@@ -650,7 +650,7 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 					continue
 				}
 				fmt.Fprintf(opts.out, "  ⏵  %-20s …\n", phase)
-				if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref); err != nil {
+				if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref, false); err != nil {
 					return fmt.Errorf("phase %s failed: %w", phase, err)
 				}
 				fmt.Fprintf(opts.out, "  ✓  %-20s (ready)\n", phase)
@@ -774,7 +774,7 @@ func resumeStoppedLab(ctx context.Context, state *RootState, ref config.LabRef, 
 		}
 	}
 	if reconcileSkippedGateway {
-		if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref); err != nil {
+		if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref, opts.settingsChanged); err != nil {
 			return false, fmt.Errorf("reconcile lab gateway: %w", err)
 		}
 	}

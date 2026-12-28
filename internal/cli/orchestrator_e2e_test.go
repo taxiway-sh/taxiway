@@ -471,6 +471,35 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 	})
 
+	// LiteLLM reads its model list only when it starts, and a restart can cut the
+	// responses in progress: only a command that asks for it may restart the gateway.
+	runE2EStep(t, "taxiway:gateway[changed-catalog]", func(t *testing.T) {
+		added := addE2ECatalogModel(t, state, orch)
+		ref := config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()}
+		generation := func() string {
+			out, err := exec.Command("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", e2eLabLiteLLMContainer(state, ref)).CombinedOutput()
+			require.NoError(t, err, string(out))
+			return string(out)
+		}
+		before := generation()
+		shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "create", lab, "--type", orch) })
+		runE2EAssert(t, "assert:running-gateway-left-alone", func(t *testing.T) {
+			require.Contains(t, shown, "still runs with an earlier configuration")
+			require.Equal(t, before, generation(), "create must not restart a running gateway")
+			require.NotContains(t, e2eServedModelNames(t, state, ref), added)
+		})
+		runE2ECommand(t, root, tb, "gateway", lab)
+		applied := generation()
+		runE2EAssert(t, "assert:changed-models-served", func(t *testing.T) {
+			require.NotEqual(t, before, applied, "gateway must restart a gateway whose configuration changed")
+			require.Contains(t, e2eServedModelNames(t, state, ref), added)
+		})
+		runE2ECommand(t, root, tb, "gateway", lab)
+		runE2EAssert(t, "assert:unchanged-gateway-not-restarted", func(t *testing.T) {
+			require.Equal(t, applied, generation())
+		})
+	})
+
 	// Exercise late observability startup with the real gateway created above.
 	// No fixture edits its keys or Compose configuration.
 	ref := config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()}
@@ -4279,6 +4308,53 @@ func assertE2EGatewayModelsPriced(t *testing.T, state *RootState, lab, orch stri
 	unpriced, err := unpricedLiteLLMModels(data)
 	require.NoError(t, err)
 	require.Empty(t, unpriced, "lab gateway has no non-zero input/output price for these models")
+}
+
+// addE2ECatalogModel adds an active model to the lab runtime's catalog until the
+// end of the step.
+func addE2ECatalogModel(t *testing.T, state *RootState, orch string) string {
+	t.Helper()
+	path := liteLLMModelsAssetPath(state)
+	original, err := os.ReadFile(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, os.WriteFile(path, original, 0o644)) })
+	catalog, err := parseLiteLLMModelCatalog(original)
+	require.NoError(t, err)
+	name := "taxiway-e2e-added"
+	catalog.Models = append(catalog.Models, modelcatalog.Model{
+		Name: name, Provider: e2eModelProvider(orch), Upstream: e2ePrincipalModel(t, orch), Status: "active",
+	})
+	data, err := yaml.Marshal(catalog)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, data, 0o644))
+	return name
+}
+
+func e2eServedModelNames(t *testing.T, state *RootState, ref config.LabRef) []string {
+	t.Helper()
+	values, err := readLabGatewayEnv(config.StateDir(state.Flags.StateDir, state.RepoDir), ref)
+	require.NoError(t, err)
+	var data []byte
+	deadline := time.Now().Add(90 * time.Second)
+	for {
+		data, err = getE2ELiteLLMModelInfo(state, ref.Lab, values[labLiteLLMAPIKeyEnv])
+		if err == nil || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	require.NoError(t, err)
+	var info struct {
+		Data []struct {
+			ModelName string `json:"model_name"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(data, &info))
+	var names []string
+	for _, model := range info.Data {
+		names = append(names, model.ModelName)
+	}
+	return names
 }
 
 func getE2ELiteLLMModelInfo(state *RootState, lab, apiKey string) ([]byte, error) {

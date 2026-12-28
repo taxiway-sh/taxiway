@@ -1,0 +1,321 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/taxiway-sh/taxiway/internal/config"
+	"github.com/taxiway-sh/taxiway/internal/driver"
+	"github.com/taxiway-sh/taxiway/internal/modelcatalog"
+)
+
+const (
+	gatewayCatalogOne = "models: [{name: one, provider: anthropic, upstream: one}]"
+	gatewayCatalogTwo = "models: [{name: one, provider: anthropic, upstream: one}, {name: two, provider: anthropic, upstream: two}]"
+)
+
+func writeGatewayCallbacks(t *testing.T, state *RootState) {
+	t.Helper()
+	for _, path := range []string{liteLLMCodexSessionMapperAssetPath(state), liteLLMAnthropicProtocolAssetPath(state), liteLLMChatGPTPricingAssetPath(state)} {
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte("# fixture\n"), 0o644))
+	}
+}
+
+// fakeGatewayDocker keeps the label of the one gateway container that runs, and
+// recreates it as Compose does. With a "cut" file, Compose fails before that.
+func fakeGatewayDocker(t *testing.T) (dir string) {
+	t.Helper()
+	dir = t.TempDir()
+	t.Setenv("FAKE_GATEWAY", dir)
+	writeFakeDocker(t, `#!/bin/sh
+case "$1" in
+info) echo 68719476736 ;;
+inspect) echo running ;;
+ps)
+    [ -e "$FAKE_GATEWAY/label" ] || exit 0
+    read -r label <"$FAKE_GATEWAY/label"
+    echo "running $label"
+    ;;
+compose)
+    echo "$*" >>"$FAKE_GATEWAY/compose"
+    [ ! -e "$FAKE_GATEWAY/cut" ] || exit 1
+    file= keep= previous=
+    for arg in "$@"; do
+        [ "$previous" != -f ] || file=$arg
+        [ "$arg" != --no-recreate ] || keep=1
+        previous=$arg
+    done
+    wanted=
+    while read -r key value; do
+        [ "$key" != "`+labGatewayConfigLabel+`:" ] || wanted=$value
+    done <"$file"
+    wanted=${wanted#\"}
+    wanted=${wanted%\"}
+    if [ -e "$FAKE_GATEWAY/label" ]; then
+        read -r label <"$FAKE_GATEWAY/label"
+        if [ "$label" = "$wanted" ] || [ -n "$keep" ]; then exit 0; fi
+    fi
+    echo "$wanted" >"$FAKE_GATEWAY/label"
+    echo started >>"$FAKE_GATEWAY/starts"
+    ;;
+esac
+exit 0
+`)
+	return dir
+}
+
+func countLines(t *testing.T, path string) int {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return 0
+	}
+	require.NoError(t, err)
+	return strings.Count(string(data), "\n")
+}
+
+func TestRunningGatewayChangesConfigurationOnlyOnRequest(t *testing.T) {
+	state, ref, stateDir, _ := gatewaySelectionTestState(t, gatewayCatalogOne, "anthropic", "")
+	docker := fakeGatewayDocker(t)
+	composePath := filepath.Join(labGatewayDir(stateDir, ref), "litellm.compose.yml")
+	configPath := liteLLMConfigStatePath(labGatewayDir(stateDir, ref))
+	read := func(path string) string {
+		data, err := os.ReadFile(path)
+		require.NoError(t, err)
+		return string(data)
+	}
+	setCatalog := func(catalog string) {
+		require.NoError(t, os.WriteFile(liteLLMModelsAssetPath(state), []byte(catalog), 0o644))
+	}
+	run := func(apply bool) string {
+		return stderrOf(t, func() {
+			require.NoError(t, ensureLabLiteLLMSidecar(context.Background(), state, ref, apply))
+		})
+	}
+	starts := func() int { return countLines(t, filepath.Join(docker, "starts")) }
+	const restarting = "Restarting the gateway of lab \"demo\""
+	const outdated = "still runs with an earlier configuration"
+	command := labGatewayCommand(state, "demo")
+
+	require.NotContains(t, run(true), restarting, "a first start interrupts nothing")
+	require.Equal(t, 1, starts())
+	for _, apply := range []bool{true, false} {
+		require.Empty(t, run(apply), "nothing changed")
+		require.Equal(t, 1, starts(), "an unchanged gateway keeps running")
+	}
+
+	setCatalog(gatewayCatalogTwo)
+	compose, generated, calls := read(composePath), read(configPath), countLines(t, filepath.Join(docker, "compose"))
+	shown := run(false)
+	require.Contains(t, shown, outdated)
+	require.Contains(t, shown, command)
+	require.Contains(t, shown, "can interrupt model responses in progress")
+	require.Equal(t, 1, strings.Count(shown, "\n"))
+	require.Equal(t, 1, starts())
+	require.Equal(t, calls, countLines(t, filepath.Join(docker, "compose")), "Compose must not run")
+	require.Equal(t, compose, read(composePath))
+	require.Equal(t, generated, read(configPath))
+
+	// A command cut between the files and the restart leaves the old gateway running.
+	require.NoError(t, os.WriteFile(filepath.Join(docker, "cut"), nil, 0o600))
+	require.Error(t, ensureLabLiteLLMSidecar(context.Background(), state, ref, true))
+	require.NoError(t, os.Remove(filepath.Join(docker, "cut")))
+	require.Contains(t, read(configPath), "model_name: two")
+	require.Contains(t, run(false), outdated)
+	require.Equal(t, 1, starts())
+
+	shown = run(true)
+	require.Contains(t, shown, restarting)
+	require.Contains(t, shown, "can interrupt model responses in progress")
+	require.Equal(t, 1, strings.Count(shown, "\n"))
+	require.Equal(t, 2, starts())
+	require.Empty(t, run(false))
+
+	// A gateway from before the label: its state is not known.
+	require.NoError(t, os.WriteFile(filepath.Join(docker, "label"), []byte("\n"), 0o600))
+	shown = run(false)
+	require.Contains(t, shown, "Taxiway cannot tell")
+	require.Contains(t, shown, command)
+	require.NotContains(t, shown, outdated)
+	require.Equal(t, 2, starts())
+	require.Contains(t, run(true), restarting)
+	require.Equal(t, 3, starts())
+
+	// A stopped gateway takes the current configuration without a word.
+	setCatalog(gatewayCatalogOne)
+	require.NoError(t, os.Remove(filepath.Join(docker, "label")))
+	require.Empty(t, run(false))
+	require.Equal(t, 4, starts())
+	require.NotContains(t, read(configPath), "model_name: two")
+}
+
+func TestStartReportsAnOutdatedGateway(t *testing.T) {
+	state, ref, stateDir, _ := gatewaySelectionTestState(t, gatewayCatalogOne, "anthropic", "")
+	docker := fakeGatewayDocker(t)
+	report := func() string {
+		var out bytes.Buffer
+		warnLabGatewayOutdated(context.Background(), &out, state, ref)
+		return out.String()
+	}
+
+	require.Empty(t, report(), "a lab without a gateway")
+	require.NoFileExists(t, filepath.Join(docker, "compose"))
+	stderrOf(t, func() {
+		require.NoError(t, ensureLabLiteLLMSidecar(context.Background(), state, ref, true))
+	})
+	require.Empty(t, report())
+
+	require.NoError(t, os.WriteFile(liteLLMModelsAssetPath(state), []byte(gatewayCatalogTwo), 0o644))
+	before, err := os.ReadFile(liteLLMConfigStatePath(labGatewayDir(stateDir, ref)))
+	require.NoError(t, err)
+	calls := countLines(t, filepath.Join(docker, "compose"))
+	require.Contains(t, report(), "still runs with an earlier configuration")
+	after, err := os.ReadFile(liteLLMConfigStatePath(labGatewayDir(stateDir, ref)))
+	require.NoError(t, err)
+	require.Equal(t, string(before), string(after))
+	require.Equal(t, calls, countLines(t, filepath.Join(docker, "compose")))
+
+	require.NoError(t, os.WriteFile(liteLLMModelsAssetPath(state), []byte("models: []"), 0o644))
+	require.Contains(t, report(), "could not check the configuration", "a failed check is reported and stops nothing")
+}
+
+func TestStartCommandChecksTheGateway(t *testing.T) {
+	root, state, _, stdout, stderr := buildUpTestRoot(t)
+	id := idName("gastown")
+	require.NoError(t, state.Driver.Create(testCtx(t), id, driver.CreateOptions{}))
+	require.NoError(t, state.Driver.WriteLabRef(testCtx(t), id, config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "mock"}))
+	var checked []string
+	original := warnLabGatewayOutdatedForStart
+	t.Cleanup(func() { warnLabGatewayOutdatedForStart = original })
+	warnLabGatewayOutdatedForStart = func(_ context.Context, _ io.Writer, _ *RootState, ref config.LabRef) {
+		checked = append(checked, ref.Lab+" "+ref.Settings["model"])
+	}
+	_, _, err := execUpRoot(t, root, stdout, stderr, "start", "gastown", "--set", "model=claude-opus-4-8")
+	require.NoError(t, err)
+	require.Equal(t, []string{"gastown claude-opus-4-8"}, checked, "start checks against the settings it was given")
+}
+
+func gatewayHashOf(t *testing.T, catalog string) string {
+	t.Helper()
+	state := modelCatalogState(t, catalog)
+	generated, err := generateLiteLLMConfig(state, false, false, nil)
+	if err != nil {
+		t.Fatal("the fixture catalog does not render")
+	}
+	fingerprint, err := newLabGatewayFingerprint(generated, map[string]string{"anthropic_protocol": liteLLMAnthropicProtocolAssetPath(state)})
+	require.NoError(t, err)
+	hash, err := fingerprint.hash()
+	require.NoError(t, err)
+	return hash
+}
+
+// Failure messages here name the case, never the values.
+func TestLabGatewayHashCoversNoCredential(t *testing.T) {
+	model := func(fields string) string {
+		return "models: [{name: one, provider: anthropic, upstream: one" + fields + "}]"
+	}
+	for _, tc := range []struct {
+		name, first, second string
+		same                bool
+	}{
+		{"two literal keys", `, api_key: fixture-a`, `, api_key: fixture-b`, true},
+		{"a key that only looks like a reference", `, api_key: "os.environ/A fixture-a"`, `, api_key: fixture-b`, true},
+		{"two passwords", `, api_base: "http://user:fixture-a@host.test:8080"`, `, api_base: "http://user:fixture-b@host.test:8080"`, true},
+		{"two paths", `, api_base: "http://host.test:8080/fixture-a"`, `, api_base: "http://host.test:8080/fixture-b"`, true},
+		{"two queries", `, api_base: "http://host.test:8080?key=fixture-a"`, `, api_base: "http://host.test:8080?key=fixture-b"`, true},
+		{"two unreadable URLs", `, api_base: "http://host.test:fixture-a"`, `, api_base: "http://host.test:fixture-b"`, true},
+		{"two values that are not URLs", `, api_base: fixture-a`, `, api_base: fixture-b`, true},
+		{"a key and none", `, api_key: fixture-a`, ``, false},
+		{"two references", `, api_key: os.environ/FIRST`, `, api_key: os.environ/SECOND`, false},
+		{"two hosts", `, api_base: "http://first.test"`, `, api_base: "http://second.test"`, false},
+		{"two ports", `, api_base: "http://host.test:1"`, `, api_base: "http://host.test:2"`, false},
+		{"two APIs", `, api: chat`, `, api: responses`, false},
+		{"client headers", `, forward_client_headers: true`, ``, false},
+	} {
+		if (gatewayHashOf(t, model(tc.first)) == gatewayHashOf(t, model(tc.second))) != tc.same {
+			t.Errorf("%s: expected the same hash: %v", tc.name, tc.same)
+		}
+	}
+	if gatewayHashOf(t, gatewayCatalogOne) == gatewayHashOf(t, gatewayCatalogTwo) {
+		t.Error("another model must give another hash")
+	}
+	for _, setting := range []string{"LITELLM_MASTER_KEY: %[3]s\n", "POSTGRES_PASSWORD: %[12]s\n", "postgresql://litellm:%[12]s@"} {
+		if !strings.Contains(labLiteLLMComposeTemplate, setting) {
+			t.Errorf("the Compose template must not hold the value of %s", strings.Fields(setting)[0])
+		}
+	}
+}
+
+func TestLabGatewayHashFollowsTheCallbacksInUse(t *testing.T) {
+	state := modelCatalogState(t, gatewayCatalogOne)
+	hash := func() string {
+		generated, err := generateLiteLLMConfig(state, false, false, nil)
+		require.NoError(t, err)
+		fingerprint, err := newLabGatewayFingerprint(generated, map[string]string{
+			"anthropic_protocol":   liteLLMAnthropicProtocolAssetPath(state),
+			"codex_session_mapper": liteLLMCodexSessionMapperAssetPath(state),
+		})
+		require.NoError(t, err)
+		value, err := fingerprint.hash()
+		require.NoError(t, err)
+		return value
+	}
+	before := hash()
+	require.NoError(t, os.WriteFile(liteLLMCodexSessionMapperAssetPath(state), []byte("# changed\n"), 0o644))
+	require.Equal(t, before, hash(), "this gateway does not load the Codex callback")
+	require.NoError(t, os.WriteFile(liteLLMAnthropicProtocolAssetPath(state), []byte("# changed\n"), 0o644))
+	require.NotEqual(t, before, hash())
+}
+
+// A new field stays out of the hash until someone decides here whether the hash
+// covers it, and whether it can hold a credential.
+func TestLabGatewayFingerprintDecidesOnEveryField(t *testing.T) {
+	const (
+		counted    = "counted"
+		filtered   = "counted without what could be a credential"
+		notCounted = "does not reach the gateway"
+	)
+	for _, tc := range []struct {
+		value   any
+		decided map[string]string
+	}{
+		{modelcatalog.Catalog{}, map[string]string{"Defaults": "selects models: counted through them", "Models": counted}},
+		{modelcatalog.Model{}, map[string]string{
+			"Name": counted, "Provider": counted, "Upstream": counted, "API": counted, "ForwardClientHeaders": counted,
+			"APIBase": filtered, "APIKey": filtered,
+			"Status": "selects models: counted through them", "RetirementDate": "selects models: counted through them",
+			"Replacement": notCounted, "Source": notCounted,
+		}},
+		{liteLLMGeneratedConfig{}, map[string]string{"ModelList": counted, "LiteLLMSettings": counted, "GeneralSettings": counted}},
+		{liteLLMGeneratedModelEntry{}, map[string]string{"ModelName": counted, "ModelInfo": counted, "LiteLLMParams": counted}},
+		{liteLLMGeneratedModelInfo{}, map[string]string{"Mode": counted}},
+		{liteLLMGeneratedModelParams{}, map[string]string{"Model": counted, "APIBase": filtered, "APIKey": filtered}},
+		{liteLLMGeneratedSettings{}, map[string]string{
+			"MasterKey": filtered, "Callbacks": counted, "LogRawRequest": counted, "RedactAPIKeyInfo": counted, "ModelGroupSettings": counted,
+		}},
+		{liteLLMGeneratedModelGroupSettings{}, map[string]string{"ForwardClientHeadersToLLMAPI": counted}},
+		{liteLLMGeneratedGeneral{}, map[string]string{"DatabaseURL": filtered, "ForwardClientHeadersToLLMAPI": counted}},
+	} {
+		kind := reflect.TypeOf(tc.value)
+		var fields, decided []string
+		for i := range kind.NumField() {
+			fields = append(fields, kind.Field(i).Name)
+		}
+		for name := range tc.decided {
+			decided = append(decided, name)
+		}
+		sort.Strings(fields)
+		sort.Strings(decided)
+		require.Equal(t, decided, fields, "%s: decide whether labGatewayFingerprint covers each field", kind.Name())
+	}
+}

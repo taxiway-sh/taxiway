@@ -71,7 +71,7 @@ func newCreateCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return ensureLabLiteLLMSidecarForUp(ctx, state, saved)
+			return ensureLabLiteLLMSidecarForUp(ctx, state, saved, false)
 		},
 	}
 	addTypeFlag(cmd, state, &orchType)
@@ -232,6 +232,7 @@ func newStartCmd(state *RootState) *cobra.Command {
 			if force {
 				env["TAXIWAY_FORCE"] = "true"
 			}
+			warnLabGatewayOutdatedForStart(ctx, os.Stderr, state, ref)
 			if err := preparePortForward(ctx, state, ref, env); err != nil {
 				return err
 			}

@@ -114,9 +114,30 @@ Taxiway sets Claude's alias mappings and installs a managed exact model list in
 the lab at `/etc/claude-code/managed-settings.json`, preserving other managed
 settings. This requires Claude Code 2.1.284 or later; startup reports an upgrade
 requirement for older clients. Project model lists cannot widen this policy.
-Changes take effect after `taxiway gateway <lab>` and `taxiway start <lab>`.
+After a change to the catalog, to the lab's `model` setting or to the Codex
+credentials, run `taxiway gateway <lab>`, then `taxiway start <lab>`.
 Codex keeps its own client catalog and capability metadata; gateway exposure
 does not replace that catalog or enable an unsupported client model.
+
+LiteLLM reads its configuration only when it starts. When the configuration
+changed, these commands restart a running gateway and say so:
+
+- `taxiway gateway <lab>`
+- `taxiway up <lab>` and `taxiway run <lab>` with `--set` or `--clear-set`, or
+  when they run the `gateway` phase again (for example with `--force`)
+
+**The restart can interrupt model responses in progress in that lab.** The
+gateway accepts no new call until it is back, and a response that needs more
+than about 10 more seconds is cut. Other labs keep their own gateways. Without a
+change, nothing restarts.
+
+A plain `taxiway up`, `taxiway run`, `taxiway create` or `taxiway start` never
+restarts a running gateway: it names the lab and the command to run when the
+configuration is out of date. For a gateway created by an earlier Taxiway
+version, it says that it cannot tell; `taxiway gateway <lab>` settles it.
+
+After you replace a key or the path of an endpoint, run `taxiway down <lab>`,
+then `taxiway up <lab>`: Taxiway does not detect these two changes.
 
 The bundled LiteLLM version is 1.103.2. Compatibility shims preserve signed
 thinking blocks with omitted text during Anthropic tool replay and the explicit
