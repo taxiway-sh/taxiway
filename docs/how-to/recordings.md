@@ -23,7 +23,8 @@ program does not run in the lab, or on another architecture, it warns and keeps
 the installed asciinema, or installs the one of the distribution. A lab that has
 asciinema 2.x keeps recording with it, and gets the new version at its next
 `taxiway bootstrap <lab>`. If another asciinema comes first in `PATH`, bootstrap
-warns and recordings use that one.
+warns and recordings use that one. Without a network, bootstrap waits about two
+minutes before it gives up on this download, each time that it runs.
 
 ## Start A Recording
 
@@ -47,12 +48,14 @@ recording depends on the asciinema version of the lab and on who uses the sessio
 
 | At the start | Size of the recording | Lab session |
 |---|---|---|
-| No terminal attached | 160x48 | Resized to 160x48 |
+| No terminal attached | 160x48 with the status line: 47 of the 48 rows of the session | Resized to 160x48 |
 | Terminal attached, asciinema 3.x | Size of the session, plus its status line | Unchanged |
 | Terminal attached, asciinema 2.x | Set by tmux from the attached terminals | Resized to 160x48 |
 
 When you later open the lab shell, Taxiway resizes the live shell and active
-recordings to match your terminal. Recordings use the asciicast v2 format.
+recordings to match your terminal. From then on, the status line takes one row of
+the recording: with a 220x60 terminal, it shows 59 of the 60 rows of the session.
+Recordings use the asciicast v2 format.
 
 ## Stop A Recording
 

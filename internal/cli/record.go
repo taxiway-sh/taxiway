@@ -1547,7 +1547,8 @@ type recorderOptions struct {
 // told otherwise, while analysis reads v2. It follows the size of the recorder's
 // tmux session: --window-size would fix the size and cut what a larger terminal,
 // attached later, shows. With asciinema 3, a session that somebody watches keeps
-// its size, and the recorder has room for all of it and for its status line.
+// its size, and the recorder starts with room for all of it and for its status line;
+// a lab shell opened later resizes both to its terminal, which leaves out one row.
 func inspectRecorder(ctx context.Context, d driver.Driver, id string, target shellTarget) (recorderOptions, error) {
 	options := recorderOptions{cols: recordingDefaultCols, rows: recordingDefaultRows, resizeTarget: true}
 	help := labOutput{limit: 1 << 20}
@@ -1568,7 +1569,7 @@ func inspectRecorder(ctx context.Context, d driver.Driver, id string, target she
 	}
 	size := labOutput{limit: 1 << 20}
 	res, err = d.Exec(ctx, id, driver.ExecRequest{
-		Argv:   []string{"tmux", "display-message", "-p", "-t", target.SessionName, "#{session_attached} #{window_width} #{window_height} #{status}"},
+		Argv:   []string{"tmux", "list-clients", "-t", target.SessionName, "-F", "#{client_flags} #{window_width} #{window_height} #{status}"},
 		Stdout: &size,
 	})
 	if err != nil || res.ExitCode != 0 {
@@ -1580,30 +1581,32 @@ func inspectRecorder(ctx context.Context, d driver.Driver, id string, target she
 	return options, nil
 }
 
-// watchedSessionSize reads "<attached clients> <columns> <rows> <status line>" and
-// returns the size of a terminal that shows the whole session. Only the last line
-// counts: a login profile can print before it. ok is false when nobody is attached
-// or when the answer is not one that tmux can give.
+// watchedSessionSize reads one line per attached client, "<client flags> <columns>
+// <rows> <status line>", and returns the size of a terminal that shows the whole
+// session. A client with ignore-size has no say in that size and does not count: a
+// recorder is one, and it can stay attached for a moment after its session is killed.
+// Other lines are left out, since a login profile can print some. ok is false when
+// nobody watches or when the answer is not one that tmux can give.
 func watchedSessionSize(answer string) (cols, rows int, ok bool) {
 	const tmuxMaximum = 10000
-	lines := strings.Split(strings.TrimSpace(answer), "\n")
-	fields := strings.Fields(lines[len(lines)-1])
-	if len(fields) != 4 {
-		return 0, 0, false
-	}
-	statusRows := slices.Index([]string{"off", "on", "2", "3", "4", "5"}, fields[3])
-	if statusRows < 0 {
-		return 0, 0, false
-	}
-	var values [3]int
-	for i, field := range fields[:3] {
-		value, err := strconv.Atoi(field)
-		if err != nil || value < 1 || value > tmuxMaximum {
-			return 0, 0, false
+	for _, line := range strings.Split(answer, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 4 {
+			continue
 		}
-		values[i] = value
+		flags := strings.Split(fields[0], ",")
+		if !slices.Contains(flags, "attached") || slices.Contains(flags, "ignore-size") {
+			continue
+		}
+		cols, colsErr := strconv.Atoi(fields[1])
+		rows, rowsErr := strconv.Atoi(fields[2])
+		statusRows := slices.Index([]string{"off", "on", "2", "3", "4", "5"}, fields[3])
+		if colsErr != nil || rowsErr != nil || statusRows < 0 || min(cols, rows) < 1 || max(cols, rows) > tmuxMaximum {
+			continue
+		}
+		return cols, rows + statusRows, true
 	}
-	return values[1], values[2] + statusRows, true
+	return 0, 0, false
 }
 
 func startRecordingProcess(ctx context.Context, d driver.Driver, id string, target shellTarget, recorderSession, castPath string, options recorderOptions) error {
@@ -1626,7 +1629,7 @@ func startRecordingProcess(ctx context.Context, d driver.Driver, id string, targ
 		// tmux 3.4 gives a new session the size of an attached terminal, whatever -x
 		// and -y say. The recorder takes its own size first, and waits up to a second
 		// for tmux to apply it, so that the cast starts with it. Fixed in tmux 3.6:
-		// https://redirect.github.com/tmux/tmux/issues/4268. #9 tracks the removal of
+		// https://github.com/tmux/tmux/issues/4268. #9 tracks the removal of
 		// this resize and wait.
 		paneCmd = fmt.Sprintf(
 			"tmux resize-window -t %[1]s -x %[2]d -y %[3]d 2>/dev/null || true; i=0; until test \"$(stty size)\" = \"%[3]d %[2]d\" || test $i -ge 20; do i=$((i+1)); sleep 0.05; done; exec ",

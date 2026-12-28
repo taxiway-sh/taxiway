@@ -153,6 +153,8 @@ func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
 		asciinema3 = "Usage: asciinema record [OPTIONS] <PATH>\n  -f, --output-format <FORMAT>\n  --window-size <COLSxROWS>"
 		v2Format   = "asciinema rec --overwrite --output-format asciicast-v2 -c"
 		oldCommand = "asciinema rec --overwrite -c"
+		person     = "attached,focused,UTF-8 "
+		recorder   = "attached,focused,ignore-size,read-only,UTF-8 "
 	)
 	for name, test := range map[string]struct {
 		help, session string
@@ -161,19 +163,21 @@ func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
 		cols, rows    int
 		resizes       bool
 	}{
-		"asciinema 2":                   {help: asciinema2, session: "1 220 60 on", command: oldCommand, cols: 160, rows: 48, resizes: true},
-		"asciinema 3, nobody attached":  {help: asciinema3, session: "0 220 60 on\n", command: v2Format, cols: 160, rows: 48, resizes: true},
-		"asciinema 3, terminal":         {help: asciinema3, session: "1 220 60 on\n", command: v2Format, cols: 220, rows: 61},
-		"asciinema 3, small terminal":   {help: asciinema3, session: "2 80 24 on\n", command: v2Format, cols: 80, rows: 25},
-		"asciinema 3, login profile":    {help: asciinema3, session: "Welcome to the lab\n1 2 3 on\n\n1 220 60 on\n", command: v2Format, cols: 220, rows: 61},
-		"asciinema 3, no status line":   {help: asciinema3, session: "1 220 60 off\n", command: v2Format, cols: 220, rows: 60},
-		"asciinema 3, two status lines": {help: asciinema3, session: "1 220 60 2\n", command: v2Format, cols: 220, rows: 62},
-		"asciinema 3, no size":          {help: asciinema3, command: v2Format, cols: 160, rows: 48, resizes: true},
-		"asciinema 3, tmux fails":       {help: asciinema3, session: "1 220 60 on\n", sessionExit: 1, command: v2Format, cols: 160, rows: 48, resizes: true},
-		"asciinema 3, not a size":       {help: asciinema3, session: "1 220 $(id) on", command: v2Format, cols: 160, rows: 48, resizes: true},
-		"asciinema 3, not a status":     {help: asciinema3, session: "1 220 60 $(id)", command: v2Format, cols: 160, rows: 48, resizes: true},
-		"asciinema 3, size of no tmux":  {help: asciinema3, session: "1 0 99999 on", command: v2Format, cols: 160, rows: 48, resizes: true},
-		"asciinema 3, too many answers": {help: asciinema3, session: "1 220 60 on 1", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 2":                       {help: asciinema2, session: person + "220 60 on", command: oldCommand, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, nobody attached":      {help: asciinema3, command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, terminal":             {help: asciinema3, session: person + "220 60 on\n", command: v2Format, cols: 220, rows: 61},
+		"asciinema 3, two small terminals":  {help: asciinema3, session: person + "80 24 on\n" + person + "80 24 on\n", command: v2Format, cols: 80, rows: 25},
+		"asciinema 3, only a recorder left": {help: asciinema3, session: recorder + "160 48 on\n", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, recorder and person":  {help: asciinema3, session: recorder + "220 60 on\n" + person + "220 60 on\n", command: v2Format, cols: 220, rows: 61},
+		"asciinema 3, login profile":        {help: asciinema3, session: "Welcome to the lab\n1 2 3 on\n\n" + person + "220 60 on\n", command: v2Format, cols: 220, rows: 61},
+		"asciinema 3, only a login profile": {help: asciinema3, session: "Welcome to the lab\n1 2 3 on\n", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, no status line":       {help: asciinema3, session: person + "220 60 off\n", command: v2Format, cols: 220, rows: 60},
+		"asciinema 3, two status lines":     {help: asciinema3, session: person + "220 60 2\n", command: v2Format, cols: 220, rows: 62},
+		"asciinema 3, tmux fails":           {help: asciinema3, session: person + "220 60 on\n", sessionExit: 1, command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, not a size":           {help: asciinema3, session: person + "220 $(id) on", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, not a status":         {help: asciinema3, session: person + "220 60 $(id)", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, size of no tmux":      {help: asciinema3, session: person + "0 99999 on", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, too many answers":     {help: asciinema3, session: person + "220 60 on 1", command: v2Format, cols: 160, rows: 48, resizes: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, state, mock, stdout, stderr := buildRecordTestRoot(t)
@@ -184,7 +188,7 @@ func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
 				switch command := strings.Join(req.Argv, " "); {
 				case command == "asciinema rec --help":
 					return driver.MockExecResponse{Stdout: test.help}
-				case strings.HasPrefix(command, "tmux display-message -p -t sampleorch "):
+				case strings.HasPrefix(command, "tmux list-clients -t sampleorch -F "):
 					return driver.MockExecResponse{Stdout: test.session, ExitCode: test.sessionExit}
 				}
 				return driver.MockExecResponse{}

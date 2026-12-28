@@ -64,9 +64,10 @@ download_asciinema() {
   fi
   [[ "$arch" != arm64 ]] || arch=aarch64
   # A stalled transfer is a failed one: below 1 kB/s for 30 seconds, curl tries again.
+  # No try starts after 5 minutes or lasts longer than that: 10 minutes at most in all.
   if ! curl --fail --silent --show-error --location \
       --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 \
-      --speed-limit 1000 --speed-time 30 \
+      --speed-limit 1000 --speed-time 30 --max-time 300 --retry-max-time 300 \
       "https://github.com/asciinema/asciinema/releases/download/v${ASCIINEMA_VERSION}/asciinema-${arch}-unknown-linux-gnu" -o "$file"; then
     log "WARN: could not download asciinema $ASCIINEMA_VERSION."
     return 1

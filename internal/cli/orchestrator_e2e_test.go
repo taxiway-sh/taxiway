@@ -3454,54 +3454,70 @@ func runE2ERecordWithTerminal(t *testing.T, root *cobra.Command, tb *dockerTestB
 		lastRowText  = "TAXIWAY_LAST_ROW_E2E_MARKER"
 		terminalTmux = "taxiway-e2e-terminal"
 	)
-	tmux := func(t *testing.T, argv ...string) string {
-		t.Helper()
+	tmux := func(argv ...string) (string, error) {
 		var stdout bytes.Buffer
 		res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: append([]string{"tmux"}, argv...), Stdout: &stdout})
-		require.NoError(t, err)
-		require.Zero(t, res.ExitCode, "tmux %v", argv)
-		return strings.TrimSpace(stdout.String())
+		if err == nil && res.ExitCode != 0 {
+			err = fmt.Errorf("tmux %v: exit code %d", argv, res.ExitCode)
+		}
+		return strings.TrimSpace(stdout.String()), err
 	}
-	watched := func(t *testing.T) string {
-		t.Helper()
-		return tmux(t, "display-message", "-p", "-t", orch, "#{session_attached} #{window_width}x#{window_height}")
+	watched := func() string {
+		answer, err := tmux("display-message", "-p", "-t", orch, "#{session_attached} #{window_width}x#{window_height}")
+		if err != nil {
+			return err.Error()
+		}
+		return answer
 	}
+	recordingPresent := false
 	t.Cleanup(func() {
-		_, _ = state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: []string{"tmux", "-L", terminalTmux, "kill-server"}})
+		if recordingPresent {
+			_, _, _ = execDockerRoot(t, root, tb, "record", "rm", lab, "--name", name, "--force")
+		}
+		_, _ = tmux("-L", terminalTmux, "kill-server")
 	})
 
 	runE2EStep(t, "taxiway:record[start,stop,rm,terminal-attached]", func(t *testing.T) {
 		target, err := resolveShellTarget(context.Background(), state, config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()})
 		require.NoError(t, err)
-		tmux(t, "-L", terminalTmux, "-f", "/dev/null", "new-session", "-d", "-x", fmt.Sprint(cols), "-y", fmt.Sprint(rows),
+		_, err = tmux("-L", terminalTmux, "-f", "/dev/null", "new-session", "-d", "-x", fmt.Sprint(cols), "-y", fmt.Sprint(rows),
 			"unset TMUX TMUX_PANE; "+target.Command)
+		require.NoError(t, err)
 		size := fmt.Sprintf("1 %dx%d", cols, rows)
-		require.Eventually(t, func() bool { return watched(t) == size }, 10*time.Second, 100*time.Millisecond, "the terminal must be attached with its size")
+		require.Eventually(t, func() bool { return watched() == size }, 10*time.Second, 100*time.Millisecond, "the terminal must be attached with its size")
 
 		runE2ECommand(t, root, tb, "record", "start", lab, "--name", name)
+		recordingPresent = true
 		session := requireE2ERecordingSession(t, state, lab, name)
 		runE2EAssert(t, "assert:cast-has-the-terminal-size-and-its-status-line", func(t *testing.T) {
 			assertE2EAsciicastFile(t, session.CastPathHost, cols, rows+1)
 		})
 		runE2EAssert(t, "assert:watched-session-keeps-its-size", func(t *testing.T) {
-			require.Equal(t, fmt.Sprintf("2 %dx%d", cols, rows), watched(t), "the terminal and the recorder must be attached")
+			require.Equal(t, fmt.Sprintf("2 %dx%d", cols, rows), watched(), "the terminal and the recorder must be attached")
 		})
-		runE2EAssert(t, "assert:last-row-recorded", func(t *testing.T) {
-			pane := tmux(t, "display-message", "-p", "-t", orch, "#{pane_tty}")
+
+		runE2EStep(t, "lab:write[last-row]", func(t *testing.T) {
+			pane, err := tmux("display-message", "-p", "-t", orch, "#{pane_tty}")
+			require.NoError(t, err)
 			// Written to the terminal itself, with the cursor saved and restored, so that the agent gets no input.
 			res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: []string{
 				"sh", "-c", `printf '\0337\033[%s;1H%s\0338' "$1" "$2" >"$3"`, "sh", fmt.Sprint(rows), lastRowText, pane,
 			}})
 			require.NoError(t, err)
 			require.Zero(t, res.ExitCode)
-			require.Eventually(t, func() bool { return strings.Contains(e2eCastOutput(session.CastPathHost), lastRowText) },
-				10*time.Second, 100*time.Millisecond, "the cast must show the last row of the session")
+			runE2EAssert(t, "assert:last-row-recorded", func(t *testing.T) {
+				require.Eventually(t, func() bool { return strings.Contains(e2eCastOutput(session.CastPathHost), lastRowText) },
+					10*time.Second, 100*time.Millisecond, "the cast must show the last row of the session")
+			})
 		})
+
 		runE2ECommand(t, root, tb, "record", "stop", lab, "--name", name)
 		runE2ECommand(t, root, tb, "record", "rm", lab, "--name", name)
+		recordingPresent = false
 
-		tmux(t, "-L", terminalTmux, "kill-server")
-		require.Eventually(t, func() bool { return strings.HasPrefix(watched(t), "0 ") }, 10*time.Second, 100*time.Millisecond, "the terminal must be gone")
+		_, err = tmux("-L", terminalTmux, "kill-server")
+		require.NoError(t, err)
+		require.Eventually(t, func() bool { return strings.HasPrefix(watched(), "0 ") }, 10*time.Second, 100*time.Millisecond, "the terminal must be gone")
 	})
 }
 

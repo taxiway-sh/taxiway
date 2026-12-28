@@ -36,11 +36,14 @@ if name == 'sudo':
         assert 'release for ' + release + '\n' in pathlib.Path(args[3]).read_text()
         (root / 'install-asciinema').touch()
         state['asciinema'] = state.get('installed_asciinema', '3.2.1')
+        if state.get('broken_tool') == 'asciinema': del state['broken_tool']
         (root / 'state.json').write_text(json.dumps(state))
         path = root / 'bin' / 'asciinema'
         if not path.exists(): path.symlink_to('fixture-tool')
     elif args[0] == 'apt-get' and args[-1] == 'asciinema':
         if state.get('asciinema_package_failure'): sys.exit(100)
+        # apt keeps an installed package unchanged, even if it is broken.
+        if state.get('broken_tool') == 'asciinema': sys.exit(0)
         (root / 'package-asciinema').touch()
         state['asciinema'] = '2.4.0'
         (root / 'state.json').write_text(json.dumps(state))
@@ -67,8 +70,8 @@ elif name == 'curl' and '-o' in args:
     machine = release
     assert ('https://github.com/asciinema/asciinema/releases/download/v3.2.1/asciinema-'
             + machine + '-unknown-linux-gnu') in args, args
-    assert '--speed-limit' in args and '--speed-time' in args, args
-    pathlib.Path(args[-1]).write_text('#!/bin/sh\n# release for ' + machine + '\nexit ' + ('1' if state.get('asciinema_does_not_run') else '0') + '\n')
+    for limit in ('--speed-limit', '--speed-time', '--max-time', '--retry-max-time'): assert limit in args, args
+    pathlib.Path(args[-1]).write_text('#!/bin/sh\n# release for ' + machine + '\n: >"' + str(root / 'release-ran') + '"\nexit ' + ('1' if state.get('asciinema_does_not_run') else '0') + '\n')
 elif name == 'sha256sum':
     # The fixture's file cannot have the real digest: check that the pinned one is asked for.
     digest = {'x86_64': '1b405bbda565b33c3c4718de67fedc3535580603c0694b1ff3fb04f363430a20',
@@ -175,6 +178,8 @@ asciinema_cases = [
     ('asciinema-other-architecture-older', {'asciinema': '2.4.0', 'machine': 'riscv64'}, True, False, 'keeping asciinema 2.4.0'),
     ('asciinema-does-not-run', {'asciinema_does_not_run': True}, True, False, 'asciinema 3.2.1 does not run in this lab', 'installed asciinema 2.4.0 from the distribution'),
     ('asciinema-does-not-run-older', {'asciinema': '2.4.0', 'asciinema_does_not_run': True}, True, False, 'asciinema 3.2.1 does not run in this lab', 'keeping asciinema 2.4.0'),
+    ('asciinema-broken', {'asciinema': '2.4.0', 'broken_tool': 'asciinema'}, True, True, 'Installing asciinema 3.2.1'),
+    ('asciinema-broken-download-fails', {'asciinema': '2.4.0', 'broken_tool': 'asciinema', 'asciinema_download_failure': True}, False, False, 'could not download asciinema 3.2.1', 'Recordings need asciinema'),
     ('asciinema-hidden-by-another', {'asciinema': '2.4.0', 'installed_asciinema': '2.4.0'}, True, True, 'but the lab uses ', '/bin/asciinema (asciinema 2.4.0), which comes first in PATH'),
     ('asciinema-in-place-but-hidden', {'asciinema': '2.4.0', 'asciinema_in_place': True}, True, False, 'but the lab uses ', '/bin/asciinema (asciinema 2.4.0), which comes first in PATH'),
 ]
@@ -184,6 +189,7 @@ for name, state, success, installs, *texts in asciinema_cases:
         assert (result.returncode == 0) == success, (name, result.returncode, result.stdout)
         assert (root / 'install-asciinema').exists() == installs, (name, result.stdout)
         for text in texts: assert text in result.stdout, (name, result.stdout)
+        if state.get('asciinema_wrong_digest'): assert not (root / 'release-ran').exists(), (name, result.stdout)
         assert not list((root / 'tmp').iterdir()), (name, result.stdout)
         assert (root / 'package-asciinema').exists() == ('from the distribution' in texts[-1]), (name, result.stdout)
         print('PASS: bootstrap ' + name)
