@@ -50,6 +50,7 @@ func buildLabEnvTestState(t *testing.T) (*RootState, *driver.MockDriver) {
 		RepoDir: tmp,
 		Driver:  mock,
 	}
+	writeGatewayCallbacks(t, state)
 	return state, mock
 }
 

@@ -44,7 +44,7 @@ func reconcileGateway(ctx context.Context, state *RootState, ref config.LabRef) 
 		}
 	}
 
-	if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref); err != nil {
+	if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref, true); err != nil {
 		return err
 	}
 

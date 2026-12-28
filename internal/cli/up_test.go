@@ -804,7 +804,7 @@ func TestUp_RestartsSidecarWhenResumingStoppedCachedLab(t *testing.T) {
 
 	var ensured []config.LabRef
 	orig := ensureLabLiteLLMSidecarForUp
-	ensureLabLiteLLMSidecarForUp = func(_ context.Context, _ *RootState, ref config.LabRef) error {
+	ensureLabLiteLLMSidecarForUp = func(_ context.Context, _ *RootState, ref config.LabRef, _ bool) error {
 		ensured = append(ensured, ref)
 		return nil
 	}
@@ -839,7 +839,7 @@ func TestResumeRestartsStoppedLab(t *testing.T) {
 			root, state, mock, stdout, stderr := buildUpTestRoot(t)
 			var gatewayStarts, startsBeforeGateway int
 			orig := ensureLabLiteLLMSidecarForUp
-			ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef) error {
+			ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef, bool) error {
 				gatewayStarts++
 				startsBeforeGateway = countStr(mock.ExecLog, "start.sh")
 				return nil
@@ -872,7 +872,7 @@ func TestResumeWithSkipGatewayLeavesTheGatewayAlone(t *testing.T) {
 	root, state, mock, stdout, stderr := buildUpTestRoot(t)
 	gatewayStarts := 0
 	orig := ensureLabLiteLLMSidecarForUp
-	ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef) error {
+	ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef, bool) error {
 		gatewayStarts++
 		return nil
 	}
@@ -898,7 +898,7 @@ func TestResumeRetryStartsAgentsAfterGatewayFailure(t *testing.T) {
 			root, _, mock, stdout, stderr := buildUpTestRoot(t)
 			fail, gatewayStarts := false, 0
 			orig := ensureLabLiteLLMSidecarForUp
-			ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef) error {
+			ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef, bool) error {
 				if fail {
 					return errors.New("gateway refused")
 				}
@@ -1064,23 +1064,36 @@ func TestPhaseCommandOnStoppedLabSaysHowToStartIt(t *testing.T) {
 func TestUp_ReconcilesSidecarWhenGatewayCached(t *testing.T) {
 	root, _, _, stdout, stderr := buildUpTestRoot(t)
 
-	var ensured []config.LabRef
+	var applied []bool
 	orig := ensureLabLiteLLMSidecarForUp
-	ensureLabLiteLLMSidecarForUp = func(_ context.Context, _ *RootState, ref config.LabRef) error {
-		ensured = append(ensured, ref)
+	ensureLabLiteLLMSidecarForUp = func(_ context.Context, _ *RootState, ref config.LabRef, applyConfig bool) error {
+		require.Equal(t, "gastown", ref.Lab)
+		applied = append(applied, applyConfig)
 		return nil
 	}
 	t.Cleanup(func() { ensureLabLiteLLMSidecarForUp = orig })
 
-	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
-	require.NoError(t, err)
-	require.Len(t, ensured, 1)
-
-	_, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
-	require.NoError(t, err)
-
-	require.Len(t, ensured, 2)
-	require.Equal(t, "gastown", ensured[1].Lab)
+	// Only a command that asks for a change may interrupt a running gateway.
+	for _, tc := range []struct {
+		args  []string
+		apply bool
+	}{
+		{[]string{"up", "gastown", "--type", "gastown"}, true},
+		{[]string{"up", "gastown", "--type", "gastown"}, false},
+		{[]string{"create", "gastown", "--type", "gastown"}, false},
+		{[]string{"up", "gastown", "--type", "gastown", "--from", "start"}, false},
+		{[]string{"up", "gastown", "--type", "gastown", "--from", "start", "--set", "model=claude-opus-4-8"}, true},
+		// The flags of the former runs stay set: --from is cleared here.
+		{[]string{"up", "gastown", "--type", "gastown", "--from", "", "--set", "model=claude-opus-4-8"}, true},
+		{[]string{"run", "gastown"}, false},
+		{[]string{"run", "gastown", "--set", "model=claude-opus-4-8"}, true},
+		{[]string{"gateway", "gastown"}, true},
+	} {
+		applied = nil
+		_, _, err := execUpRoot(t, root, stdout, stderr, tc.args...)
+		require.NoError(t, err, tc.args)
+		require.Equal(t, []bool{tc.apply}, applied, tc.args)
+	}
 }
 
 // TestUp_Force: --force re-runs all phases on the second run.
@@ -1340,7 +1353,7 @@ func TestRunCommandShowsGatewayProgressWhenReconcilingCachedGateway(t *testing.T
 
 	var ensured []string
 	orig := ensureLabLiteLLMSidecarForUp
-	ensureLabLiteLLMSidecarForUp = func(_ context.Context, _ *RootState, ref config.LabRef) error {
+	ensureLabLiteLLMSidecarForUp = func(_ context.Context, _ *RootState, ref config.LabRef, _ bool) error {
 		ensured = append(ensured, ref.Lab)
 		return nil
 	}
@@ -1368,7 +1381,7 @@ func TestRunCommandDryRunDoesNotReconcileCachedGateway(t *testing.T) {
 
 	ensured := 0
 	orig := ensureLabLiteLLMSidecarForUp
-	ensureLabLiteLLMSidecarForUp = func(_ context.Context, _ *RootState, _ config.LabRef) error {
+	ensureLabLiteLLMSidecarForUp = func(_ context.Context, _ *RootState, _ config.LabRef, _ bool) error {
 		ensured++
 		return nil
 	}
@@ -1496,7 +1509,7 @@ func TestRunCommandProvisionsLabLangfuseProjectBeforeSidecarWhenObservabilityIsR
 		calls = append(calls, "langfuse")
 		return writeLabGatewayEnv(stateDir, ref, values)
 	}
-	ensureLabLiteLLMSidecarForUp = func(_ context.Context, _ *RootState, ref config.LabRef) error {
+	ensureLabLiteLLMSidecarForUp = func(_ context.Context, _ *RootState, ref config.LabRef, _ bool) error {
 		values, err := readLabGatewayEnv(stateDir, ref)
 		require.NoError(t, err)
 		require.Equal(t, "project-gastown", values[labLangfuseProjectIDEnv])
