@@ -206,6 +206,9 @@ func removeE2ERunFolder(ctx context.Context, root string, ids map[string]string)
 		return err
 	}
 	entries, err := os.ReadDir(root)
+	if os.IsNotExist(err) {
+		return nil // another cleanup has just finished this one
+	}
 	if err != nil {
 		return err
 	}
@@ -281,8 +284,8 @@ func (r e2eReaper) removeResources(ctx context.Context, id string) error {
 				continue
 			}
 			if step.kind == "network" {
-				// The run's own proxy stays, and would keep the network in use. Anything
-				// else that is attached makes the removal fail.
+				// The run's own proxy stays, and would keep the network in use. Any other
+				// running container that is attached makes the removal fail.
 				_ = exec.CommandContext(ctx, "docker", "network", "disconnect", "-f", name, e2eProxyName(id)).Run()
 			}
 			if out, err := exec.CommandContext(ctx, "docker", append(step.remove, name)...).CombinedOutput(); err != nil {
@@ -635,6 +638,7 @@ func TestE2ERunThatEndsKeepsItsFolderWhileResourcesAreLeft(t *testing.T) {
 	}
 	require.NoError(t, endE2ERun(root, "this-daemon"))
 	require.NoDirExists(t, root)
+	require.NoError(t, removeE2ERunFolder(context.Background(), root, nil), "another cleanup was faster")
 }
 
 func TestReapE2ERunsRetriesAFolderThatCouldNotBeDeleted(t *testing.T) {

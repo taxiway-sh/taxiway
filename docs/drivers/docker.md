@@ -111,7 +111,8 @@ resource it is, the command says so, keeps the run's files and exits with an err
 
 - It finds the runs in the temporary directory of your session (`TMPDIR`): run it with
   the same one as the interrupted tests. With another Docker daemon than theirs, it
-  leaves them.
+  leaves them and fails. If that daemon no longer exists, or if the run did not record
+  it, delete by hand the folder that the command names.
 - The proxy's own container is not covered yet. When one is left, the command prints
   how to remove it, once only since the run's files then go; this is not an error.
 - It names, and leaves, a run that may still be in progress because it carries no mark,
