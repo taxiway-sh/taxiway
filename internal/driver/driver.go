@@ -52,7 +52,8 @@ func execResult(ctx context.Context, tool string, runErr error, dur time.Duratio
 // limitOutputWait keeps a child process that outlives a command, and holds its
 // output open, from delaying the answer, whether the command ended or was stopped.
 // It applies when the context can end, by a deadline or a cancellation; without
-// that, a command still waits for all of its output.
+// that, a command still waits for all of its output. It does not limit the reader of
+// ExecRequest.Events, which waits for the end of stdout.
 func limitOutputWait(ctx context.Context, cmd *exec.Cmd) {
 	if ctx.Done() != nil {
 		cmd.WaitDelay = time.Second
@@ -113,7 +114,7 @@ type ExecRequest struct {
 	Workdir string
 	Argv    []string
 	// Env reaches the command on Docker, but not in a Lima guest: limactl does not
-	// forward it. A command that needs a variable on every driver takes it in Argv,
+	// forward it by default. A command that needs a variable on every driver takes it in Argv,
 	// with env NAME=value, as the phase scripts do.
 	Env map[string]string
 	// Inspect marks an explicitly read-only execution. Dry-run drivers forward

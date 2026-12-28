@@ -598,34 +598,6 @@ func TestDriverForRefPreservesDryRunForExistingLab(t *testing.T) {
 	require.True(t, exists, "resolved dry-run driver must not delete the existing lab")
 }
 
-// A Lima lab, while another driver is selected: its guest is prepared once, not
-// before each step of the command.
-func TestDriverForRefKeepsTheDriverOfAnotherKind(t *testing.T) {
-	ctx := context.Background()
-	stateDir, bin := t.TempDir(), t.TempDir()
-	prepared := filepath.Join(bin, "prepared")
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "limactl"), []byte("#!/bin/sh\n[ \"$2\" != --workdir=/ ] || echo prepared >> '"+prepared+"'\n"), 0o755))
-	t.Setenv("PATH", bin)
-	state := &RootState{Flags: GlobalFlags{StateDir: stateDir}, Driver: driver.NewMockDriver(stateDir)}
-	ref := config.LabRef{Lab: "demo", Driver: "lima"}
-
-	for range 2 {
-		d, err := driverForRef(state, ref)
-		require.NoError(t, err)
-		require.Equal(t, "lima", d.Name())
-		_, err = d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{Argv: []string{"true"}})
-		require.NoError(t, err)
-	}
-	log, err := os.ReadFile(prepared)
-	require.NoError(t, err)
-	require.Equal(t, "prepared\n", string(log), "the guest is prepared once")
-
-	state.Flags.DryRun = true
-	d, err := driverForRef(state, ref)
-	require.NoError(t, err)
-	require.Same(t, d, driver.NewDryRun(d), "a dry run keeps its own protection")
-}
-
 func TestDryRunRejectedBeforeExecutingRuntimeCommands(t *testing.T) {
 	for _, args := range [][]string{{"destroy", "--yes", "--dry-run"}, {"observe", "rm", "--volumes", "--dry-run"}, {"observe", "reset", "--rotate-secrets", "--dry-run"}} {
 		t.Run(strings.Join(args[:len(args)-1], " "), func(t *testing.T) {

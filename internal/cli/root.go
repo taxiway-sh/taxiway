@@ -47,8 +47,6 @@ type RootState struct {
 
 	dockerMemoryChecked bool
 
-	labDrivers map[labDriverKey]driver.Driver // kept for the command by driverForRef
-
 	labScripts         map[string]labScripts // read once per command, by lab
 	labScriptsReported bool
 	labScriptsUnknown  bool // "cannot tell" was printed

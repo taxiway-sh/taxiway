@@ -58,16 +58,9 @@ func TestDriverContract(t *testing.T) {
 		},
 	}
 	for name, newDriver := range drivers {
-		// Lima prepares the guest before the first command: do it outside the time limit.
-		newReadyDriver := func(t *testing.T) Driver {
-			d := newDriver(t)
-			_, err := d.Exec(context.Background(), id, ExecRequest{Argv: []string{"/bin/sh", "-c", ":"}})
-			require.NoError(t, err)
-			return d
-		}
 		t.Run(name+"/environment", func(t *testing.T) {
 			if name == "lima" {
-				t.Skip("limactl does not forward ExecRequest.Env; scripts receive their environment as arguments")
+				t.Skip("limactl does not forward ExecRequest.Env by default; scripts receive their environment as arguments")
 			}
 			var out bytes.Buffer
 			res, err := newDriver(t).Exec(context.Background(), id, ExecRequest{
@@ -96,21 +89,24 @@ func TestDriverContract(t *testing.T) {
 			require.Equal(t, 7, res.ExitCode)
 			require.Equal(t, "broken\n", stderr.String())
 		})
-		// The child of the shell outlives it and keeps the output open.
-		outliving := []string{"/bin/sh", "-c", "/bin/sleep 8; true"}
+		// The child of the shell outlives it and keeps the output open. "started" shows
+		// that the command itself was stopped, and not Lima's check of the guest.
+		outliving := []string{"/bin/sh", "-c", "echo started; /bin/sleep 8; true"}
 		t.Run(name+"/deadline", func(t *testing.T) {
-			d := newReadyDriver(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+			d := newDriver(t)
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
+			var out bytes.Buffer
 			started := time.Now()
-			res, err := d.Exec(ctx, id, ExecRequest{Argv: outliving, Stdout: &bytes.Buffer{}})
+			res, err := d.Exec(ctx, id, ExecRequest{Argv: outliving, Stdout: &out})
 			require.ErrorIs(t, err, ErrExecTimeout)
+			require.Equal(t, "started\n", out.String())
 			require.Equal(t, -1, res.ExitCode)
 			require.Less(t, time.Since(started), 6*time.Second)
 		})
 		t.Run(name+"/success with a child that holds the output", func(t *testing.T) {
 			for _, sink := range []event.Sink{nil, &event.CollectorSink{}} {
-				d := newReadyDriver(t)
+				d := newDriver(t)
 				// With events, the child holds only stderr: their reader waits for the end of stdout.
 				script := "/bin/sleep 8 & echo done"
 				if sink != nil {
@@ -138,19 +134,52 @@ func TestDriverContract(t *testing.T) {
 			require.Len(t, sink.Events, 1)
 		})
 		t.Run(name+"/cancellation", func(t *testing.T) {
-			d := newReadyDriver(t)
+			d := newDriver(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			time.AfterFunc(300*time.Millisecond, cancel)
-			_, err := d.Exec(ctx, id, ExecRequest{Argv: outliving, Stdout: &bytes.Buffer{}})
+			time.AfterFunc(time.Second, cancel)
+			var out bytes.Buffer
+			_, err := d.Exec(ctx, id, ExecRequest{Argv: outliving, Stdout: &out})
 			require.ErrorIs(t, err, context.Canceled)
+			require.Equal(t, "started\n", out.String())
 			require.NotErrorIs(t, err, ErrExecTimeout)
 		})
 		t.Run(name+"/empty argv", func(t *testing.T) {
-			_, err := newDriver(t).Exec(context.Background(), id, ExecRequest{})
+			d := newDriver(t)
+			_, err := d.Exec(context.Background(), id, ExecRequest{})
 			require.ErrorContains(t, err, "empty argv")
+			require.ErrorContains(t, d.InteractiveExec(context.Background(), id, InteractiveExecRequest{}), "empty argv")
 		})
 	}
+}
+
+// The check of the guest that comes before a command on Lima ends in the same way as
+// the command would, and the command does not run.
+func TestLimaExecStoppedDuringTheGuestCheck(t *testing.T) {
+	const script = `#!/bin/sh
+printf '%s\n' "$2" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$2" != --workdir=/ ] || exec /bin/sleep 8
+`
+	request := ExecRequest{Argv: []string{"true"}}
+	t.Run("deadline", func(t *testing.T) {
+		logPath := installFakeLimactl(t, script)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		res, err := NewLimaDriver(t.TempDir()).Exec(ctx, "taxiway-demo", request)
+		require.ErrorIs(t, err, ErrExecTimeout)
+		require.Equal(t, -1, res.ExitCode)
+		require.Equal(t, []string{"--workdir=/"}, readCommandLog(t, logPath))
+	})
+	t.Run("cancellation", func(t *testing.T) {
+		logPath := installFakeLimactl(t, script)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		time.AfterFunc(time.Second, cancel)
+		_, err := NewLimaDriver(t.TempDir()).Exec(ctx, "taxiway-demo", request)
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotErrorIs(t, err, ErrExecTimeout)
+		require.Equal(t, []string{"--workdir=/"}, readCommandLog(t, logPath))
+	})
 }
 
 // A creation that fails leaves its date, so that the lab can be listed and removed.
@@ -213,40 +242,24 @@ func TestMockExecOnAnUnreachableLabFailsLikeDocker(t *testing.T) {
 	require.Contains(t, run(), "container taxiway-demo is not running")
 }
 
-// A copy into such a lab fails, as with the Docker driver.
-func TestMockCopyToAnUnreachableLabFails(t *testing.T) {
+// What gives an error with the Docker driver gives one here too.
+func TestMockFailsOnAnUnreachableLab(t *testing.T) {
 	ctx := context.Background()
-	m := newMock(t)
-	require.ErrorContains(t, m.Copy(ctx, "taxiway-demo", "/tmp/a", "/tmp/b"), "No such container: taxiway-demo")
-	require.NoError(t, m.Create(ctx, "taxiway-demo", CreateOptions{}))
-	require.NoError(t, m.Copy(ctx, "taxiway-demo", "/tmp/a", "/tmp/b"))
-	require.NoError(t, m.Stop(ctx, "taxiway-demo"))
-	require.ErrorContains(t, m.Copy(ctx, "taxiway-demo", "/tmp/a", "/tmp/b"), "container taxiway-demo is not running")
-}
-
-func TestLimaPreparesTheGuestOncePerProcess(t *testing.T) {
-	ctx := context.Background()
-	notReady := filepath.Join(t.TempDir(), "not-ready")
-	require.NoError(t, os.WriteFile(notReady, nil, 0o644))
-	t.Setenv("TAXIWAY_TEST_NOT_READY", notReady)
-	logPath := installFakeLimactl(t, `#!/bin/sh
-[ "$2" = --workdir=/ ] || exit 0
-printf 'prepare\n' >> "$TAXIWAY_FAKE_LIMACTL_LOG"
-[ ! -e "$TAXIWAY_TEST_NOT_READY" ] || { printf 'guest still boots\n' >&2; exit 1; }
-`)
-	d := NewLimaDriver(t.TempDir())
-	run := func() error {
-		_, err := d.Exec(ctx, "taxiway-demo", ExecRequest{Argv: []string{"true"}})
-		return err
+	const id = "taxiway-demo"
+	for name, call := range map[string]func(*MockDriver) error{
+		"Copy":      func(m *MockDriver) error { return m.Copy(ctx, id, "/tmp/a", "/tmp/b") },
+		"ShellExec": func(m *MockDriver) error { return m.ShellExec(ctx, id, "", "true") },
+		"InteractiveExec": func(m *MockDriver) error {
+			return m.InteractiveExec(ctx, id, InteractiveExecRequest{Argv: []string{"true"}})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m := newMock(t)
+			require.ErrorContains(t, call(m), "No such container: taxiway-demo")
+			require.NoError(t, m.Create(ctx, id, CreateOptions{}))
+			require.NoError(t, call(m))
+			require.NoError(t, m.Stop(ctx, id))
+			require.ErrorContains(t, call(m), "container taxiway-demo is not running")
+		})
 	}
-	require.ErrorContains(t, run(), "guest still boots")
-	require.NoError(t, os.Remove(notReady))
-	require.NoError(t, run())
-	require.NoError(t, run())
-	require.NoError(t, d.ShellExec(ctx, "taxiway-demo", "", "true"))
-	require.Len(t, readCommandLog(t, logPath), 2, "a failure is tried again, a success is kept")
-
-	require.NoError(t, d.Stop(ctx, "taxiway-demo"))
-	require.NoError(t, run())
-	require.Len(t, readCommandLog(t, logPath), 3, "a stopped guest is prepared again")
 }

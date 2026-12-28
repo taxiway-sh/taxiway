@@ -213,10 +213,8 @@ func (m *MockDriver) List(_ context.Context) ([]Status, error) {
 }
 
 func (m *MockDriver) Shell(ctx context.Context, id, workdir string) error {
-	if reason, err := m.unreachable(ctx, id); err != nil {
+	if err := m.reach(ctx, id); err != nil {
 		return err
-	} else if reason != "" {
-		return errors.New(reason)
 	}
 	cmd := exec.Command("bash", "-l")
 	cmd.Dir = workdir
@@ -227,17 +225,23 @@ func (m *MockDriver) Shell(ctx context.Context, id, workdir string) error {
 	return cmd.Run()
 }
 
-// ShellExec records the call and is a no-op in tests (no real TTY to attach).
-func (m *MockDriver) ShellExec(_ context.Context, id, workdir, shellCmd string) error {
+// ShellExec records the call and opens nothing in tests (no real TTY to attach). It
+// fails when the lab is missing or stopped.
+func (m *MockDriver) ShellExec(ctx context.Context, id, workdir, shellCmd string) error {
 	m.ShellExecLog = append(m.ShellExecLog, ShellExecCall{
 		ID:      id,
 		Workdir: workdir,
 		Cmd:     shellCmd,
 	})
-	return nil
+	return m.reach(ctx, id)
 }
 
-func (m *MockDriver) InteractiveExec(_ context.Context, id string, req InteractiveExecRequest) error {
+// InteractiveExec records the call and runs nothing. It fails when the lab is missing
+// or stopped.
+func (m *MockDriver) InteractiveExec(ctx context.Context, id string, req InteractiveExecRequest) error {
+	if len(req.Argv) == 0 {
+		return fmt.Errorf("mock: InteractiveExec called with empty argv")
+	}
 	env := make(map[string]string, len(req.Env))
 	for k, v := range req.Env {
 		env[k] = v
@@ -248,22 +252,16 @@ func (m *MockDriver) InteractiveExec(_ context.Context, id string, req Interacti
 		Argv:    append([]string(nil), req.Argv...),
 		Env:     env,
 	})
-	name := "interactive"
-	if len(req.Argv) > 0 {
-		name = "interactive:" + filepath.Base(req.Argv[len(req.Argv)-1])
-	}
-	m.CallLog = append(m.CallLog, name)
-	return nil
+	m.CallLog = append(m.CallLog, "interactive:"+filepath.Base(req.Argv[len(req.Argv)-1]))
+	return m.reach(ctx, id)
 }
 
 // Copy records the copy operation in the CopyLog. As with the Docker driver, it
 // fails when the lab is missing or stopped.
 func (m *MockDriver) Copy(ctx context.Context, id, srcHost, dstlab string) error {
 	m.CopyLog = append(m.CopyLog, MockCopyCall{ID: id, Src: srcHost, Dst: dstlab})
-	if reason, err := m.unreachable(ctx, id); err != nil {
+	if err := m.reach(ctx, id); err != nil {
 		return err
-	} else if reason != "" {
-		return errors.New(reason)
 	}
 	if m.CopyResponder != nil {
 		return m.CopyResponder(id, srcHost, dstlab)
@@ -300,6 +298,15 @@ func (m *MockDriver) unreachable(ctx context.Context, id string) (string, error)
 		return "", err
 	}
 	return "Error response from daemon: container " + id + " is not running", nil
+}
+
+// reach returns an error for a lab that is missing or stopped.
+func (m *MockDriver) reach(ctx context.Context, id string) error {
+	reason, err := m.unreachable(ctx, id)
+	if err == nil && reason != "" {
+		err = errors.New(reason)
+	}
+	return err
 }
 
 func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {

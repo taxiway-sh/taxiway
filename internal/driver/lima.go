@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"text/template"
 	"time"
 
@@ -22,7 +21,6 @@ import (
 // LimaDriver wraps limactl for production use.
 type LimaDriver struct {
 	stateDir string
-	prepared sync.Map // IDs of the guests that this process has found booted and prepared
 }
 
 func NewLimaDriver(stateDir string) *LimaDriver { return &LimaDriver{stateDir: stateDir} }
@@ -132,7 +130,6 @@ func (l *LimaDriver) Start(ctx context.Context, id string) error {
 // and existing VMs. Bound the process as well as Lima's own readiness wait so
 // downloads and a stuck limactl cannot wait indefinitely.
 func (l *LimaDriver) startInstance(ctx context.Context, id string, args ...string) error {
-	l.prepared.Delete(id)
 	timeout := 15 * time.Minute
 	if value := os.Getenv("TAXIWAY_LIMA_START_TIMEOUT"); value != "" {
 		parsed, err := time.ParseDuration(value)
@@ -173,7 +170,6 @@ func (l *LimaDriver) waitForGuest(ctx context.Context, id string, timeout time.D
 	for {
 		err := l.prepareInternalDirs(ctx, id)
 		if err == nil {
-			l.prepared.Store(id, true)
 			return nil
 		}
 		if ctx.Err() == nil {
@@ -284,7 +280,6 @@ func (o *limaStartupOutput) Write(p []byte) (int, error) {
 }
 
 func (l *LimaDriver) Stop(ctx context.Context, id string) error {
-	l.prepared.Delete(id)
 	return limaOperation(ctx, "stop", id)
 }
 
@@ -381,7 +376,7 @@ func limaShellArgs(id, workdir string, argv ...string) []string {
 
 // Shell opens an interactive shell in the lab at /lab (the lab repo root).
 func (l *LimaDriver) Shell(ctx context.Context, id, workdir string) error {
-	if err := l.ensurePrepared(ctx, id); err != nil {
+	if err := l.prepareInternalDirs(ctx, id); err != nil {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, "limactl", limaShellArgs(id, workdir)...)
@@ -395,7 +390,7 @@ func (l *LimaDriver) Shell(ctx context.Context, id, workdir string) error {
 // the default shell. cmd is passed via limactl's "--" separator so the
 // process replaces the shell (useful for e.g. "tmux attach-session -t <name>").
 func (l *LimaDriver) ShellExec(ctx context.Context, id, workdir, shellCmd string) error {
-	if err := l.ensurePrepared(ctx, id); err != nil {
+	if err := l.prepareInternalDirs(ctx, id); err != nil {
 		return err
 	}
 	cmd := exec.CommandContext(ctx, "limactl", limaShellArgs(id, workdir, "sh", "-c", shellCmd)...)
@@ -409,7 +404,7 @@ func (l *LimaDriver) InteractiveExec(ctx context.Context, id string, req Interac
 	if len(req.Argv) == 0 {
 		return fmt.Errorf("lima: InteractiveExec called with empty argv")
 	}
-	if err := l.ensurePrepared(ctx, id); err != nil {
+	if err := l.prepareInternalDirs(ctx, id); err != nil {
 		return err
 	}
 	//nolint:gosec
@@ -431,7 +426,7 @@ func (l *LimaDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 	argv := req.Argv
 	if req.ReadOnly {
 		argv = append([]string{"sh", "-c", `test -s /run/lima-boot-done || exit 1; exec "$@"`, "sh"}, argv...)
-	} else if err := l.ensurePrepared(ctx, id); err != nil {
+	} else if err := l.prepareInternalDirs(ctx, id); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			err = fmt.Errorf("%w: %w", ErrExecTimeout, err)
 		}
@@ -484,19 +479,6 @@ func (l *LimaDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 
 	runErr := cmd.Run()
 	return execResult(ctx, "limactl shell", runErr, time.Since(start))
-}
-
-// ensurePrepared checks and prepares the guest before the first command that this
-// process runs in it, which covers a VM started without Taxiway.
-func (l *LimaDriver) ensurePrepared(ctx context.Context, id string) error {
-	if _, done := l.prepared.Load(id); done {
-		return nil
-	}
-	if err := l.prepareInternalDirs(ctx, id); err != nil {
-		return err
-	}
-	l.prepared.Store(id, true)
-	return nil
 }
 
 // prepareInternalDirs fails while the guest boots: Lima's own readiness check

@@ -444,12 +444,7 @@ func maxLen(header string, value func(statusRow) string, rows []statusRow) int {
 	return max
 }
 
-// labDriverKey names a driver that is not the selected one.
-type labDriverKey struct{ name, stateDir string }
-
 // driverForRef returns the driver that owns the lab: the one recorded in ref.json.
-// It is the same for the length of the command, because a Lima driver remembers the
-// guests that it has prepared.
 func driverForRef(state *RootState, ref config.LabRef) (driver.Driver, error) {
 	if ref.Driver == "" {
 		return nil, fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
@@ -458,17 +453,9 @@ func driverForRef(state *RootState, ref config.LabRef) (driver.Driver, error) {
 		return state.Driver, nil
 	}
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	key := labDriverKey{ref.Driver, stateDir}
-	d, ok := state.labDrivers[key]
-	if !ok {
-		var err error
-		if d, err = newDriverByName(ref.Driver, stateDir); err != nil {
-			return nil, err
-		}
-		if state.labDrivers == nil {
-			state.labDrivers = map[labDriverKey]driver.Driver{}
-		}
-		state.labDrivers[key] = d
+	d, err := newDriverByName(ref.Driver, stateDir)
+	if err != nil {
+		return nil, err
 	}
 	if state.Flags.DryRun {
 		d = driver.NewDryRun(d)
