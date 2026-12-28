@@ -298,11 +298,11 @@ func applySettingsSelection(ctx context.Context, state *RootState, id string, re
 	if err != nil {
 		return false, err
 	}
-	if err := checkSettings(state.RepoDir, ref.Orch, sel); err != nil {
-		return false, err
-	}
 	next, err := mergeSettings(ref.Settings, sel)
 	if err != nil {
+		return false, err
+	}
+	if err := checkSettings(state.RepoDir, ref.Orch, sel); err != nil {
 		return false, err
 	}
 	versionChanged := agentVersionChanged(ref.Settings, next)

@@ -125,6 +125,34 @@ func TestNewSettingsAreChecked(t *testing.T) {
 	}
 }
 
+func TestNewSettingWithoutAManifestIsReported(t *testing.T) {
+	_, state, _, _, _ := buildUpTestRoot(t)
+	ref := config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock"}
+
+	var err error
+	shown := stderrOf(t, func() {
+		_, err = applySettingsFromFlags(testCtx(t), state, idName("demo"), &ref, []string{"modle=x"}, nil)
+	})
+
+	require.NoError(t, err)
+	require.Equal(t, "Warning: gastown does not declare the setting \"modle\". Supported settings: none.\n"+
+		"  To remove it from the lab, use: --clear-set modle\n", shown)
+}
+
+// The refused key is not saved, so there is nothing to remove from the lab.
+func TestRefusedSettingGetsNoWarning(t *testing.T) {
+	_, state, _, _, _ := buildUpTestRoot(t)
+	ref := config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock", Settings: map[string]string{"foo_bar": "x"}}
+
+	var err error
+	shown := stderrOf(t, func() {
+		_, err = applySettingsFromFlags(testCtx(t), state, idName("demo"), &ref, []string{"foo-bar=y"}, nil)
+	})
+
+	require.ErrorContains(t, err, "add --clear-set foo_bar")
+	require.Empty(t, shown)
+}
+
 func TestWrongAuthModeIsRefusedBeforeItIsSaved(t *testing.T) {
 	for _, args := range [][]string{{"up", "demo"}, {"run", "demo"}, {"auth", "demo"}, {"auth", "demo", "claude-code"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
@@ -151,6 +179,7 @@ func TestWrongAuthModeIsRefusedBeforeItIsSaved(t *testing.T) {
 // The auth phase does not run, so the command does its work and only warns.
 func TestWrongAuthModeIsOnlyAWarningWithoutTheAuthPhase(t *testing.T) {
 	for _, args := range [][]string{
+		{"prepare", "demo", "--type", "gastown"},
 		{"up", "demo", "--prepare-only"},
 		{"up", "demo", "--from", "start"},
 		{"up", "demo", "--skip-auth-check"},
