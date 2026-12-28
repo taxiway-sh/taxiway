@@ -191,7 +191,7 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 	})
 
 	runE2EStep(t, fmt.Sprintf("taxiway:prepare[--type=%s]", orch), func(t *testing.T) {
-		out := runE2ECommand(t, root, tb, "prepare", lab, "--type", orch, "--set", "auth_mode=api-key", "--set", e2eHarnessPin(orch))
+		runE2ECommand(t, root, tb, "prepare", lab, "--type", orch, "--set", "auth_mode=api-key", "--set", e2eHarnessPin(orch))
 		configureE2EFixtureWorkspace(t, state, id)
 		runE2EAssert(t, "assert:phase-verified", func(t *testing.T) {
 			assertE2EPhase(t, stateDir, id, phases.PhaseVerify)
@@ -200,7 +200,7 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 			assertE2ENodeToolchain(t, state, id)
 		})
 		runE2EAssert(t, "assert:asciinema-version", func(t *testing.T) {
-			assertE2EAsciinemaVersion(t, state, id, out)
+			assertE2EAsciinemaVersion(t, state, id)
 		})
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "degraded", "verified")
@@ -423,7 +423,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 
 	runE2EScriptDryRunStep(t, "taxiway:bootstrap[--dry-run]", root, tb, state, stateDir, id, false, dryRunLabels.Bootstrap, "bootstrap", lab)
 	runE2EStep(t, "taxiway:bootstrap", func(t *testing.T) {
-		out := runE2ECommand(t, root, tb, "bootstrap", lab)
+		runE2ECommand(t, root, tb, "bootstrap", lab)
 		runE2EAssert(t, "assert:phase-bootstrapped", func(t *testing.T) {
 			assertE2EPhase(t, stateDir, id, phases.PhaseBootstrap)
 		})
@@ -431,7 +431,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			assertE2ENodeToolchain(t, state, id)
 		})
 		runE2EAssert(t, "assert:asciinema-version", func(t *testing.T) {
-			assertE2EAsciinemaVersion(t, state, id, out)
+			assertE2EAsciinemaVersion(t, state, id)
 		})
 	})
 
@@ -1065,7 +1065,7 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 		for _, setting := range expectations.upSettings {
 			args = append(args, "--set", setting)
 		}
-		out := runE2ECommand(t, root, tb, args...)
+		runE2ECommand(t, root, tb, args...)
 		runE2EAssert(t, "assert:phase-started", func(t *testing.T) {
 			assertE2EPhase(t, stateDir, id, phases.PhaseStart)
 		})
@@ -1079,7 +1079,7 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 			assertE2ENodeToolchain(t, state, id)
 		})
 		runE2EAssert(t, "assert:asciinema-version", func(t *testing.T) {
-			assertE2EAsciinemaVersion(t, state, id, out)
+			assertE2EAsciinemaVersion(t, state, id)
 		})
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "running", "started")
@@ -3854,22 +3854,16 @@ func configureE2ELiteLLMModelCatalog(t *testing.T, state *RootState, fakeUpstrea
 
 // assertE2EAsciinemaVersion accepts no fallback: another version also records, and
 // would hide that the pinned one was not installed.
-func assertE2EAsciinemaVersion(t *testing.T, state *RootState, id, bootstrapOutput string) {
+func assertE2EAsciinemaVersion(t *testing.T, state *RootState, id string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	var warnings []string
-	for line := range strings.Lines(bootstrapOutput) {
-		if strings.Contains(line, "WARN:") && strings.Contains(line, "asciinema") {
-			warnings = append(warnings, strings.TrimSpace(line))
-		}
-	}
 	var stdout bytes.Buffer
 	result, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"asciinema", "--version"}, Stdout: &stdout})
 	require.NoError(t, err)
 	require.Zero(t, result.ExitCode)
 	require.Equal(t, "asciinema 3.2.1", strings.TrimSpace(stdout.String()),
-		"the lab does not have the pinned asciinema. If its download failed, the cause is outside this code. Bootstrap warned:\n%s", strings.Join(warnings, "\n"))
+		"the lab does not have the pinned asciinema. If its download failed, the cause is outside this code: see the asciinema warnings in the bootstrap output above.")
 }
 
 func assertE2ENodeToolchain(t *testing.T, state *RootState, id string) {

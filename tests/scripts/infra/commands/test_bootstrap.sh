@@ -15,6 +15,7 @@ dispatch = r'''
 import json, os, pathlib, sys
 root = pathlib.Path(os.environ['BOOTSTRAP_FIXTURE'])
 state = json.loads((root / 'state.json').read_text())
+release = {'arm64': 'aarch64'}.get(state.get('machine'), state.get('machine', 'x86_64'))
 name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 with (root / 'calls').open('a') as log:
@@ -32,7 +33,7 @@ if name == 'sudo':
         sys.exit(0 if state.get('repo', True) else 1)
     elif args[0] == 'install':
         assert args[1:3] == ['-m', '0755'] and args[4] == '/usr/local/bin/asciinema', args
-        assert 'release for ' + state.get('machine', 'x86_64') + '\n' in pathlib.Path(args[3]).read_text()
+        assert 'release for ' + release + '\n' in pathlib.Path(args[3]).read_text()
         (root / 'install-asciinema').touch()
         state['asciinema'] = state.get('installed_asciinema', '3.2.1')
         (root / 'state.json').write_text(json.dumps(state))
@@ -63,16 +64,19 @@ elif name == 'uname':
     print(state.get('machine', 'x86_64'))
 elif name == 'curl' and '-o' in args:
     if state.get('asciinema_download_failure'): sys.exit(22)
-    machine = state.get('machine', 'x86_64')
+    machine = release
     assert ('https://github.com/asciinema/asciinema/releases/download/v3.2.1/asciinema-'
             + machine + '-unknown-linux-gnu') in args, args
+    assert '--speed-limit' in args and '--speed-time' in args, args
     pathlib.Path(args[-1]).write_text('#!/bin/sh\n# release for ' + machine + '\nexit ' + ('1' if state.get('asciinema_does_not_run') else '0') + '\n')
 elif name == 'sha256sum':
     # The fixture's file cannot have the real digest: check that the pinned one is asked for.
     digest = {'x86_64': '1b405bbda565b33c3c4718de67fedc3535580603c0694b1ff3fb04f363430a20',
-              'aarch64': 'b516a6d896844c0ffbc96e0a55afe4cbcc79216abde0fc64fdda4e39bee421ea'}[state.get('machine', 'x86_64')]
+              'aarch64': 'b516a6d896844c0ffbc96e0a55afe4cbcc79216abde0fc64fdda4e39bee421ea'}[release]
     wanted, file = sys.stdin.read().split()
-    assert wanted == digest and pathlib.Path(file).exists() and '--check' in args
+    assert wanted == digest and '--check' in args
+    if file == '/usr/local/bin/asciinema': sys.exit(0 if state.get('asciinema_in_place') else 1)
+    assert pathlib.Path(file).exists()
     sys.exit(1 if state.get('asciinema_wrong_digest') else 0)
 elif name == 'asciinema':
     if name == state.get('broken_tool'): sys.exit(1)
@@ -161,6 +165,7 @@ asciinema_cases = [
     ('asciinema-older', {'asciinema': '2.4.0'}, True, True, 'Installing asciinema 3.2.1'),
     ('asciinema-current', {'asciinema': '3.2.1'}, True, False, 'asciinema already installed'),
     ('asciinema-aarch64', {'machine': 'aarch64'}, True, True, 'Installing asciinema 3.2.1'),
+    ('asciinema-arm64', {'machine': 'arm64'}, True, True, 'Installing asciinema 3.2.1'),
     ('asciinema-download-fails', {'asciinema_download_failure': True}, True, False, 'could not download asciinema 3.2.1', 'installed asciinema 2.4.0 from the distribution'),
     ('asciinema-download-and-package-fail', {'asciinema_download_failure': True, 'asciinema_package_failure': True}, False, False, 'Recordings need asciinema'),
     ('asciinema-download-fails-older', {'asciinema': '2.4.0', 'asciinema_download_failure': True}, True, False, 'keeping asciinema 2.4.0'),
@@ -171,6 +176,7 @@ asciinema_cases = [
     ('asciinema-does-not-run', {'asciinema_does_not_run': True}, True, False, 'asciinema 3.2.1 does not run in this lab', 'installed asciinema 2.4.0 from the distribution'),
     ('asciinema-does-not-run-older', {'asciinema': '2.4.0', 'asciinema_does_not_run': True}, True, False, 'asciinema 3.2.1 does not run in this lab', 'keeping asciinema 2.4.0'),
     ('asciinema-hidden-by-another', {'asciinema': '2.4.0', 'installed_asciinema': '2.4.0'}, True, True, 'but the lab uses ', '/bin/asciinema (asciinema 2.4.0), which comes first in PATH'),
+    ('asciinema-in-place-but-hidden', {'asciinema': '2.4.0', 'asciinema_in_place': True}, True, False, 'but the lab uses ', '/bin/asciinema (asciinema 2.4.0), which comes first in PATH'),
 ]
 for name, state, success, installs, *texts in asciinema_cases:
     with tempfile.TemporaryDirectory(prefix='taxiway-bootstrap-') as directory:

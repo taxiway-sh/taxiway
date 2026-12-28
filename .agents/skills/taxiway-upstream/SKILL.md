@@ -32,6 +32,7 @@ or Taxiway's repository by mistake.
 | Claude Code | `claude-code-version` in each orchestrator manifest that installs it |
 | Codex | `codex-version` in `orchestrators/codex/manifest.yaml` |
 | LiteLLM | the gateway image in `internal/cli/lab_gateway.go`; the same version appears in `internal/cli/lab_env_test.go`, [Gateway](../../../docs/how-to/gateway.md) and the docstrings of `infra/gateway/litellm/callbacks/` (`chatgpt_pricing.py`, `anthropic_protocol.py`, `codex_session_mapper.py`), whose shims are version-specific and rechecked on every bump |
+| asciinema | `ASCIINEMA_VERSION` and its two digests (`asciinema_digest`) in `infra/commands/bootstrap.sh`; the same version appears in the tests of `tests/scripts/` and `internal/cli/` and [Recordings](../../../docs/how-to/recordings.md) |
 | Langfuse | the images in `infra/observability/langfuse.compose.yml` |
 | Model catalog | `infra/gateway/litellm/models.yaml` ([review](references/model-catalog.md)) |
 

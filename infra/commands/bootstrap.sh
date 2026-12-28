@@ -39,23 +39,39 @@ asciinema_version() {
   asciinema --version 2>/dev/null | awk 'NR == 1 { print $2 }' || true
 }
 
+asciinema_digest() {
+  case "$(uname -m)" in
+    x86_64) echo 1b405bbda565b33c3c4718de67fedc3535580603c0694b1ff3fb04f363430a20 ;;
+    aarch64|arm64) echo b516a6d896844c0ffbc96e0a55afe4cbcc79216abde0fc64fdda4e39bee421ea ;;
+    *) return 1 ;;
+  esac
+}
+
+# is_pinned_asciinema <file>
+is_pinned_asciinema() {
+  local digest
+  digest="$(asciinema_digest)" && printf '%s  %s\n' "$digest" "$1" | sha256sum --check --status 2>/dev/null
+}
+
 # download_asciinema <file> says why and returns 1 when the pinned release cannot
 # be used here.
 download_asciinema() {
-  local file="$1" arch digest
+  local file="$1" arch
   arch="$(uname -m)"
-  case "$arch" in
-    x86_64) digest=1b405bbda565b33c3c4718de67fedc3535580603c0694b1ff3fb04f363430a20 ;;
-    aarch64|arm64) arch=aarch64 digest=b516a6d896844c0ffbc96e0a55afe4cbcc79216abde0fc64fdda4e39bee421ea ;;
-    *) log "WARN: no asciinema $ASCIINEMA_VERSION release for $arch."; return 1 ;;
-  esac
+  if ! asciinema_digest >/dev/null; then
+    log "WARN: no asciinema $ASCIINEMA_VERSION release for $arch."
+    return 1
+  fi
+  [[ "$arch" != arm64 ]] || arch=aarch64
+  # A stalled transfer is a failed one: below 1 kB/s for 30 seconds, curl tries again.
   if ! curl --fail --silent --show-error --location \
       --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 \
+      --speed-limit 1000 --speed-time 30 \
       "https://github.com/asciinema/asciinema/releases/download/v${ASCIINEMA_VERSION}/asciinema-${arch}-unknown-linux-gnu" -o "$file"; then
     log "WARN: could not download asciinema $ASCIINEMA_VERSION."
     return 1
   fi
-  if ! printf '%s  %s\n' "$digest" "$file" | sha256sum --check --status; then
+  if ! is_pinned_asciinema "$file"; then
     log "WARN: the downloaded asciinema $ASCIINEMA_VERSION does not match its pinned digest; nothing from it was installed."
     return 1
   fi
@@ -66,14 +82,22 @@ download_asciinema() {
   fi
 }
 
+warn_hidden_asciinema() {
+  log "WARN: asciinema $ASCIINEMA_VERSION is in /usr/local/bin, but the lab uses $(command -v asciinema) ($(asciinema --version 2>&1 | head -n1)), which comes first in PATH; recordings use that one."
+}
+
 install_asciinema() {
-  asciinema_tmp="$(mktemp -d)"
+  if is_pinned_asciinema /usr/local/bin/asciinema && asciinema --version >/dev/null 2>&1; then
+    warn_hidden_asciinema
+    return
+  fi
+  asciinema_tmp="$(mktemp -d "${TMPDIR:-/tmp}/asciinema.XXXXXX")"
   trap 'rm -rf "$asciinema_tmp"' EXIT
   if download_asciinema "$asciinema_tmp/asciinema"; then
     sudo install -m 0755 "$asciinema_tmp/asciinema" /usr/local/bin/asciinema || exit 1
     hash -r
     if [[ "$(asciinema_version)" != "$ASCIINEMA_VERSION" ]]; then
-      log "WARN: asciinema $ASCIINEMA_VERSION is in /usr/local/bin, but the lab uses $(command -v asciinema) ($(asciinema --version 2>&1 | head -n1)), which comes first in PATH; recordings use that one."
+      warn_hidden_asciinema
     fi
   elif asciinema --version >/dev/null 2>&1; then
     log "WARN: keeping $(asciinema --version), which still records; the next bootstrap tries asciinema $ASCIINEMA_VERSION again."
