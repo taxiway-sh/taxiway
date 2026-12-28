@@ -291,9 +291,8 @@ func TestObserveEnsureLiteLLMConfig_GeneratesFromModelCatalog(t *testing.T) {
 	))
 
 	stateDir := t.TempDir()
-	written, err := ensureLiteLLMConfig(&RootState{RepoDir: repoDir}, stateDir, true, true, nil)
+	err := ensureLiteLLMConfig(&RootState{RepoDir: repoDir}, stateDir, true, true, nil)
 	require.NoError(t, err)
-	assert.True(t, written)
 
 	data, err := os.ReadFile(filepath.Join(stateDir, "litellm_config.yaml"))
 	require.NoError(t, err)
@@ -329,9 +328,8 @@ func TestObserveEnsureLiteLLMConfig_FiltersCodexModelsWhenAuthMissing(t *testing
 
 	stateDir := t.TempDir()
 	configPath := filepath.Join(stateDir, "litellm_config.yaml")
-	written, err := ensureLiteLLMConfig(&RootState{RepoDir: repoDir}, stateDir, false, false, nil)
+	err := ensureLiteLLMConfig(&RootState{RepoDir: repoDir}, stateDir, false, false, nil)
 	require.NoError(t, err)
-	assert.True(t, written)
 
 	data, err := os.ReadFile(configPath)
 	require.NoError(t, err)
@@ -365,9 +363,8 @@ func TestObserveEnsureLiteLLMConfig_FiltersSelectedModels(t *testing.T) {
 	))
 
 	stateDir := t.TempDir()
-	written, err := ensureLiteLLMConfig(&RootState{RepoDir: repoDir}, stateDir, true, true, []string{"gpt-5.4"})
+	err := ensureLiteLLMConfig(&RootState{RepoDir: repoDir}, stateDir, true, true, []string{"gpt-5.4"})
 	require.NoError(t, err)
-	assert.True(t, written)
 
 	data, err := os.ReadFile(filepath.Join(stateDir, "litellm_config.yaml"))
 	require.NoError(t, err)
@@ -393,9 +390,8 @@ func TestObserveEnsureLiteLLMConfig_RendersSelectedCodexModelWithoutAuth(t *test
 	))
 
 	stateDir := t.TempDir()
-	written, err := ensureLiteLLMConfig(&RootState{RepoDir: repoDir}, stateDir, false, false, []string{"gpt-5.5"})
+	err := ensureLiteLLMConfig(&RootState{RepoDir: repoDir}, stateDir, false, false, []string{"gpt-5.5"})
 	require.NoError(t, err)
-	assert.True(t, written)
 
 	data, err := os.ReadFile(filepath.Join(stateDir, "litellm_config.yaml"))
 	require.NoError(t, err)
@@ -421,9 +417,8 @@ func TestObserveEnsureLiteLLMConfig_RendersModelAPIBase(t *testing.T) {
 	))
 
 	stateDir := t.TempDir()
-	written, err := ensureLiteLLMConfig(&RootState{RepoDir: repoDir}, stateDir, true, false, []string{"e2e-smoke"})
+	err := ensureLiteLLMConfig(&RootState{RepoDir: repoDir}, stateDir, true, false, []string{"e2e-smoke"})
 	require.NoError(t, err)
-	require.True(t, written)
 
 	data, err := os.ReadFile(filepath.Join(stateDir, "litellm_config.yaml"))
 	require.NoError(t, err)
@@ -729,7 +724,7 @@ func TestObserveEnsureLiteLLMConfig_RejectsUnknownSelectedModel(t *testing.T) {
 	))
 
 	stateDir := t.TempDir()
-	_, err := ensureLiteLLMConfig(&RootState{RepoDir: repoDir}, stateDir, true, true, []string{"opus"})
+	err := ensureLiteLLMConfig(&RootState{RepoDir: repoDir}, stateDir, true, true, []string{"opus"})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `unknown LiteLLM model "opus"`)
@@ -1709,9 +1704,8 @@ func TestEnsureLiteLLMConfigFile_OverwritesGeneratedLabConfig(t *testing.T) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(stateConfigPath), 0755))
 	require.NoError(t, os.WriteFile(stateConfigPath, []byte("custom: true\n"), 0600))
 
-	created, err := ensureLiteLLMConfig(state, labGatewayDir(stateDir, ref), true, false, []string{"claude-opus-4-8"})
+	err := ensureLiteLLMConfig(state, labGatewayDir(stateDir, ref), true, false, []string{"claude-opus-4-8"})
 	require.NoError(t, err)
-	assert.True(t, created)
 
 	data, err := os.ReadFile(stateConfigPath)
 	require.NoError(t, err)

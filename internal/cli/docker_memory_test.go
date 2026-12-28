@@ -58,7 +58,9 @@ func TestLabGatewayWarnsOnceAboutLowDockerMemory(t *testing.T) {
 		langfuse error
 		want     string
 	}{
-		{"gateway of a restarted lab", ensureLabLiteLLMSidecar, nil, "start lab LiteLLM sidecar"},
+		{"gateway of a restarted lab", func(ctx context.Context, state *RootState, ref config.LabRef) error {
+			return ensureLabLiteLLMSidecar(ctx, state, ref, false)
+		}, nil, "start lab LiteLLM sidecar"},
 		{"Langfuse does not answer", reconcileGateway, errors.New("fixture: Langfuse is not ready"), "fixture: Langfuse is not ready"},
 		{"Langfuse answers", reconcileGateway, nil, "start lab LiteLLM sidecar"},
 	} {
@@ -68,6 +70,7 @@ func TestLabGatewayWarnsOnceAboutLowDockerMemory(t *testing.T) {
 case "$1" in
 info) echo 1073741824 ;;
 inspect) echo running ;;
+ps) ;;
 *) exit 17 ;;
 esac
 `)

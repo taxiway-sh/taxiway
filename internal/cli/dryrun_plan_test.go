@@ -208,7 +208,7 @@ func TestDryRunSidecarReconciliationDoesNotPrepareRuntime(t *testing.T) {
 		Flags:   GlobalFlags{DryRun: true, StateDir: stateDir},
 		Driver:  driver.NewDryRun(&namedTestDriver{MockDriver: driver.NewMockDriver(stateDir), name: "docker"}),
 	}
-	err := ensureLabLiteLLMSidecar(context.Background(), state, config.LabRef{Lab: "demo", Orch: "codex", Driver: "docker"})
+	err := ensureLabLiteLLMSidecar(context.Background(), state, config.LabRef{Lab: "demo", Orch: "codex", Driver: "docker"}, true)
 	require.NoError(t, err)
 	entries, err := os.ReadDir(stateDir)
 	require.NoError(t, err)
