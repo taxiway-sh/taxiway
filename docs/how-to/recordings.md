@@ -143,8 +143,9 @@ them if you created a lab since the move: that lab uses the new path.
    there. If you select it with `--state-dir` or `TAXIWAY_LAB_STATE_DIR`, use the
    old path again.
 4. If the folder set aside holds casts, copy them to the `recordings` folder of
-   the same lab without replacing a file. Keep the folder set aside: its `git`
-   folders can hold pushes that exist nowhere else.
+   the same lab without replacing a file; on Linux this can need `sudo` too,
+   because the lab's user can own that folder. Keep the folder set aside: its
+   `git` folders can hold pushes that exist nowhere else.
 5. Start each lab with `taxiway up <lab>`.
 
 Do not use `taxiway rm` for this: it deletes the lab with its recordings and work.
