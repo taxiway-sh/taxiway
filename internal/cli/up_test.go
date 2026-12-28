@@ -1083,7 +1083,8 @@ func TestUp_ReconcilesSidecarWhenGatewayCached(t *testing.T) {
 		{[]string{"create", "gastown", "--type", "gastown"}, false},
 		{[]string{"up", "gastown", "--type", "gastown", "--from", "start"}, false},
 		{[]string{"up", "gastown", "--type", "gastown", "--from", "start", "--set", "model=claude-opus-4-8"}, true},
-		{[]string{"up", "gastown", "--type", "gastown", "--set", "model=claude-opus-4-8"}, true},
+		// The flags of the former runs stay set: --from is cleared here.
+		{[]string{"up", "gastown", "--type", "gastown", "--from", "", "--set", "model=claude-opus-4-8"}, true},
 		{[]string{"run", "gastown"}, false},
 		{[]string{"run", "gastown", "--set", "model=claude-opus-4-8"}, true},
 		{[]string{"gateway", "gastown"}, true},

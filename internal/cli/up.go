@@ -672,6 +672,9 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 
 		fmt.Fprintf(opts.out, "  ⏵  %-20s …\n", phase)
 
+		if phase == phases.PhaseStart && opts.skipGateway {
+			warnLabGatewayOutdatedForStart(ctx, os.Stderr, state, ref)
+		}
 		var err error
 		if phase == phases.PhaseAuth {
 			err = runAuth(ctx, state, ref, false)

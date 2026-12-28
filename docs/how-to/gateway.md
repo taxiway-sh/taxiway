@@ -31,8 +31,8 @@ taxiway gateway <lab>
 
 `taxiway up <lab>` and `taxiway run <lab>` also run the `gateway` phase
 automatically. On a lab whose gateway is already set up, `taxiway create <lab>`
-and `taxiway up <lab> --from <phase>`, with a later phase, reconcile it too,
-[without restarting a running gateway](#models-and-lifecycle).
+and `taxiway up <lab> --from <phase>`, with a later phase, reconcile it too. See
+[when a running gateway restarts](#models-and-lifecycle).
 
 Print the lab endpoint and key:
 
@@ -121,24 +121,26 @@ Codex keeps its own client catalog and capability metadata; gateway exposure
 does not replace that catalog or enable an unsupported client model.
 
 LiteLLM reads its configuration only when it starts. When the configuration
-changed, these commands restart a running gateway and say so:
+changed, or when Taxiway cannot tell, these commands restart a running gateway
+and say so, except with `--skip-gateway`:
 
 - `taxiway gateway <lab>`
 - `taxiway up <lab>` and `taxiway run <lab>` with `--set` or `--clear-set`, even
   for a setting unrelated to models
 - `taxiway up <lab>` and `taxiway run <lab>` when they run the `gateway` phase
-  again: with `--force`, after `taxiway reset`, or after that phase failed
+  again: with `--force`, after `taxiway reset`, or when that phase has never
+  completed
 
 **The restart can interrupt model responses in progress in that lab.** The
 gateway accepts no new call until it is back, and a response that needs more
-than about 10 more seconds can be cut. Other labs keep their own gateways. Without a
-change, nothing restarts.
+than about 10 more seconds can be cut. Other labs keep their own gateways. A
+gateway that already has the current configuration is not restarted.
 
 When the `gateway` phase is already done, `taxiway up` and `taxiway run` without
 these options leave a running gateway alone, as `taxiway create` and
 `taxiway start` always do. When its configuration is out of date, they name the
 lab and the command to run. For a gateway created by an earlier Taxiway
-version, it says that it cannot tell; `taxiway gateway <lab>` settles it.
+version, they say that Taxiway cannot tell; `taxiway gateway <lab>` settles it.
 
 Taxiway does not detect a new literal `api_key` in the catalog, nor a change in
 an `api_base` outside its scheme, host and port. After one, run

@@ -156,8 +156,8 @@ func TestRunningGatewayChangesConfigurationOnlyOnRequest(t *testing.T) {
 	require.Equal(t, 1, strings.Count(shown, "\n"))
 	require.Equal(t, 1, starts())
 	require.FileExists(t, filepath.Join(docker, "database"), "a stopped database comes back")
-	require.Equal(t, compose, read(composePath))
-	require.Equal(t, generated, read(configPath))
+	require.True(t, compose == read(composePath), "the Compose file must not change")
+	require.True(t, generated == read(configPath), "the LiteLLM configuration must not change")
 
 	// A command cut between the files and the restart leaves the old gateway running.
 	require.NoError(t, os.WriteFile(filepath.Join(docker, "cut"), nil, 0o600))
@@ -236,6 +236,21 @@ func TestRunningGatewayChangesKeysOnlyOnRequest(t *testing.T) {
 	require.Contains(t, run(true), restarting)
 	require.Equal(t, 4, starts())
 	require.Empty(t, run(false))
+
+	// The same cut while the gateway is stopped; its container is then started by hand.
+	label, err := os.ReadFile(filepath.Join(docker, "label"))
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(docker, "label")))
+	setKeys("fixture-key-d", "fixture-secret-b")
+	require.NoError(t, os.WriteFile(filepath.Join(docker, "cut"), nil, 0o600))
+	require.Error(t, ensureLabLiteLLMSidecar(context.Background(), state, ref, true))
+	require.NoError(t, os.Remove(filepath.Join(docker, "cut")))
+	require.NoError(t, os.WriteFile(filepath.Join(docker, "label"), label, 0o600))
+	require.Contains(t, run(false), outdated)
+	require.Equal(t, 4, starts())
+	require.Contains(t, run(true), restarting)
+	require.Equal(t, 5, starts())
+	require.Empty(t, run(false))
 }
 
 func TestStartReportsAnOutdatedGateway(t *testing.T) {
@@ -282,6 +297,11 @@ func TestStartCommandChecksTheGateway(t *testing.T) {
 	_, _, err := execUpRoot(t, root, stdout, stderr, "start", "gastown", "--set", "model=claude-opus-4-8")
 	require.NoError(t, err)
 	require.Equal(t, []string{"gastown claude-opus-4-8"}, checked, "start checks against the settings it was given")
+
+	checked = nil
+	_, _, err = execUpRoot(t, root, stdout, stderr, "up", "other", "--type", "gastown", "--skip-gateway")
+	require.NoError(t, err)
+	require.Equal(t, []string{"other "}, checked, "agents start on a gateway that this command skips")
 }
 
 func gatewayHashOf(t *testing.T, catalog string) string {

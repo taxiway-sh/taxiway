@@ -181,7 +181,8 @@ func (plan labLiteLLMSidecarPlan) runningState(ctx context.Context) (labGatewayC
 	return labGatewayCurrent, nil
 }
 
-// applyingPath exists while the files may describe a gateway that does not run yet.
+// applyingPath exists while the files may describe a gateway that no container has
+// yet. A stopped container counts too: it can be started again by hand.
 func (plan labLiteLLMSidecarPlan) applyingPath() string {
 	return filepath.Join(filepath.Dir(plan.Files.ComposePath), "applying")
 }

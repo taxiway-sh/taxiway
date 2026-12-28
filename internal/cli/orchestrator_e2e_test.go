@@ -473,39 +473,41 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 
 	// LiteLLM reads its model list only when it starts, and a restart can cut the
 	// responses in progress: only a command that asks for it may restart the gateway.
-	runE2EStep(t, "taxiway:gateway[changed-catalog]", func(t *testing.T) {
-		added := addE2ECatalogModel(t, state, orch, "active")
-		ref := config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()}
-		before := e2eGatewayGeneration(t, state, ref)
+	ref := config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()}
+	var addedModel, gatewayBefore, gatewayApplied string
+	var restoreCatalog func(*testing.T)
+	runE2EStep(t, "fixture:add-active-model-to-catalog", func(t *testing.T) {
+		addedModel, restoreCatalog = addE2ECatalogModel(t, state, orch, "active")
+		gatewayBefore = e2eGatewayGeneration(t, state, ref)
+	})
+	runE2EStep(t, e2eCommandStepAt("changed-catalog", "create"), func(t *testing.T) {
 		shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "create", lab, "--type", orch) })
 		runE2EAssert(t, "assert:running-gateway-left-alone", func(t *testing.T) {
-			require.Contains(t, shown, "still runs with an earlier configuration")
-			require.Equal(t, before, e2eGatewayGeneration(t, state, ref), "create must not restart a running gateway")
-			require.NotContains(t, e2eServedModelNames(t, state, ref), added)
-		})
-		shown = stderrOf(t, func() { runE2ECommand(t, root, tb, "gateway", lab) })
-		applied := e2eGatewayGeneration(t, state, ref)
-		runE2EAssert(t, "assert:changed-models-served", func(t *testing.T) {
-			require.Contains(t, shown, "Restarting the gateway of lab")
-			require.NotEqual(t, before, applied, "gateway must restart a gateway whose configuration changed")
-			require.Contains(t, e2eServedModelNames(t, state, ref), added)
-		})
-		runE2ECommand(t, root, tb, "gateway", lab)
-		runE2EAssert(t, "assert:unchanged-gateway-not-restarted", func(t *testing.T) {
-			require.Equal(t, applied, e2eGatewayGeneration(t, state, ref))
+			assertE2EGatewayLeftAlone(t, state, ref, shown, gatewayBefore, addedModel)
 		})
 	})
+	runE2EStep(t, e2eCommandStepAt("changed-catalog", "gateway"), func(t *testing.T) {
+		shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "gateway", lab) })
+		gatewayApplied = e2eGatewayGeneration(t, state, ref)
+		runE2EAssert(t, "assert:changed-models-served", func(t *testing.T) {
+			require.Contains(t, shown, "Restarting the gateway of lab")
+			require.NotEqual(t, gatewayBefore, gatewayApplied, "gateway must restart a gateway whose configuration changed")
+			require.Contains(t, e2eServedModelNames(t, state, ref), addedModel)
+		})
+	})
+	runE2EStep(t, e2eCommandStepAt("unchanged-catalog", "gateway"), func(t *testing.T) {
+		shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "gateway", lab) })
+		runE2EAssert(t, "assert:unchanged-gateway-not-restarted", func(t *testing.T) {
+			require.NotContains(t, shown, "Restarting the gateway of lab")
+			require.Equal(t, gatewayApplied, e2eGatewayGeneration(t, state, ref))
+		})
+	})
+	runE2EStep(t, "fixture:restore-catalog", func(t *testing.T) { restoreCatalog(t) })
 
 	// Exercise late observability startup with the real gateway created above.
 	// No fixture edits its keys or Compose configuration.
-	ref := config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()}
 	runE2EStep(t, e2eCommandStepAt("after-gateway", "init"), func(t *testing.T) {
-		generation := func() []byte {
-			out, err := exec.Command("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", e2eLabLiteLLMContainer(state, ref)).CombinedOutput()
-			require.NoError(t, err, string(out))
-			return out
-		}
-		before := generation()
+		before := e2eGatewayGeneration(t, state, ref)
 		output := runE2ECommand(t, root, tb, "init")
 		runE2EAssert(t, "assert:untraced-gateway-warning", func(t *testing.T) {
 			require.Contains(t, output, fmt.Sprintf("lab %q gateway is not configured to send Langfuse traces", lab))
@@ -516,7 +518,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 		runE2EAssert(t, "assert:gateway-runtime-preserved", func(t *testing.T) {
 			assertE2EGatewayRuntimeRunning(t, state, lab, orch)
-			require.Equal(t, before, generation(), "init must neither replace nor restart the gateway")
+			require.Equal(t, before, e2eGatewayGeneration(t, state, ref), "init must neither replace nor restart the gateway")
 			values, err := readLabGatewayEnv(stateDir, ref)
 			require.NoError(t, err)
 			require.Empty(t, values[labLangfuseProjectPublicKeyEnv], "startup must not silently reconcile the gateway")
@@ -620,34 +622,47 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	// Shared gateway code: the single-session adapters cover it, and a new start
 	// would disturb the sessions that the other two follow.
 	if expectations.readinessActions == nil {
-		runE2EStep(t, "taxiway:up[running-lab,changed-catalog]", func(t *testing.T) {
-			added := addE2ECatalogModel(t, state, orch, "active")
-			before := e2eGatewayGeneration(t, state, ref)
-			for _, args := range [][]string{{"up", lab, "--type", orch, "--skip-auth-check"}, {"start", lab}} {
-				shown := stderrOf(t, func() { runE2ECommand(t, root, tb, args...) })
-				runE2EAssert(t, "assert:running-gateway-left-alone["+args[0]+"]", func(t *testing.T) {
-					require.Contains(t, shown, "still runs with an earlier configuration")
-					require.Equal(t, before, e2eGatewayGeneration(t, state, ref))
-					require.NotContains(t, e2eServedModelNames(t, state, ref), added)
-				})
-			}
+		runE2EStep(t, "fixture:add-active-model-to-catalog@after-start", func(t *testing.T) {
+			addedModel, restoreCatalog = addE2ECatalogModel(t, state, orch, "active")
+			gatewayBefore = e2eGatewayGeneration(t, state, ref)
 		})
-		runE2EStep(t, "taxiway:up[running-lab,--set=model]", func(t *testing.T) {
-			added := addE2ECatalogModel(t, state, orch, "deprecated")
-			before := e2eGatewayGeneration(t, state, ref)
+		runE2EStep(t, e2eCommandStepAt("changed-catalog", "up"), func(t *testing.T) {
+			shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "up", lab, "--type", orch, "--skip-auth-check") })
+			runE2EAssert(t, "assert:running-gateway-left-alone", func(t *testing.T) {
+				assertE2EGatewayLeftAlone(t, state, ref, shown, gatewayBefore, addedModel)
+			})
+		})
+		runE2EStep(t, e2eCommandStepAt("changed-catalog", "start"), func(t *testing.T) {
+			shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "start", lab) })
+			runE2EAssert(t, "assert:running-gateway-left-alone", func(t *testing.T) {
+				assertE2EGatewayLeftAlone(t, state, ref, shown, gatewayBefore, addedModel)
+			})
+		})
+		runE2EStep(t, "fixture:restore-catalog@after-start", func(t *testing.T) { restoreCatalog(t) })
+
+		runE2EStep(t, "fixture:add-deprecated-model-to-catalog", func(t *testing.T) {
+			addedModel, restoreCatalog = addE2ECatalogModel(t, state, orch, "deprecated")
+			gatewayBefore = e2eGatewayGeneration(t, state, ref)
+		})
+		runE2EStep(t, e2eCommandStepAt("running-lab", "up", "--set=model=<added>"), func(t *testing.T) {
 			shown := stderrOf(t, func() {
-				runE2ECommand(t, root, tb, "up", lab, "--type", orch, "--skip-auth-check", "--set", "model="+added)
+				runE2ECommand(t, root, tb, "up", lab, "--type", orch, "--skip-auth-check", "--set", "model="+addedModel)
 			})
 			runE2EAssert(t, "assert:selected-model-served", func(t *testing.T) {
 				require.Contains(t, shown, "Restarting the gateway of lab")
-				require.NotEqual(t, before, e2eGatewayGeneration(t, state, ref))
-				require.Contains(t, e2eServedModelNames(t, state, ref), added)
+				require.NotEqual(t, gatewayBefore, e2eGatewayGeneration(t, state, ref))
+				require.Contains(t, e2eServedModelNames(t, state, ref), addedModel)
 			})
+		})
+		runE2EStep(t, e2eCommandStepAt("running-lab", "gateway", "--set=model=<former>"), func(t *testing.T) {
 			runE2ECommand(t, root, tb, "gateway", lab, "--set", "model="+expectations.model)
-			runE2ECommand(t, root, tb, "start", lab)
 			runE2EAssert(t, "assert:former-model-restored", func(t *testing.T) {
-				require.NotContains(t, e2eServedModelNames(t, state, ref), added)
+				require.NotContains(t, e2eServedModelNames(t, state, ref), addedModel)
 			})
+		})
+		runE2EStep(t, "fixture:restore-catalog@after-former-model", func(t *testing.T) { restoreCatalog(t) })
+		runE2EStep(t, e2eCommandStepAt("after-former-model", "start"), func(t *testing.T) {
+			runE2ECommand(t, root, tb, "start", lab)
 			assertE2EStartedAgents(t, state, id, orch)
 		})
 	}
@@ -4348,14 +4363,20 @@ func e2eGatewayGeneration(t *testing.T, state *RootState, ref config.LabRef) str
 	return string(out)
 }
 
+func assertE2EGatewayLeftAlone(t *testing.T, state *RootState, ref config.LabRef, shown, before, added string) {
+	t.Helper()
+	require.Contains(t, shown, "still runs with an earlier configuration")
+	require.Equal(t, before, e2eGatewayGeneration(t, state, ref), "a command without a request must not restart a running gateway")
+	require.NotContains(t, e2eServedModelNames(t, state, ref), added)
+}
+
 // addE2ECatalogModel copies the principal model under another name in the lab
-// runtime's catalog, until the end of the step.
-func addE2ECatalogModel(t *testing.T, state *RootState, orch, status string) string {
+// runtime's catalog. It returns that name and the function that puts the catalog back.
+func addE2ECatalogModel(t *testing.T, state *RootState, orch, status string) (string, func(*testing.T)) {
 	t.Helper()
 	path := liteLLMModelsAssetPath(state)
 	original, err := os.ReadFile(path)
 	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, os.WriteFile(path, original, 0o644)) })
 	catalog, err := parseLiteLLMModelCatalog(original)
 	require.NoError(t, err)
 	name := "taxiway-e2e-" + status
@@ -4367,7 +4388,10 @@ func addE2ECatalogModel(t *testing.T, state *RootState, orch, status string) str
 	data, err := yaml.Marshal(catalog)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, data, 0o644))
-	return name
+	return name, func(t *testing.T) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(path, original, 0o644))
+	}
 }
 
 func e2eServedModelNames(t *testing.T, state *RootState, ref config.LabRef) []string {

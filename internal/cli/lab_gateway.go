@@ -50,7 +50,7 @@ type labLiteLLMSidecarStatus struct {
 var (
 	ensureLabLiteLLMSidecarForUp = ensureLabLiteLLMSidecar
 	stopLabLiteLLMSidecarForDown = stopLabLiteLLMSidecar
-	// Tests replace it to observe the check that start makes.
+	// Tests replace it to observe the check made before agents start.
 	warnLabGatewayOutdatedForStart = warnLabGatewayOutdated
 )
 
@@ -126,7 +126,7 @@ func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.L
 		reportLabGatewayLeftRunning(os.Stderr, state, ref.Lab, gateway)
 	}
 	if !leaveRunning || !fileExists(files.ComposePath) {
-		if gateway.needsRestart() {
+		if gateway != labGatewayCurrent {
 			if err := plan.markApplying(); err != nil {
 				return err
 			}
@@ -146,7 +146,7 @@ func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.L
 	args := []string{"up", "-d"}
 	if applyConfig && gateway.needsRestart() {
 		reportLabGatewayRestart(os.Stderr, ref.Lab)
-	} else if !applyConfig && gateway != labGatewayNotRunning {
+	} else if gateway != labGatewayNotRunning {
 		// Brings a stopped database back, and never replaces a running gateway.
 		args = append(args, "--no-recreate")
 	}
