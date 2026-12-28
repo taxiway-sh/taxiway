@@ -25,7 +25,7 @@ import (
 
 const (
 	labScriptsTimeout       = 10 * time.Second
-	labScriptsStatusTimeout = 5 * time.Second
+	labScriptsStatusTimeout = 5 * time.Second // for all labs together
 
 	labScriptsEnd = "taxiway-scripts-end"
 	// The last line tells a complete answer from an empty one.
@@ -77,9 +77,10 @@ func readLabScripts(ctx context.Context, d driver.Driver, repoDir string, ref co
 	go func() {
 		var out strings.Builder
 		res, err := d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{
-			Workdir: "/",
-			Argv:    append([]string{"sh", "-c", labScriptsCommand, "sh", LabRepoRoot}, labScriptFolders(ref.Orch)...),
-			Stdout:  &out,
+			Workdir:  "/",
+			Argv:     append([]string{"sh", "-c", labScriptsCommand, "sh", LabRepoRoot}, labScriptFolders(ref.Orch)...),
+			Stdout:   &out,
+			ReadOnly: true,
 		})
 		if err == nil && res.ExitCode != 0 {
 			err = fmt.Errorf("the lab's scripts cannot be read: exit code %d", res.ExitCode)

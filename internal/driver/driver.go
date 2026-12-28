@@ -70,10 +70,13 @@ type ExecRequest struct {
 	// Inspect marks an explicitly read-only execution. Dry-run drivers forward
 	// inspection requests while continuing to suppress normal executions.
 	Inspect bool
-	Stdin   io.Reader  // if nil, empty
-	Stdout  io.Writer  // if nil, discarded
-	Stderr  io.Writer  // if nil, discarded
-	Events  event.Sink // optional; receives parsed LAB_AGENT_EVENT lines
+	// ReadOnly marks a command that only looks at the lab: the driver changes nothing
+	// in the guest to prepare it, and the command fails while the guest still boots.
+	ReadOnly bool
+	Stdin    io.Reader  // if nil, empty
+	Stdout   io.Writer  // if nil, discarded
+	Stderr   io.Writer  // if nil, discarded
+	Events   event.Sink // optional; receives parsed LAB_AGENT_EVENT lines
 }
 
 // InteractiveExecRequest describes a command to run in the lab with
