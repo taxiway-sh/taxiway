@@ -17,6 +17,14 @@ import (
 
 const statusHeader = "%-20s  %-14s  %-10s  %-18s  %-6s  %s\n"
 
+// Docker labels of the resources that Taxiway creates itself. Compose resources carry
+// the project label of Compose instead: once a volume exists, a label added to it in the
+// Compose file makes Compose offer to recreate it, which loses its data.
+const (
+	contextLabel   = "sh.taxiway.context"
+	contextIDLabel = "sh.taxiway.context-id"
+)
+
 type statusRow struct {
 	lab     string
 	orch    string
@@ -708,9 +716,19 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		Lab:           ref.Lab,
 		GitDir:        gitDir,
 		RecordingsDir: recordingsDir,
+		Labels:        contextLabels(state.proxyRuntime()),
 	}); err != nil {
 		return err
 	}
 
 	return nil
+}
+
+// contextLabels tell which Taxiway context owns a Docker resource.
+func contextLabels(runtime proxyRuntime) map[string]string {
+	labels := map[string]string{contextLabel: runtime.Context}
+	if runtime.ContextID != "" {
+		labels[contextIDLabel] = runtime.ContextID
+	}
+	return labels
 }

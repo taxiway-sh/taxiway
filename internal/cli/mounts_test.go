@@ -45,6 +45,9 @@ func TestCreate_PassesStateMountDirs(t *testing.T) {
 	// Lab should be passed through
 	require.Equal(t, "gastown", mock.LastCreateOptions.Lab)
 
+	require.Equal(t, contextLabels(state.proxyRuntime()), mock.LastCreateOptions.Labels)
+	require.NotEmpty(t, mock.LastCreateOptions.Labels[contextLabel])
+
 	// RepoDir should match state.RepoDir
 	require.Equal(t, state.RepoDir, mock.LastCreateOptions.RepoDir)
 }

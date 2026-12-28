@@ -60,6 +60,8 @@ type CreateOptions struct {
 	RecordingsDir string // host recordings dir mounted at /lab/recordings when the driver supports it
 
 	TemplatePath string // driver template path when the driver needs one
+
+	Labels map[string]string // labels of the lab's resources when the driver supports them
 }
 
 // ExecRequest describes a command to run inside a lab.
