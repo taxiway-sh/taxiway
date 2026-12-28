@@ -74,10 +74,11 @@ ps)
 compose)
     echo "$*" >>"$FAKE_GATEWAY/compose"
     [ ! -e "$FAKE_GATEWAY/cut" ] || exit 1
-    file= keep= previous=
+    file= keep= force= previous=
     for arg in "$@"; do
         [ "$previous" != -f ] || file=$arg
         [ "$arg" != --no-recreate ] || keep=1
+        [ "$arg" != --force-recreate ] || force=1
         previous=$arg
     done
     : >"$FAKE_GATEWAY/database"
@@ -94,7 +95,7 @@ compose)
         [ -z "$keep" ] || exit 0
         read -r label <"$FAKE_GATEWAY/label"
         read -r running <"$FAKE_GATEWAY/keys"
-        [ "$label $running" != "$wanted${keys}" ] || exit 0
+        [ -n "$force" ] || [ "$label $running" != "$wanted${keys}" ] || exit 0
     fi
     echo "$wanted" >"$FAKE_GATEWAY/label"
     echo "$keys" >"$FAKE_GATEWAY/keys"
@@ -251,6 +252,44 @@ func TestRunningGatewayChangesKeysOnlyOnRequest(t *testing.T) {
 	require.Contains(t, run(true), restarting)
 	require.Equal(t, 5, starts())
 	require.Empty(t, run(false))
+}
+
+// A command is cut while it applies another catalog, the container is started again
+// by hand, then the catalog goes back: Compose sees no difference, but LiteLLM has
+// loaded the other catalog.
+func TestInterruptedGatewayChangeAlwaysRestartsTheGateway(t *testing.T) {
+	state, ref, stateDir, _ := gatewaySelectionTestState(t, gatewayCatalogOne, "anthropic", "")
+	docker := fakeGatewayDocker(t)
+	run := func(apply bool) string {
+		return stderrOf(t, func() {
+			require.NoError(t, ensureLabLiteLLMSidecar(context.Background(), state, ref, apply))
+		})
+	}
+	setCatalog := func(catalog string) {
+		require.NoError(t, os.WriteFile(liteLLMModelsAssetPath(state), []byte(catalog), 0o644))
+	}
+	starts := func() int { return countLines(t, filepath.Join(docker, "starts")) }
+
+	run(true)
+	setCatalog(gatewayCatalogTwo)
+	require.NoError(t, os.WriteFile(filepath.Join(docker, "cut"), nil, 0o600))
+	require.Error(t, ensureLabLiteLLMSidecar(context.Background(), state, ref, true))
+	require.NoError(t, os.Remove(filepath.Join(docker, "cut")))
+	setCatalog(gatewayCatalogOne)
+	require.Contains(t, run(false), "still runs with an earlier configuration")
+	require.Equal(t, 1, starts())
+
+	require.NoError(t, os.Remove(labLiteLLMRoutePath(stateDir, ref)))
+	run(false)
+	require.FileExists(t, labLiteLLMRoutePath(stateDir, ref), "a gateway left alone keeps its route")
+
+	require.Contains(t, run(true), "Restarting the gateway of lab \"demo\"")
+	require.Equal(t, 2, starts(), "the announced restart must happen")
+	calls, err := os.ReadFile(filepath.Join(docker, "compose"))
+	require.NoError(t, err)
+	require.True(t, strings.HasSuffix(string(calls), " up -d --force-recreate litellm\n"), "the database must not be forced")
+	require.Empty(t, run(true))
+	require.Equal(t, 2, starts())
 }
 
 func TestStartReportsAnOutdatedGateway(t *testing.T) {

@@ -476,9 +476,11 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	ref := config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()}
 	var addedModel, gatewayBefore, gatewayApplied string
 	var restoreCatalog func(*testing.T)
-	runE2EStep(t, "fixture:add-active-model-to-catalog", func(t *testing.T) {
-		addedModel, restoreCatalog = addE2ECatalogModel(t, state, orch, "active")
-		gatewayBefore = e2eGatewayGeneration(t, state, ref)
+	runE2EStep(t, "fixture:add-active-model-to-catalog", func(fixtureT *testing.T) {
+		addedModel, restoreCatalog = addE2ECatalogModel(fixtureT, state, orch, "active")
+		restore := restoreCatalog
+		t.Cleanup(func() { restore(t) })
+		gatewayBefore = e2eGatewayGeneration(fixtureT, state, ref)
 	})
 	runE2EStep(t, e2eCommandStepAt("changed-catalog", "create"), func(t *testing.T) {
 		shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "create", lab, "--type", orch) })
@@ -487,11 +489,14 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 	})
 	runE2EStep(t, e2eCommandStepAt("changed-catalog", "gateway"), func(t *testing.T) {
+		database := strings.TrimSuffix(e2eLabLiteLLMContainer(state, ref), "-litellm-1") + "-postgres-1"
+		databaseBefore := e2eContainerGeneration(t, database)
 		shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "gateway", lab) })
 		gatewayApplied = e2eGatewayGeneration(t, state, ref)
 		runE2EAssert(t, "assert:changed-models-served", func(t *testing.T) {
 			require.Contains(t, shown, "Restarting the gateway of lab")
 			require.NotEqual(t, gatewayBefore, gatewayApplied, "gateway must restart a gateway whose configuration changed")
+			require.Equal(t, databaseBefore, e2eContainerGeneration(t, database), "the gateway's database must keep running")
 			require.Contains(t, e2eServedModelNames(t, state, ref), addedModel)
 		})
 	})
@@ -622,9 +627,11 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	// Shared gateway code: the single-session adapters cover it, and a new start
 	// would disturb the sessions that the other two follow.
 	if expectations.readinessActions == nil {
-		runE2EStep(t, "fixture:add-active-model-to-catalog@after-start", func(t *testing.T) {
-			addedModel, restoreCatalog = addE2ECatalogModel(t, state, orch, "active")
-			gatewayBefore = e2eGatewayGeneration(t, state, ref)
+		runE2EStep(t, "fixture:add-active-model-to-catalog@after-start", func(fixtureT *testing.T) {
+			addedModel, restoreCatalog = addE2ECatalogModel(fixtureT, state, orch, "active")
+			restore := restoreCatalog
+			t.Cleanup(func() { restore(t) })
+			gatewayBefore = e2eGatewayGeneration(fixtureT, state, ref)
 		})
 		runE2EStep(t, e2eCommandStepAt("changed-catalog", "up"), func(t *testing.T) {
 			shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "up", lab, "--type", orch, "--skip-auth-check") })
@@ -640,9 +647,11 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 		runE2EStep(t, "fixture:restore-catalog@after-start", func(t *testing.T) { restoreCatalog(t) })
 
-		runE2EStep(t, "fixture:add-deprecated-model-to-catalog", func(t *testing.T) {
-			addedModel, restoreCatalog = addE2ECatalogModel(t, state, orch, "deprecated")
-			gatewayBefore = e2eGatewayGeneration(t, state, ref)
+		runE2EStep(t, "fixture:add-deprecated-model-to-catalog", func(fixtureT *testing.T) {
+			addedModel, restoreCatalog = addE2ECatalogModel(fixtureT, state, orch, "deprecated")
+			restore := restoreCatalog
+			t.Cleanup(func() { restore(t) })
+			gatewayBefore = e2eGatewayGeneration(fixtureT, state, ref)
 		})
 		runE2EStep(t, e2eCommandStepAt("running-lab", "up", "--set=model=<added>"), func(t *testing.T) {
 			shown := stderrOf(t, func() {
@@ -4358,7 +4367,12 @@ func assertE2EGatewayModelsPriced(t *testing.T, state *RootState, lab, orch stri
 
 func e2eGatewayGeneration(t *testing.T, state *RootState, ref config.LabRef) string {
 	t.Helper()
-	out, err := exec.Command("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", e2eLabLiteLLMContainer(state, ref)).CombinedOutput()
+	return e2eContainerGeneration(t, e2eLabLiteLLMContainer(state, ref))
+}
+
+func e2eContainerGeneration(t *testing.T, container string) string {
+	t.Helper()
+	out, err := exec.Command("docker", "inspect", "--format", "{{.Id}} {{.State.StartedAt}}", container).CombinedOutput()
 	require.NoError(t, err, string(out))
 	return string(out)
 }

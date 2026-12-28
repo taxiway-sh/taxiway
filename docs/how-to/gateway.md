@@ -115,14 +115,16 @@ Taxiway sets Claude's alias mappings and installs a managed exact model list in
 the lab at `/etc/claude-code/managed-settings.json`, preserving other managed
 settings. This requires Claude Code 2.1.284 or later; startup reports an upgrade
 requirement for older clients. Project model lists cannot widen this policy.
-After a change to the catalog, to the lab's `model` setting or to the Codex
-credentials, run `taxiway gateway <lab>`, then `taxiway start <lab>`.
+After a change to the catalog or to the lab's `model` setting, or after adding or
+removing the Codex credentials, run `taxiway gateway <lab>`, then
+`taxiway start <lab>`. For a renewed Codex login, see
+[Troubleshooting](#troubleshooting).
 Codex keeps its own client catalog and capability metadata; gateway exposure
 does not replace that catalog or enable an unsupported client model.
 
 LiteLLM reads its configuration only when it starts. When the configuration
 changed, or when Taxiway cannot tell, these commands restart a running gateway
-and say so, except with `--skip-gateway`:
+and say so, except with `--skip-gateway` or `--prepare-only`:
 
 - `taxiway gateway <lab>`
 - `taxiway up <lab>` and `taxiway run <lab>` with `--set` or `--clear-set`, even
@@ -142,8 +144,8 @@ these options leave a running gateway alone, as `taxiway create` and
 lab and the command to run. For a gateway created by an earlier Taxiway
 version, they say that Taxiway cannot tell; `taxiway gateway <lab>` settles it.
 
-Taxiway does not detect a new literal `api_key` in the catalog, nor a change in
-an `api_base` outside its scheme, host and port. After one, run
+Taxiway does not detect a literal `api_key` replaced by another one in the
+catalog, nor a change in an `api_base` outside its scheme, host and port. After one, run
 `taxiway down <lab>`, then `taxiway up <lab>`.
 
 The bundled LiteLLM version is 1.103.2. Compatibility shims preserve signed

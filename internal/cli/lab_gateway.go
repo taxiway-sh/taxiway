@@ -134,6 +134,10 @@ func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.L
 		if err := plan.write(); err != nil {
 			return err
 		}
+	} else if !fileExists(labLiteLLMRoutePath(stateDir, ref)) {
+		if err := writeLabLiteLLMRoute(stateDir, ref, plan.route); err != nil {
+			return err
+		}
 	}
 	proxyDir := state.proxyRuntime().StateDir
 	if _, err := ensureProxyConfigForState(state, stateDir, proxyDir); err != nil {
@@ -146,11 +150,16 @@ func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.L
 	args := []string{"up", "-d"}
 	if applyConfig && gateway.needsRestart() {
 		reportLabGatewayRestart(os.Stderr, ref.Lab)
+		// Compose can find nothing to change although the gateway loaded other files:
+		// a command was cut, then the container was started again by hand. Only the
+		// named service is forced; Compose still starts its database first.
+		args = append(args, "--force-recreate", files.Service)
 	} else if gateway != labGatewayNotRunning {
 		// Brings a stopped database back, and never replaces a running gateway.
-		args = append(args, "--no-recreate")
+		args = append(args, "--no-recreate", files.DBService, files.Service)
+	} else {
+		args = append(args, files.DBService, files.Service)
 	}
-	args = append(args, files.DBService, files.Service)
 	if err := composeProjectCmd(files.Project, filepath.Dir(files.ComposePath), "", []string{files.ComposePath}, args...).Run(); err != nil {
 		return fmt.Errorf("start lab LiteLLM sidecar: %w", err)
 	}
