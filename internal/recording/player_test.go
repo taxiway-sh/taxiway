@@ -118,7 +118,7 @@ func TestEnsurePlayerWritesIndexHTML(t *testing.T) {
 	require.Contains(t, html, "<h1>taxiway Recording Player - demo</h1>")
 	require.Contains(t, html, `fetch("recordings.json"`)
 	require.Contains(t, html, "AsciinemaPlayer.create({ data: () => loadCast(file) }")
-	require.Contains(t, html, `cast.slice(0, cast.lastIndexOf("\n") + 1)`)
+	require.Contains(t, html, "return withoutCutEvent(await response.text())")
 	require.Contains(t, html, "cast_path_host")
 	require.Contains(t, html, "split(\"/\")")
 	require.Contains(t, html, `fit: "width"`)

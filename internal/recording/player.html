@@ -200,10 +200,20 @@
       }
     }
 
-    // A recorder that was killed can leave its last line cut, and one that still runs
-    // can be writing it. The player refuses the whole cast then, so leave that line out.
-    function completeLines(cast) {
-      return cast.slice(0, cast.lastIndexOf("\n") + 1);
+    // A recorder that was killed can leave its last event cut, and one that still runs
+    // can be writing it. The player refuses the whole cast then, so leave out that
+    // event, and only that: a cast that is broken elsewhere still shows an error.
+    function withoutCutEvent(cast) {
+      const lastLine = cast.lastIndexOf("\n") + 1;
+      if (cast[lastLine] !== "[") {
+        return cast;
+      }
+      try {
+        JSON.parse(cast.slice(lastLine));
+        return cast;
+      } catch {
+        return cast.slice(0, lastLine);
+      }
     }
 
     async function loadCast(file) {
@@ -211,7 +221,7 @@
       if (!response.ok) {
         throw new Error(file + " returned HTTP " + response.status);
       }
-      return completeLines(await response.text());
+      return withoutCutEvent(await response.text());
     }
 
     function loadPlayer(file) {

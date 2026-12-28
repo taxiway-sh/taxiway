@@ -110,7 +110,7 @@ is no value. The state `ended` means that the recorder is gone although nobody r
 the lab stops. What followed is not in the cast. Run `record stop` to close the
 entry, then start a new recording. When something else kills the tmux session of
 the recorder, the last line of the cast can be cut: the browser player leaves out
-a last line that is not complete. Global listing warns by lab name when an index cannot be read and
+such a line, and still refuses a cast that is broken elsewhere. Global listing warns by lab name when an index cannot be read and
 continues with the healthy labs.
 
 An index entry is invalid when its ID is missing or malformed, when it names
