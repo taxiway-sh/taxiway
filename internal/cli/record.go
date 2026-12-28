@@ -1566,7 +1566,7 @@ func inspectRecorder(ctx context.Context, d driver.Driver, id string, target she
 	if !target.RequiresTmux || target.SessionName == "" {
 		return options, nil
 	}
-	size := labOutput{limit: 1 << 10}
+	size := labOutput{limit: 1 << 20}
 	res, err = d.Exec(ctx, id, driver.ExecRequest{
 		Argv:   []string{"tmux", "display-message", "-p", "-t", target.SessionName, "#{session_attached} #{window_width} #{window_height} #{status}"},
 		Stdout: &size,
@@ -1581,11 +1581,13 @@ func inspectRecorder(ctx context.Context, d driver.Driver, id string, target she
 }
 
 // watchedSessionSize reads "<attached clients> <columns> <rows> <status line>" and
-// returns the size of a terminal that shows the whole session. ok is false when
-// nobody is attached or when the answer is not one that tmux can give.
+// returns the size of a terminal that shows the whole session. Only the last line
+// counts: a login profile can print before it. ok is false when nobody is attached
+// or when the answer is not one that tmux can give.
 func watchedSessionSize(answer string) (cols, rows int, ok bool) {
 	const tmuxMaximum = 10000
-	fields := strings.Fields(answer)
+	lines := strings.Split(strings.TrimSpace(answer), "\n")
+	fields := strings.Fields(lines[len(lines)-1])
 	if len(fields) != 4 {
 		return 0, 0, false
 	}
@@ -1623,7 +1625,9 @@ func startRecordingProcess(ctx context.Context, d driver.Driver, id string, targ
 	if options.fitRecorder {
 		// tmux 3.4 gives a new session the size of an attached terminal, whatever -x
 		// and -y say. The recorder takes its own size first, and waits up to a second
-		// for tmux to apply it, so that the cast starts with it.
+		// for tmux to apply it, so that the cast starts with it. Fixed in tmux 3.6:
+		// https://redirect.github.com/tmux/tmux/issues/4268. #9 tracks the removal of
+		// this resize and wait.
 		paneCmd = fmt.Sprintf(
 			"tmux resize-window -t %[1]s -x %[2]d -y %[3]d 2>/dev/null || true; i=0; until test \"$(stty size)\" = \"%[3]d %[2]d\" || test $i -ge 20; do i=$((i+1)); sleep 0.05; done; exec ",
 			shellQuote(recorderSession), options.cols, options.rows,

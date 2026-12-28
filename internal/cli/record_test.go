@@ -165,6 +165,7 @@ func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
 		"asciinema 3, nobody attached":  {help: asciinema3, session: "0 220 60 on\n", command: v2Format, cols: 160, rows: 48, resizes: true},
 		"asciinema 3, terminal":         {help: asciinema3, session: "1 220 60 on\n", command: v2Format, cols: 220, rows: 61},
 		"asciinema 3, small terminal":   {help: asciinema3, session: "2 80 24 on\n", command: v2Format, cols: 80, rows: 25},
+		"asciinema 3, login profile":    {help: asciinema3, session: "Welcome to the lab\n1 2 3 on\n\n1 220 60 on\n", command: v2Format, cols: 220, rows: 61},
 		"asciinema 3, no status line":   {help: asciinema3, session: "1 220 60 off\n", command: v2Format, cols: 220, rows: 60},
 		"asciinema 3, two status lines": {help: asciinema3, session: "1 220 60 2\n", command: v2Format, cols: 220, rows: 62},
 		"asciinema 3, no size":          {help: asciinema3, command: v2Format, cols: 160, rows: 48, resizes: true},

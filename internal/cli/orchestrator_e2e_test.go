@@ -423,7 +423,8 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 
 	runE2EScriptDryRunStep(t, "taxiway:bootstrap[--dry-run]", root, tb, state, stateDir, id, false, dryRunLabels.Bootstrap, "bootstrap", lab)
 	runE2EStep(t, "taxiway:bootstrap", func(t *testing.T) {
-		runE2ECommand(t, root, tb, "bootstrap", lab)
+		// Unlike prepare and up, bootstrap prints to a buffer that the test must show.
+		t.Logf("bootstrap output:\n%s", runE2ECommand(t, root, tb, "bootstrap", lab))
 		runE2EAssert(t, "assert:phase-bootstrapped", func(t *testing.T) {
 			assertE2EPhase(t, stateDir, id, phases.PhaseBootstrap)
 		})
@@ -3183,22 +3184,7 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 		runE2EAssert(t, "assert:real-recorder-output-captured", func(t *testing.T) {
 			session := requireE2ERecordingSession(t, state, lab, recordName)
 			require.Eventually(t, func() bool {
-				data, err := os.ReadFile(session.CastPathHost)
-				if err != nil {
-					return false
-				}
-				var output strings.Builder
-				for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n"))[1:] {
-					var event []json.RawMessage
-					if json.Unmarshal(line, &event) != nil || len(event) != 3 {
-						continue
-					}
-					var kind, text string
-					if json.Unmarshal(event[1], &kind) == nil && kind == "o" && json.Unmarshal(event[2], &text) == nil {
-						output.WriteString(text)
-					}
-				}
-				return strings.Contains(output.String(), captureMarker)
+				return strings.Contains(e2eCastOutput(session.CastPathHost), captureMarker)
 			}, 10*time.Second, 100*time.Millisecond, "cast must contain output shown to the live recorder client")
 		})
 	})
@@ -3250,7 +3236,7 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 			require.Equal(t, recording.StateStopped, session.State)
 			require.NotEmpty(t, session.CastPathHost)
 			castPath = session.CastPathHost
-			assertE2EAsciicastFile(t, castPath)
+			assertE2EAsciicastFile(t, castPath, recordingDefaultCols, recordingDefaultRows)
 		})
 	})
 
@@ -3407,6 +3393,8 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 		})
 	})
 
+	runE2ERecordWithTerminal(t, root, tb, state, lab, orch)
+
 	for _, stoppedLab := range []bool{false, true} {
 		for _, remove := range []bool{false, true} {
 			name := fmt.Sprintf("e2e-recovery-stopped-%t-remove-%t", stoppedLab, remove)
@@ -3414,7 +3402,7 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 				runE2ECommand(t, root, tb, "record", "start", lab, "--name", name)
 				session := requireE2ERecordingSession(t, state, lab, name)
 				runE2EAssert(t, "assert:recovery-recording-cast-started", func(t *testing.T) {
-					assertE2EAsciicastFile(t, session.CastPathHost)
+					assertE2EAsciicastFile(t, session.CastPathHost, recordingDefaultCols, recordingDefaultRows)
 				})
 				if stoppedLab {
 					runE2ECommand(t, root, tb, "down", lab)
@@ -3440,7 +3428,7 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 						recovered := requireE2ERecordingSession(t, state, lab, name)
 						require.Equal(t, recording.StateStopped, recovered.State)
 						require.NotNil(t, recovered.StoppedAt)
-						assertE2EAsciicastFile(t, session.CastPathHost)
+						assertE2EAsciicastFile(t, session.CastPathHost, recordingDefaultCols, recordingDefaultRows)
 					})
 					runE2ECommand(t, root, tb, "record", "rm", lab, "--name", name)
 				}
@@ -3453,6 +3441,68 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 			})
 		}
 	}
+}
+
+// runE2ERecordWithTerminal records while somebody watches the lab: the session keeps
+// the size of that terminal, and the cast has room for its status line too. A second
+// tmux server in the lab gives the terminal, which runs what `taxiway shell` runs.
+func runE2ERecordWithTerminal(t *testing.T, root *cobra.Command, tb *dockerTestBuf, state *RootState, lab, orch string) {
+	t.Helper()
+	const (
+		name         = "e2e-terminal"
+		cols, rows   = 200, 55
+		lastRowText  = "TAXIWAY_LAST_ROW_E2E_MARKER"
+		terminalTmux = "taxiway-e2e-terminal"
+	)
+	tmux := func(t *testing.T, argv ...string) string {
+		t.Helper()
+		var stdout bytes.Buffer
+		res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: append([]string{"tmux"}, argv...), Stdout: &stdout})
+		require.NoError(t, err)
+		require.Zero(t, res.ExitCode, "tmux %v", argv)
+		return strings.TrimSpace(stdout.String())
+	}
+	watched := func(t *testing.T) string {
+		t.Helper()
+		return tmux(t, "display-message", "-p", "-t", orch, "#{session_attached} #{window_width}x#{window_height}")
+	}
+	t.Cleanup(func() {
+		_, _ = state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: []string{"tmux", "-L", terminalTmux, "kill-server"}})
+	})
+
+	runE2EStep(t, "taxiway:record[start,stop,rm,terminal-attached]", func(t *testing.T) {
+		target, err := resolveShellTarget(context.Background(), state, config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()})
+		require.NoError(t, err)
+		tmux(t, "-L", terminalTmux, "-f", "/dev/null", "new-session", "-d", "-x", fmt.Sprint(cols), "-y", fmt.Sprint(rows),
+			"unset TMUX TMUX_PANE; "+target.Command)
+		size := fmt.Sprintf("1 %dx%d", cols, rows)
+		require.Eventually(t, func() bool { return watched(t) == size }, 10*time.Second, 100*time.Millisecond, "the terminal must be attached with its size")
+
+		runE2ECommand(t, root, tb, "record", "start", lab, "--name", name)
+		session := requireE2ERecordingSession(t, state, lab, name)
+		runE2EAssert(t, "assert:cast-has-the-terminal-size-and-its-status-line", func(t *testing.T) {
+			assertE2EAsciicastFile(t, session.CastPathHost, cols, rows+1)
+		})
+		runE2EAssert(t, "assert:watched-session-keeps-its-size", func(t *testing.T) {
+			require.Equal(t, fmt.Sprintf("2 %dx%d", cols, rows), watched(t), "the terminal and the recorder must be attached")
+		})
+		runE2EAssert(t, "assert:last-row-recorded", func(t *testing.T) {
+			pane := tmux(t, "display-message", "-p", "-t", orch, "#{pane_tty}")
+			// Written to the terminal itself, with the cursor saved and restored, so that the agent gets no input.
+			res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: []string{
+				"sh", "-c", `printf '\0337\033[%s;1H%s\0338' "$1" "$2" >"$3"`, "sh", fmt.Sprint(rows), lastRowText, pane,
+			}})
+			require.NoError(t, err)
+			require.Zero(t, res.ExitCode)
+			require.Eventually(t, func() bool { return strings.Contains(e2eCastOutput(session.CastPathHost), lastRowText) },
+				10*time.Second, 100*time.Millisecond, "the cast must show the last row of the session")
+		})
+		runE2ECommand(t, root, tb, "record", "stop", lab, "--name", name)
+		runE2ECommand(t, root, tb, "record", "rm", lab, "--name", name)
+
+		tmux(t, "-L", terminalTmux, "kill-server")
+		require.Eventually(t, func() bool { return strings.HasPrefix(watched(t), "0 ") }, 10*time.Second, 100*time.Millisecond, "the terminal must be gone")
+	})
 }
 
 func requireE2ERecordingSession(t *testing.T, state *RootState, lab, name string) recording.Session {
@@ -3469,7 +3519,7 @@ func requireE2ERecordingSession(t *testing.T, state *RootState, lab, name string
 	return recording.Session{}
 }
 
-func assertE2EAsciicastFile(t *testing.T, path string) {
+func assertE2EAsciicastFile(t *testing.T, path string, cols, rows int) {
 	t.Helper()
 	var data []byte
 	var err error
@@ -3493,8 +3543,27 @@ func assertE2EAsciicastFile(t *testing.T, path string) {
 	}
 	require.NoError(t, json.Unmarshal(lines[0], &header))
 	require.Equal(t, 2, header.Version)
-	// The scenarios start their recordings with no terminal attached.
-	require.Equal(t, []int{recordingDefaultCols, recordingDefaultRows}, []int{header.Width, header.Height})
+	require.Equal(t, []int{cols, rows}, []int{header.Width, header.Height})
+}
+
+// e2eCastOutput returns what a cast shows, or nothing while it cannot be read.
+func e2eCastOutput(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var output strings.Builder
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n"))[1:] {
+		var event []json.RawMessage
+		if json.Unmarshal(line, &event) != nil || len(event) != 3 {
+			continue
+		}
+		var kind, text string
+		if json.Unmarshal(event[1], &kind) == nil && kind == "o" && json.Unmarshal(event[2], &text) == nil {
+			output.WriteString(text)
+		}
+	}
+	return output.String()
 }
 
 func e2eGastownFixtureWorkspace(t *testing.T) e2eFixtureWorkspace {

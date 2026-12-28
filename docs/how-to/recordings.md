@@ -142,10 +142,12 @@ the host, and on whether the lab was restarted:
 | Exits 1: the lab cannot write to its recordings folder | For example, Docker on Linux created the old folder again when the lab started, owned by root |
 | Starts without a warning, but no cast appears | The lab could not create the cast. Run `record stop` to close the entry |
 
-To record in this lab again, put the state directory back. These steps come from
-reading how Docker and Lima mount folders; they have not been tried on a lab. They
-cover recordings only, not the other uses of the state directory. Do not follow
-them if you created a lab since the move: that lab uses the new path.
+To record in this lab again, put the state directory back. These steps were tried
+on Linux, with one Docker lab (ARM) and one Lima lab that were stopped during the
+move and restarted with `taxiway create`. They have not been tried on macOS, or
+after a move while the lab runs. They cover recordings only, not the other uses of
+the state directory. Do not follow them if you created a lab since the move: that
+lab uses the new path.
 
 1. Stop every lab with `taxiway down <lab>`: the state directory holds them all.
 2. Look at the old path. If it exists again, look at what it holds: labs may have
