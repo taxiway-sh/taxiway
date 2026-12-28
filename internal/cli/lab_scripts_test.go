@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -123,7 +124,9 @@ func TestAPartlyMissingScriptStopsOnlyItsOwnCommand(t *testing.T) {
 	})
 
 	_, _, err := execAlias(t, root, stdout, stderr, "start", "gastown")
-	require.ErrorContains(t, err, missingScriptsText)
+	require.ErrorContains(t, err, "orchestrators/gastown/start.sh is missing in the lab: "+otherScriptsText)
+	require.ErrorContains(t, err, "A lab created from another runtime directory keeps the scripts of that directory")
+	require.NotContains(t, err.Error(), missingScriptsText, "the lab sees the other scripts")
 	state.labScripts, state.labScriptsReported = nil, false
 
 	warned := captureProxyNetworkWarnings(t, func() {
@@ -131,6 +134,80 @@ func TestAPartlyMissingScriptStopsOnlyItsOwnCommand(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Contains(t, warned, otherScriptsText)
+}
+
+func TestSignInReportsTheScriptsOfTheLab(t *testing.T) {
+	for _, command := range [][]string{
+		{"auth", "gastown"},
+		{"up", "gastown", "--type", "gastown"},
+	} {
+		for name, tc := range map[string]struct {
+			seen    func(map[string]string) (map[string]string, error)
+			stops   bool
+			warning string
+		}{
+			"installed ones": {seen: sameScripts},
+			"none":           {seen: noScripts, stops: true},
+			"other ones":     {seen: otherScripts, warning: otherScriptsText},
+		} {
+			t.Run(command[0]+"/"+name, func(t *testing.T) {
+				root, state, mock, stdout, stderr := buildUpTestRoot(t)
+				id := createAliasLab(t, state, "gastown")
+				setAgents(t, state, "gastown", "claude-code")
+				addAgentLifecycleScripts(t, state, "claude-code")
+				stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+				markPrepareCompleted(t, stateDir, id)
+				for _, phase := range []phases.Phase{phases.PhaseGateway, phases.PhaseStart} {
+					require.NoError(t, phases.Mark(stateDir, id, phase))
+				}
+				original := ensureLabLiteLLMSidecarForUp
+				ensureLabLiteLLMSidecarForUp = func(context.Context, *RootState, config.LabRef, bool) error { return nil }
+				t.Cleanup(func() { ensureLabLiteLLMSidecarForUp = original })
+				stubLabScripts(t, tc.seen)
+
+				var err error
+				warned := captureProxyNetworkWarnings(t, func() {
+					_, _, err = execUpRoot(t, root, stdout, stderr, command...)
+				})
+
+				if tc.stops {
+					require.ErrorContains(t, err, "agents/claude-code/auth.sh is missing in the lab: "+missingScriptsText)
+					require.Empty(t, mock.InteractiveExecLog, "no script can run")
+					return
+				}
+				require.NoError(t, err)
+				require.Len(t, mock.InteractiveExecLog, 1, "the command goes on")
+				if tc.warning == "" {
+					require.NotContains(t, warned, "Taxiway scripts than")
+					return
+				}
+				require.Equal(t, 1, bytes.Count([]byte(warned), []byte(tc.warning)), warned)
+			})
+		}
+	}
+}
+
+func TestALabThatHangsIsAskedOnce(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want int
+	}{
+		"timeout":         {err: context.DeadlineExceeded, want: 1},
+		"another failure": {err: errors.New("not running yet"), want: 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, state, _, _, _ := buildAliasTestRoot(t)
+			require.NoError(t, os.MkdirAll(filepath.Join(state.RepoDir, "agents"), 0o755))
+			calls := stubLabScripts(t, func(map[string]string) (map[string]string, error) { return nil, tc.err })
+			ref := config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "mock"}
+			for range 2 {
+				var out bytes.Buffer
+				require.NoError(t, checkLabScript(testCtx(t), state, ref, LabRepoRoot+"/orchestrators/gastown/start.sh", &out))
+				require.Empty(t, out.String())
+			}
+			require.Equal(t, tc.want, *calls)
+		})
+	}
 }
 
 func TestADryRunDoesNotAskTheLabForItsScripts(t *testing.T) {
@@ -231,7 +308,8 @@ func TestStatusReportsTheScriptsOfRunningLabs(t *testing.T) {
 // shellDriver runs the command of an Exec on this machine, in place of a guest.
 type shellDriver struct {
 	*driver.MockDriver
-	lab string
+	lab     string
+	profile string // what a login profile prints first
 }
 
 func (d *shellDriver) Name() string { return "docker" }
@@ -242,6 +320,9 @@ func (d *shellDriver) Exec(ctx context.Context, _ string, req driver.ExecRequest
 		if argv[i] == LabRepoRoot {
 			argv[i] = d.lab
 		}
+	}
+	if _, err := io.WriteString(req.Stdout, d.profile); err != nil {
+		return driver.ExecResult{}, err
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Stdout = req.Stdout
@@ -284,6 +365,11 @@ func TestReadLabScriptsComparesTheFiles(t *testing.T) {
 	require.False(t, got.differ())
 	require.Len(t, got.inLab, 3, "only the scripts that the lab mounts")
 	require.Contains(t, got.inLab, "agents/codex/a script.sh")
+
+	d.profile = "welcome, without an end of line"
+	got, err = read()
+	require.NoError(t, err)
+	require.False(t, got.differ(), "text of a login profile hides no script")
 
 	// The gateway's files are not the lab's scripts.
 	require.NoError(t, os.WriteFile(filepath.Join(lab, "infra/gateway/litellm/models.yaml"), []byte("other"), 0o644))

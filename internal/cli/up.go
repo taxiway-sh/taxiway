@@ -694,7 +694,8 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	if plan != nil {
 		plan.Finish()
 	}
-	// Cached phases run no script, so nothing else would say it.
+	// With --skip-auth-check, all phases may be cached: no script ran, so nothing else
+	// has compared them.
 	warnLabScriptsOutdated(ctx, state, ref, os.Stderr)
 
 	return nil

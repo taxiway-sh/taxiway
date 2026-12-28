@@ -106,8 +106,8 @@ minutes.
 
 Run the installation command again. A lab that is running loses its access to
 Taxiway's scripts during the update: its agents keep running, but commands such as
-`taxiway start`, `verify` and `doctor` stop and tell you to restart the lab. A lab
-can also keep the former scripts, and then these commands only warn.
+`taxiway up`, `start`, `verify` and `doctor` stop and tell you to restart the lab. A
+lab can also keep the former scripts, and then these commands only warn.
 Restart each running lab when its agents can stop:
 
 ```bash
@@ -115,7 +115,10 @@ taxiway down <lab>
 taxiway up <lab>
 ```
 
-`taxiway status` shows the running labs that still need it.
+`taxiway status` marks the running labs whose scripts are missing or differ from the
+installed ones. It says nothing about a lab that does not answer in time. A lab that
+was created from another runtime directory is marked too, and restarting it changes
+nothing.
 
 ## Check your installation
 
