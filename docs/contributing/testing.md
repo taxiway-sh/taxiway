@@ -47,11 +47,13 @@ on failure, and keep protocol/model diagnostics precise without a hidden suite.
 
 ```bash
 make test-unit
+make vet-e2e
 make test-scripts
 ```
 
 `make test` is an alias for `make test-unit`, which runs `go test ./...`.
-It does not include shell, site, or end-to-end tests.
+It does not include shell, site, or end-to-end tests. `make vet-e2e` compiles
+and vets the end-to-end tests without running them; it needs no Docker.
 
 For documentation or site changes:
 
@@ -229,7 +231,7 @@ is outside this suite.
 
 | Workflow | Trigger | Coverage |
 |---|---|---|
-| `ci.yml` | Push, pull request, or manual | `core-checks`: build, Go unit tests, shell tests, and lints; `site-checks`: site tests and build |
+| `ci.yml` | Push, pull request, or manual | `core-checks`: build, Go unit tests, vet of the end-to-end tests, shell tests, and lints; `site-checks`: site tests and build |
 | `pages.yml` | Push to `main` that changes `site/`, `docs/` or the workflow itself, or manual | Site tests and build, then deployment of the site |
 | `e2e.yml` | Daily at 22:17 UTC, or manual | Source-tree orchestrator lifecycles through Docker |
 

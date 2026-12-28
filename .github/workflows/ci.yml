@@ -24,6 +24,9 @@ jobs:
       - name: Test
         run: make test-unit
 
+      - name: Vet the E2E tests
+        run: make vet-e2e
+
       - name: Test scripts
         run: make test-scripts
 
