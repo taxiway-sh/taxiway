@@ -235,39 +235,49 @@ func TestAuthModeIsCheckedForTheAgentsOfTheCommand(t *testing.T) {
 
 // The commands that the error names must work on the lab that gets the error.
 func TestLabSavedInAnotherSpellingNamesTheCommandsThatFixIt(t *testing.T) {
-	const message = "lab \"demo\" has saved the setting \"model\" under another spelling, \"MODEL\"\n" +
+	const modelMessage = "lab \"demo\" has saved the setting \"model\" under another spelling, \"MODEL\"\n" +
 		"  To set it, run: taxiway up demo --set model=<value>\n" +
 		"  To go back to its default, run: taxiway up demo --clear-set model"
-	for name, saved := range map[string]map[string]string{
-		"other": {"MODEL": "private-value"},
-		"both":  {"MODEL": "private-value", "model": "m2"},
+	// "MODEL" sorts before "model", but "tool_search" sorts after "tool-search".
+	const toolSearchMessage = "lab \"demo\" has saved the setting \"tool-search\" under another spelling, \"tool_search\"\n" +
+		"  To set it, run: taxiway up demo --set tool-search=<value>\n" +
+		"  To go back to its default, run: taxiway up demo --clear-set tool-search"
+	for _, lab := range []struct {
+		name    string
+		saved   map[string]string
+		setting string
+		message string
+	}{
+		{"other", map[string]string{"MODEL": "private-value"}, "model", modelMessage},
+		{"both", map[string]string{"MODEL": "private-value", "model": "saved"}, "model", modelMessage},
+		{"other that sorts after", map[string]string{"tool_search": "private-value"}, "tool-search", toolSearchMessage},
 	} {
 		for _, tc := range []struct {
 			fix   []string
-			model string
+			value string
 			after map[string]string
 		}{
-			{[]string{"--set", "model=m3"}, "m3", map[string]string{"model": "m3"}},
-			{[]string{"--clear-set", "model"}, "m1", nil},
+			{[]string{"--set", lab.setting + "=new"}, "new", map[string]string{lab.setting: "new"}},
+			{[]string{"--clear-set", lab.setting}, "default", nil},
 		} {
-			t.Run(name+" "+tc.fix[0], func(t *testing.T) {
+			t.Run(lab.name+" "+tc.fix[0], func(t *testing.T) {
 				root, state, mock, stdout, stderr := buildUpTestRoot(t)
-				setManifest(t, state, "gastown", "name: gastown\nagents: [claude-code]\nsettings: [{name: model, default: m1}]\n")
+				setManifest(t, state, "gastown", "name: gastown\nagents: [claude-code]\nsettings: [{name: model, default: default}, {name: tool-search, default: default}]\n")
 				writeAgentManifest(t, state, "claude-code", settingsTestAgent)
 				addAgentLifecycleScripts(t, state, "claude-code")
 				id := idName("demo")
 				require.NoError(t, mock.Create(testCtx(t), id, driver.CreateOptions{}))
-				require.NoError(t, mock.WriteLabRef(testCtx(t), id, config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock", Settings: saved}))
+				require.NoError(t, mock.WriteLabRef(testCtx(t), id, config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock", Settings: lab.saved}))
 				markPrepareCompleted(t, state.Flags.StateDir, id)
 
 				_, _, err := execUpRoot(t, root, stdout, stderr, "start", "demo")
-				require.EqualError(t, err, message)
+				require.EqualError(t, err, lab.message)
 
 				_, _, err = execUpRoot(t, root, stdout, stderr, append([]string{"up", "demo", "--skip-gateway"}, tc.fix...)...)
 				require.NoError(t, err)
 				start := slices.Index(mock.ExecLog, "start.sh")
 				require.GreaterOrEqual(t, start, 0)
-				require.Equal(t, tc.model, mock.ExecEnvLog[start]["TAXIWAY_SET_MODEL"])
+				require.Equal(t, tc.value, mock.ExecEnvLog[start][settingEnvName(lab.setting)])
 				ref, _, err := mock.ReadLabRef(testCtx(t), id)
 				require.NoError(t, err)
 				require.Equal(t, tc.after, ref.Settings)
