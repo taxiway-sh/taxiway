@@ -206,7 +206,7 @@ func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
 				require.Less(t, strings.Index(joined, fit), strings.Index(joined, test.command))
 				// The recorder ends with its shell, which has to stay its parent.
 				require.Contains(t, joined, "done; setpriv --pdeathsig KILL "+test.command)
-				require.Contains(t, joined, ".cast; exit $?")
+				require.Contains(t, joined, `.cast'\''; exit $?'`)
 			} else {
 				require.NotContains(t, joined, "setpriv")
 				require.NotContains(t, joined, "stty size")
