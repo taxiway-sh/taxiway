@@ -69,17 +69,18 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "WARN could not clean up after every interrupted E2E run: %v\n", err)
 	}
 	if clean != "" {
+		fmt.Fprintln(os.Stderr, "TAXIWAY_E2E_CLEAN is set: no test runs")
 		if err != nil {
 			os.Exit(1)
 		}
 		os.Exit(0)
 	}
 
+	daemon := e2eDockerDaemon()
 	testRoot, err := os.MkdirTemp("", e2eRunRootPrefix+"*")
 	if err != nil {
 		panic(err)
 	}
-	daemon := e2eDockerDaemon()
 	runLock, err := lockE2ERun(testRoot, daemon)
 	if err != nil {
 		panic(err)
@@ -96,10 +97,8 @@ func TestMain(m *testing.M) {
 	}
 
 	code := m.Run()
-	if err := checkE2ERunLeftNothing(testRoot); daemon != "" && err != nil {
+	if err := endE2ERun(testRoot, daemon); err != nil {
 		fmt.Fprintf(os.Stderr, "WARN kept the folder of this E2E run for the next cleanup, %s: %v\n", testRoot, err)
-	} else {
-		_ = os.RemoveAll(testRoot)
 	}
 	_ = runLock.Close()
 	os.Exit(code)

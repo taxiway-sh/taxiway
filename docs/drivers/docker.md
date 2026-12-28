@@ -113,7 +113,7 @@ resource it is, the command says so, keeps the run's files and exits with an err
   the same one as the interrupted tests. With another Docker daemon than theirs, it
   leaves them.
 - The proxy's own container is not covered yet. When one is left, the command prints
-  how to remove it; this is not an error.
+  how to remove it, once only since the run's files then go; this is not an error.
 - It names, and leaves, a run that may still be in progress because it carries no mark,
   such as one from before this command existed.
 - Some tests also use temporary folders of their own, which a killed run leaves behind.
