@@ -46,12 +46,16 @@ func newDescribeCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			settings, err := labSettings(state.RepoDir, manifest)
+			if err != nil {
+				return err
+			}
 			fmt.Fprintln(out)
 			fmt.Fprintln(out, "Settings:")
-			if manifest == nil || len(manifest.Settings) == 0 {
+			if len(settings) == 0 {
 				fmt.Fprintln(out, "  (none declared)")
 			} else {
-				for _, setting := range manifest.Settings {
+				for _, setting := range settings {
 					fmt.Fprintf(out, "  %s\n", setting.Name)
 					if setting.Description != "" {
 						fmt.Fprintf(out, "    %s\n", setting.Description)

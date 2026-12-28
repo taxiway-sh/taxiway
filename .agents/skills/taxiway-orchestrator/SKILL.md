@@ -53,7 +53,10 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
 
 - `orchestrators/<name>/manifest.yaml`: name, description, `docs_url`,
   supported agents and settings (examples, phases, and either a fixed `default`
-  or a `default_note` that says what an omitted setting does).
+  or a `default_note` that says what an omitted setting does). `auth-mode` comes
+  from the agent's manifest. Without a `model` setting, the lab's gateway gets
+  the `model` of `agents/<agent>/manifest.yaml`, but the scripts get no
+  `TAXIWAY_SET_MODEL`.
 - `orchestrators/<name>/install.sh`, `verify.sh`, `workspace.sh`, `start.sh`,
   `doctor.sh`, and `stop.sh` when the adapter starts services; shared helpers
   in `orchestrators/<name>/lib.sh`.

@@ -19,11 +19,12 @@ through LiteLLM. The lab only needs the LiteLLM gateway key as a secret; endpoin
 and model routing are orchestrator configuration. Run `taxiway observe up`
 separately when you also want Langfuse traces.
 
-With `--set auth_mode=api-key`, the launcher supplies the lab's gateway key as
-the native `ANTHROPIC_AUTH_TOKEN` credential. LiteLLM holds the provider
-credentials. Interactive first-run onboarding is still required. In
-`auth_mode=subscription`, Claude uses its native OAuth login; switching back
-clears the managed gateway token from the launcher environment.
+With `--set auth-mode=api-key`, the launcher supplies the lab's gateway key as
+the native `ANTHROPIC_AUTH_TOKEN` credential. LiteLLM must hold a
+provider API key: the model catalog shipped with Taxiway has none. Interactive
+first-run onboarding is still required. In `auth-mode=subscription`, Claude uses
+its native OAuth login; switching back clears the managed gateway token from the
+launcher environment.
 
 For direct OAuth login, run:
 
@@ -58,6 +59,7 @@ The adapter exposes these settings through `--set`:
 |---|---|---|
 | `claude-code-version` | Claude Code CLI release: `latest` or an exact release | `latest` |
 | `model` | Claude Code model name passed through LiteLLM | `claude-opus-5-5` |
+| `auth-mode` | How the agent logs in: `subscription` or `api-key` | `subscription` |
 | `tool-search` | Load MCP tool definitions on demand: `true`, `false`, `auto`, or `auto:N` | `true` |
 | `claudeai-mcp-servers` | Import Claude.ai connectors: `true` or `false` | `false` |
 

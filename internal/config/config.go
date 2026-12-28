@@ -301,6 +301,7 @@ type OrchManifest struct {
 type AgentManifest struct {
 	Name    string                `yaml:"name"`
 	Command string                `yaml:"command"`
+	Model   string                `yaml:"model,omitempty"` // used when the orchestrator selects none
 	Auth    *AgentAuthManifest    `yaml:"auth,omitempty"`
 	LiteLLM *AgentLiteLLMManifest `yaml:"litellm,omitempty"`
 }
