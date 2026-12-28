@@ -21,7 +21,7 @@ heartbeat or with a manual [Check](../skills/taxiway-agents/SKILL.md#check).
    [Heartbeat, offline machine and metrics](../skills/taxiway-agents/SKILL.md#heartbeat-offline-machine-and-metrics)
    says, with the number of pending queue items and the oldest one's age.
 4. Collect the `approvals` entries of every `status/<id>.json` commit since
-   the watchdog's previous heartbeat (`git log`; with no previous heartbeat,
+   the watchdog's last `ok` heartbeat (`git log`; with no such heartbeat,
    the past 24 hours), answered `corrected` for a
    class the declaration sets to `auto`: each is a demotion incident
    ([Promotion and demotion](../skills/taxiway-agents/SKILL.md#promotion-and-demotion)).
@@ -42,12 +42,15 @@ When something needs the maintainer, send one `PushNotification` titled
    says;
 5. agents not installed, each linked to its declaration on `main`;
 6. old sessions ready to archive, as Check reports them:
-   `old session ready to archive: run /taxiway-install-agents`.
+   `old session ready to archive: run /taxiway-install-agents`;
+7. agents whose context size Check flags, each with that size and linked to its
+   declaration on `main`:
+   `context too large: run /taxiway-install-agents <id> reinstall`.
 
-An agent not installed, or an old session ready to archive, is listed in the
-reply and in `waiting` at every run, but calls for a `PushNotification` only
-on the first day it appears; when such items are the only ones, later runs
-reply with the list and send no notification.
+An agent not installed, an old session ready to archive or a context too large
+is listed in the reply and in `waiting` at every run, but calls for a
+`PushNotification` only on the first day it appears; when such items are the
+only ones, later runs reply with the list and send no notification.
 
 When nothing needs the maintainer, send no notification and reply only
 `Nothing needs you today.`; the heartbeat records the run.

@@ -66,7 +66,8 @@ never rules:
 - `deployed.json`: an object whose `agents.<id>` entry holds, for each
   installed agent, its schedule, `model`, the `promptVersion` it was
   installed from and, while an old session waits for
-  archive, `replaced`: the UTC date-time its old scheduled task was deleted
+  archive, `takeover`: the SHA of the old session's last `status/<id>.json`
+  commit, and `replaced`: the UTC date-time its old scheduled task was deleted
   ([Replacing an agent](#replacing-an-agent)). Session and scheduled task IDs stay
   out of it: install and check look them up as [Install](#steps) step 1
   says;
@@ -107,7 +108,9 @@ Each run then:
    or an earlier run, and acts at those levels ([Autonomy](#autonomy));
 3. records in `approvals` the maintainer's answers to its previous proposals,
    and every revert or correction of one of its `auto` actions as
-   `corrected`; each answer is recorded once, by the first run that sees it;
+   `corrected`; each answer is recorded once, by the first run that sees it.
+   After a replacement, it also takes over the
+   [pending items](#pending-items-of-a-replaced-agent) of the old session;
 4. does the job in its prompt file, and records each friction it met in
    `frictions` ([State repository](#state-repository)): a rule that was
    missing, ambiguous or contradictory, a workaround it used, a check it could
@@ -380,21 +383,63 @@ model change replace both:
 1. create a new session as in step 2, and wait until its setup is verified,
    with the `add_repo` call approved;
 2. run the [dry run](#verification) in it and wait for the maintainer's OK;
-3. only then create a new scheduled task bound to it as in step 4, with the
-   same `title`, schedule and bootstrap prompt;
-4. delete the old scheduled task with `delete_trigger`, and record `replaced`,
-   the UTC date-time of that deletion, in the agent's `deployed.json` entry;
-5. run the real test of [Verification](#verification) step 3 on the new
+3. disable the old scheduled task (`update_trigger`, `enabled: false`), wait
+   until the old session is idle, then ask it to close: it records in
+   `approvals` the answers it has not recorded yet, lists every item that still
+   needs the maintainer, beyond the limit of `waiting` too, in its report, and
+   pushes a heartbeat with its `waiting` items. That heartbeat's `result` is
+   `partial` and its summary says that it closes the session without doing the
+   job, so that no agent takes it for a finished run. Show the maintainer the
+   listed items that are not in `waiting`. When the old session cannot do this,
+   because it failed, stays busy or refuses, tell the maintainer what may be
+   lost, the answers given there and the items not in `waiting`, and go on only
+   with their OK. Without it, enable the old scheduled task again and stop;
+4. record `takeover` in the agent's `deployed.json` entry: the SHA of the last
+   commit of `status/<id>.json` in the `agents` repository. An agent that never
+   wrote a heartbeat has none. Only then create a new scheduled task bound to
+   the new session as in [Steps](#steps) step 4, with the same `title`, schedule
+   and bootstrap prompt;
+5. delete the old scheduled task with `delete_trigger`, and record `replaced`,
+   the UTC date-time of that deletion, in the same entry. Then tell the old
+   session, when it still answers, that it is replaced: it takes no further
+   action, and answers anyone who writes there with the new session's title;
+6. run the real test of [Verification](#verification) step 3 on the new
    scheduled task;
-6. rename the old session `OLD session – <title>` with `set_session_title`
+7. rename the old session `OLD session – <title>` with `set_session_title`
    and remove its `taxiway-agent:<id>` tag, so lookups find only the new one;
-7. archive the old session with `archive_session` once it is ready to
+8. archive the old session with `archive_session` once it is ready to
    archive: an `ok` `status/<id>.json` dated after `replaced`. Then clear
-   `replaced`. The Install run that sees that heartbeat archives it,
-   otherwise the next `/taxiway-install-agents` run does, listed in that run's plan;
-   until then [Check](#check) reports it.
+   `replaced` and `takeover`. The Install run that sees that heartbeat archives
+   it, otherwise the next `/taxiway-install-agents` run does, listed in that
+   run's plan; until then [Check](#check) reports it.
 
 The new scheduled task's run history starts empty.
+
+When a step fails after `takeover` is recorded, resume at that step and keep
+the recorded SHA. Until step 7, both sessions carry the agent's tag, so the
+lookup of [Steps](#steps) step 1 stops and reports them: name to the maintainer
+which one is new, and resume with their OK.
+
+#### Pending items of a replaced agent
+
+The new session does not know what the old one proposed. While the agent's
+`deployed.json` entry has `takeover` and no `ok` heartbeat was committed after
+that SHA, every run takes over the `waiting` items of `status/<id>.json` at that
+SHA, read in the git history of the `agents` clone. The current file is no
+source for them: a failed run may have overwritten it. The run checks each item
+on GitHub, or with its job's own checks:
+
+- an item that still needs the maintainer is proposed again in the report, with
+  its content written again, since `waiting` holds only a link and an action,
+  even when the agent's prompt says that a waiting item is not drafted again.
+  It gets a new id, which later runs keep, and its `action` names the id that it
+  replaces; an answer to the old id no longer counts. An item of another agent,
+  which the watchdog collects, keeps its id. An item that the job also finds is
+  proposed once, and an item whose new id already has an answer is not proposed
+  again;
+- a settled item is left out, and the report says so in one line;
+- an item that the run could not check stays in `waiting` unchanged, and the
+  run's `result` is `partial`, so that the next run checks it.
 
 ### Verification
 
@@ -412,7 +457,7 @@ needs no dry run and no test run. In order:
    maintainer and wait for their OK; the scheduled task is created or updated
    only after it;
 3. once the scheduled task exists (in a replacement, after
-   [Replacing an agent](#replacing-an-agent) step 4), the real test run: fire it
+   [Replacing an agent](#replacing-an-agent) step 5), the real test run: fire it
    (`fire_trigger`), which tests its prompt and its binding. If, after about
    10 minutes, `get_session` shows the session idle and no turn started from
    the fire, send the bootstrap prompt with `send_message` and report that the
@@ -449,6 +494,12 @@ has more than one session or scheduled task, then report:
   failed or late agent;
 - the scheduled task: present, enabled, last run;
 - the session: present and not failed;
+- the session's context size, `context_usage.used_tokens` in `get_session`: a
+  standing session keeps its whole history and every tool call reads it again,
+  so the same run costs more each day. Above 250,000 tokens it is a finding,
+  whose repair is a [`reinstall`](#install) of that agent. A size that
+  `get_session` does not return is reported as unknown, never as below the
+  threshold;
 - a session or scheduled task whose name is not the declared `title`;
 - a `promptVersion` behind `main`, which shows the run read older
   instructions;

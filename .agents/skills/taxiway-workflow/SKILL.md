@@ -79,8 +79,11 @@ unless a single session has it.
    mentions before reporting them.
 4. When the Check finds something [Install](../taxiway-agents/SKILL.md#install)
    repairs, prepare Install's [Plan](../taxiway-agents/SKILL.md#plan) in its
-   default mode; the maintainer's OK on it is the approval. A machine agent
-   with no heartbeat yet waits for a maintainer's
+   default mode; the maintainer's OK on it is the approval. An agent whose
+   context size the Check flags is listed in the same plan as a `reinstall`,
+   with that size and the `add_repo` call that the maintainer will have to
+   approve in its new session; the other agents keep the default mode. A machine
+   agent with no heartbeat yet waits for a maintainer's
    [Machine setup](../taxiway-agents/SKILL.md#machine-setup); an
    [offline](../taxiway-agents/SKILL.md#heartbeat-offline-machine-and-metrics)
    one waits for a maintainer to bring it back.
