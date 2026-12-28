@@ -322,6 +322,23 @@ func TestStatusReportsTheScriptsOfRunningLabs(t *testing.T) {
 	}
 }
 
+func TestStatusReadsTheStateOfTheLabForItsScripts(t *testing.T) {
+	_, state, _, _, _ := buildUpTestRoot(t)
+	id := createAliasLab(t, state, "gastown")
+	require.NoError(t, os.MkdirAll(filepath.Join(state.RepoDir, "agents"), 0o755))
+	stubLabScripts(t, noScripts)
+
+	var out bytes.Buffer
+	require.NoError(t, printStatusLabs(&out, state, dockerRuntimeStatus{}))
+	require.Equal(t, 1, bytes.Count(out.Bytes(), []byte("    Scripts: "+missingScriptsText)), out.String())
+
+	require.NoError(t, state.Driver.Stop(testCtx(t), id))
+	out.Reset()
+	require.NoError(t, printStatusLabs(&out, state, dockerRuntimeStatus{}))
+	require.Contains(t, out.String(), "  gastown:\n")
+	require.NotContains(t, out.String(), "Scripts:")
+}
+
 // shellDriver runs the command of an Exec on this machine, in place of a guest.
 type shellDriver struct {
 	*driver.MockDriver
