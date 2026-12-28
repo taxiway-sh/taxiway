@@ -209,7 +209,7 @@ Use --from <phase> to resume from a specific phase.`,
 				if !profileSel.set && !profileSel.clear && existing.OrchestratorProfile != nil {
 					ref.OrchestratorProfile = existing.OrchestratorProfile
 				}
-				ref.Settings = savedSettings(state.RepoDir, ref.Orch, existing.Settings)
+				ref.Settings = existing.Settings
 			}
 			if ref.Driver == "" {
 				ref.Driver = state.Driver.Name()
@@ -353,7 +353,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 				if !profileSel.set && !profileSel.clear && existing.OrchestratorProfile != nil {
 					ref.OrchestratorProfile = existing.OrchestratorProfile
 				}
-				ref.Settings = savedSettings(state.RepoDir, ref.Orch, existing.Settings)
+				ref.Settings = existing.Settings
 			}
 			if ref.Driver == "" {
 				ref.Driver = state.Driver.Name()
@@ -861,15 +861,22 @@ func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) 
 	for key, value := range ref.Settings {
 		settings[key] = value
 	}
+	declared := map[string]bool{}
 	if manifest != nil {
 		for _, setting := range manifest.Settings {
+			declared[setting.Name] = true
 			if settings[setting.Name] == "" && setting.Default != "" {
 				settings[setting.Name] = setting.Default
 			}
 		}
 	}
-	if err := validateSettingEnvCollisions(settings); err != nil {
-		return nil, err
+	if name, other, found := sameSettings(settings); found {
+		if declared[other] {
+			name, other = other, name
+		}
+		return nil, fmt.Errorf("lab %[1]q has saved the setting %[2]q under another spelling, %[3]q\n"+
+			"  To set it, run: taxiway up %[1]s --set %[2]s=<value>\n"+
+			"  To go back to its default, run: taxiway up %[1]s --clear-set %[2]s", ref.Lab, name, other)
 	}
 	injectSettingsEnv(env, settings)
 	state := &RootState{RepoDir: repoDir}
