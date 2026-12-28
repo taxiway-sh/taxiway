@@ -20,7 +20,7 @@ for the PR's Validation section. `make lint` applies to every change.
 | Change | Checks |
 |---|---|
 | Go behavior, driver command construction, configuration | Unit: nearest `_test.go` without build tag; `make test-unit` |
-| Go file with the `e2e` build tag, or a name in `internal/cli` that these files use | Vet: `make vet-e2e`; for a changed scenario, that [scenario](#e2e-scenarios) too |
+| Go file with the `e2e` build tag, or a Go name that these files use | Vet: `make vet-e2e`; then the affected [scenarios](#e2e-scenarios) |
 | Shell script: installer, phase, runtime or orchestrator script | Scripts: a `test_*.sh` under `tests/scripts/`; `make test-scripts` |
 | Repository tool under `scripts/` or `tests/live/` | Its own test under `tests/scripts/` (for example `tests/scripts/live/test_helpers.sh`); release evidence tools: `make test-release-tools` |
 | `AGENTS.md`, skills, scheduled agents, contributor docs | Lint: `make lint-agent-docs` and `bash tests/scripts/test_check_agent_docs.sh` |

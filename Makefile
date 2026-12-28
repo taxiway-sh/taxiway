@@ -64,7 +64,7 @@ test-release-tools: ## Test the local release qualification helper (no labs/acco
 test-unit:
 	go test ./...
 
-## vet-e2e: compile and vet all Go code, end-to-end tests included, without running it
+## vet-e2e: vet the Go code, end-to-end tests included, without running it
 vet-e2e:
 	go vet -tags=e2e ./...
 
