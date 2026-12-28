@@ -3443,15 +3443,16 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 						require.Eventually(t, func() bool { return !e2eRecorderLeft(state, lab, orch, session) },
 							5*time.Second, 100*time.Millisecond, "no process and no tmux client of the recorder must be left")
 					})
+					recorded, err := io.ReadAll(cast)
+					require.NoError(t, err)
+					require.NotEmpty(t, recorded)
 					runE2EStep(t, "lab:write[after-the-kill]", func(t *testing.T) {
-						const text = "TAXIWAY_AFTER_KILL_E2E_MARKER"
-						writeE2ESessionRow(t, state, lab, orch, 1, text)
+						writeE2ESessionRow(t, state, lab, orch, 1, "TAXIWAY_AFTER_KILL_"+name)
 						runE2EAssert(t, "assert:cast-no-longer-grows", func(t *testing.T) {
 							time.Sleep(time.Second) // A recorder that goes on writes within milliseconds.
-							data, err := io.ReadAll(cast)
+							more, err := io.ReadAll(cast)
 							require.NoError(t, err)
-							require.NotEmpty(t, data)
-							require.NotContains(t, string(data), text)
+							require.Empty(t, string(more), "nothing may follow what was recorded before the kill")
 						})
 					})
 				}
@@ -3538,15 +3539,17 @@ func runE2ERecordWithTerminal(t *testing.T, root *cobra.Command, tb *dockerTestB
 }
 
 // writeE2ESessionRow shows text on a row of the lab session. It writes to the terminal
-// itself, with the cursor saved and restored, so that the agent gets no input.
+// itself, with the cursor saved and restored, so that the agent gets no input. It fails
+// if the session does not show the text: a cast that stays the same would prove nothing.
 func writeE2ESessionRow(t *testing.T, state *RootState, lab, orch string, row int, text string) {
 	t.Helper()
 	res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: []string{
-		"sh", "-c", `printf '\0337\033[%s;1H%s\0338' "$1" "$2" >"$(tmux display-message -p -t "$3" '#{pane_tty}')"`,
+		"sh", "-c", `printf '\0337\033[%s;1H%s\0338' "$1" "$2" >"$(tmux display-message -p -t "$3" '#{pane_tty}')" || exit 1
+i=0; until tmux capture-pane -p -t "$3" | grep -qF -- "$2"; do i=$((i+1)); [ $i -lt 100 ] || exit 1; sleep 0.02; done`,
 		"sh", fmt.Sprint(row), text, orch,
 	}})
 	require.NoError(t, err)
-	require.Zero(t, res.ExitCode)
+	require.Zero(t, res.ExitCode, "the session must show %q", text)
 }
 
 // e2eRecorderLeft tells whether a process of this recording, found by its own cast
