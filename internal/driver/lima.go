@@ -422,7 +422,9 @@ func (l *LimaDriver) InteractiveExec(ctx context.Context, id string, req Interac
 }
 
 func (l *LimaDriver) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
-	if err := l.prepareInternalDirs(ctx, id); err != nil {
+	if req.ReadOnly {
+		req.Argv = append([]string{"sh", "-c", `test -s /run/lima-boot-done || exit 1; exec "$@"`, "sh"}, req.Argv...)
+	} else if err := l.prepareInternalDirs(ctx, id); err != nil {
 		return ExecResult{}, err
 	}
 	args := append([]string{"shell", limaWorkdirArg(req.Workdir), id, "--"}, req.Argv...)
