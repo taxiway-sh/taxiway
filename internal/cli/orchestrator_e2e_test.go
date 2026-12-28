@@ -3578,8 +3578,9 @@ func assertE2EDockerResourcesLabelled(t *testing.T, state *RootState) {
 			}
 		}
 		require.NotEmpty(t, expected, kind)
-		found, err := e2eOwnedResources(context.Background(), kind, proxy.ContextID)
+		found, unclear, err := e2eResources(context.Background(), kind, proxy.ContextID)
 		require.NoError(t, err)
+		require.Empty(t, unclear, kind)
 		require.ElementsMatch(t, expected, found, kind)
 	}
 }

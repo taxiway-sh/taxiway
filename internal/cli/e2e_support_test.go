@@ -59,7 +59,9 @@ func TestMain(m *testing.M) {
 	}
 
 	// Before HOME changes, so that Docker is the one that the former runs used.
-	if err := reapE2ERuns(os.TempDir(), os.Stderr); err != nil {
+	// Any value of TAXIWAY_E2E_CLEAN_LIST means list: a mistake must not remove anything.
+	reaper := e2eReaper{w: os.Stderr, listOnly: os.Getenv("TAXIWAY_E2E_CLEAN_LIST") != ""}
+	if err := reaper.reap(os.TempDir()); err != nil {
 		fmt.Fprintf(os.Stderr, "WARN could not remove every leftover of interrupted E2E runs; the next run tries again: %v\n", err)
 	}
 
@@ -67,7 +69,7 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	runLock, err := lockE2ERun(testRoot)
+	runLock, err := lockE2ERun(testRoot, e2eDockerDaemon())
 	if err != nil {
 		panic(err)
 	}

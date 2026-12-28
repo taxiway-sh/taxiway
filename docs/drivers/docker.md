@@ -100,14 +100,17 @@ volumes, networks and temporary files behind. The next end-to-end run removes th
 To remove them without running a test:
 
 ```bash
+make test-e2e-clean-list  # shows what would be removed, and removes nothing
 make test-e2e-clean
 ```
 
-It removes only the resources of end-to-end runs that have ended. Labs, other runs in
-progress and resources that Taxiway did not label stay.
+Both look only at end-to-end runs that have ended. Your labs and other runs in progress
+stay. So does a resource that the command cannot attribute to an ended run: it then
+names the resource and keeps the run's files.
 
 - It finds the runs in the temporary directory of your session (`TMPDIR`): run it with
-  the same one as the interrupted tests, and with the same Docker context.
+  the same one as the interrupted tests. With another Docker daemon than theirs, it
+  leaves them.
 - The proxy's own container is not covered yet. When one is left, the command prints
   how to remove it.
 - Runs from before this command existed carry no mark, so it leaves them alone.
