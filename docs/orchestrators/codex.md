@@ -39,7 +39,7 @@ The adapter exposes these settings through `--set`:
 |---|---|---|
 | `codex-version` | Codex CLI release: `latest` or an exact release | `latest` |
 | `model` | Codex model name passed through LiteLLM | `gpt-6.1-sol` |
-| `auth-mode` | How the agent logs in: `subscription` or `api-key` | `subscription` |
+| `auth-mode` | `subscription` or `api-key`. Both need the credentials of `taxiway credentials codex`; `api-key` only skips their check before the lab is created, and the `gateway` phase then stops without them: see [Models And Lifecycle](../how-to/gateway.md#models-and-lifecycle) | `subscription` |
 
 The model name should match a Codex model name declared in LiteLLM, such as
 `gpt-6.1-sol`, `gpt-6-astra`, or `gpt-6-luna`.
