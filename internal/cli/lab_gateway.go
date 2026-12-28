@@ -99,10 +99,11 @@ func ensureLabGatewayEnv(state *RootState, ref config.LabRef) error {
 	return writeLabGatewayEnv(stateDir, ref, values)
 }
 
-// ensureLabLiteLLMSidecar brings the lab's gateway up. Applying another
-// configuration restarts a running gateway, which can interrupt agents at work:
-// without applyConfig, a running gateway keeps its own and the command that
-// applies the current one is printed.
+// ensureLabLiteLLMSidecar brings the lab's gateway up, and applies a changed
+// Compose definition, such as another image or key. Both restart a running gateway,
+// which can interrupt agents at work, so a change in the mounted files alone, such as
+// the model list, needs applyConfig: without it, the gateway keeps its own and the
+// command that applies the current one is printed.
 func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.LabRef, applyConfig bool) error {
 	if state.Flags.DryRun || state.Driver.Name() == "mock" {
 		return nil
@@ -120,8 +121,9 @@ func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.L
 	if err != nil {
 		return err
 	}
+	restart := gateway == labGatewayRedefined || applyConfig && (gateway == labGatewayOutdated || gateway == labGatewayUnknown)
 	// The files must keep describing the gateway that runs.
-	leaveRunning := !applyConfig && gateway.needsRestart()
+	leaveRunning := !restart && (gateway == labGatewayOutdated || gateway == labGatewayUnknown)
 	if leaveRunning {
 		reportLabGatewayLeftRunning(os.Stderr, state, ref.Lab, gateway)
 	}
@@ -148,7 +150,7 @@ func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.L
 		return err
 	}
 	args := []string{"up", "-d"}
-	if applyConfig && gateway.needsRestart() {
+	if restart {
 		reportLabGatewayRestart(os.Stderr, ref.Lab)
 		// Compose can find nothing to change although the gateway loaded other files:
 		// a command was cut, then the container was started again by hand. Only the

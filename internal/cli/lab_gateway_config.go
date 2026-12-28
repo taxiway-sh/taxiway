@@ -136,21 +136,45 @@ type labGatewayConfigState int
 const (
 	labGatewayNotRunning labGatewayConfigState = iota
 	labGatewayCurrent
+	// labGatewayRedefined has another Compose definition, such as an image or a key.
+	labGatewayRedefined
+	// labGatewayOutdated differs only in the files that LiteLLM reads when it starts.
 	labGatewayOutdated
 	// labGatewayUnknown is a gateway created before Taxiway recorded its configuration.
 	labGatewayUnknown
 )
 
-func (gateway labGatewayConfigState) needsRestart() bool {
-	return gateway == labGatewayOutdated || gateway == labGatewayUnknown
+var composeConfigLabel = regexp.MustCompile(`(?m)^ +labels:\n +` + regexp.QuoteMeta(labGatewayConfigLabel) + `: .*\n`)
+
+const (
+	applyingDefinition = "definition"
+	applyingFiles      = "files"
+)
+
+// definitionChanged compares the Compose file with the plan, without the label that
+// follows the mounted files. The texts hold keys: they are compared in memory only.
+// The file describes the gateway that runs, unless a command stopped while it
+// applied another definition.
+func (plan labLiteLLMSidecarPlan) definitionChanged() (bool, error) {
+	applying, err := os.ReadFile(plan.applyingPath())
+	if err != nil && !os.IsNotExist(err) {
+		return false, fmt.Errorf("read the lab gateway change: %w", err)
+	}
+	if string(applying) == applyingDefinition {
+		return true, nil
+	}
+	compose, err := os.ReadFile(plan.Files.ComposePath)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read lab LiteLLM compose: %w", err)
+	}
+	return composeConfigLabel.ReplaceAllString(string(compose), "") != composeConfigLabel.ReplaceAllString(plan.compose, ""), nil
 }
 
 // runningState compares the plan with the running container's label, not with the
 // files alone: a command can stop between writing them and restarting the gateway.
-//
-// The label covers no credential. A new gateway or Langfuse key shows only in the
-// Compose file, which describes the running gateway unless a command stopped
-// while it applied another one.
 func (plan labLiteLLMSidecarPlan) runningState(ctx context.Context) (labGatewayConfigState, error) {
 	container := plan.container()
 	out, err := exec.CommandContext(ctx, "docker", "ps", "--filter", "name=^/?"+container+"$",
@@ -163,36 +187,45 @@ func (plan labLiteLLMSidecarPlan) runningState(ctx context.Context) (labGatewayC
 		return labGatewayNotRunning, fmt.Errorf("read the state of lab gateway %s: %w", container, err)
 	}
 	fields := strings.Fields(string(out))
-	switch {
-	case len(fields) == 0:
+	if len(fields) == 0 {
 		return labGatewayNotRunning, nil
+	}
+	redefined, err := plan.definitionChanged()
+	if err != nil {
+		return labGatewayNotRunning, err
+	}
+	switch {
+	case redefined:
+		return labGatewayRedefined, nil
 	case len(fields) == 1:
 		return labGatewayUnknown, nil
 	case fields[1] != plan.ConfigHash || fileExists(plan.applyingPath()):
-		return labGatewayOutdated, nil
-	}
-	compose, err := os.ReadFile(plan.Files.ComposePath)
-	if err != nil && !os.IsNotExist(err) {
-		return labGatewayNotRunning, fmt.Errorf("read lab LiteLLM compose: %w", err)
-	}
-	if string(compose) != plan.compose {
 		return labGatewayOutdated, nil
 	}
 	return labGatewayCurrent, nil
 }
 
 // applyingPath exists while the files may describe a gateway that no container has
-// yet. A stopped container counts too: it can be started again by hand.
+// yet, and says what changes. A stopped container counts too: it can be started again
+// by hand.
 func (plan labLiteLLMSidecarPlan) applyingPath() string {
 	return filepath.Join(filepath.Dir(plan.Files.ComposePath), "applying")
 }
 
 func (plan labLiteLLMSidecarPlan) markApplying() error {
+	redefined, err := plan.definitionChanged()
+	if err != nil {
+		return err
+	}
+	change := applyingFiles
+	if redefined {
+		change = applyingDefinition
+	}
 	path := plan.applyingPath()
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("create lab LiteLLM sidecar dir: %w", err)
 	}
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(change), 0o600); err != nil {
 		return fmt.Errorf("record the lab gateway change: %w", err)
 	}
 	return nil
@@ -210,7 +243,7 @@ func (plan labLiteLLMSidecarPlan) markApplied() error {
 func reportLabGatewayLeftRunning(w io.Writer, state *RootState, lab string, gateway labGatewayConfigState) {
 	var problem string
 	switch gateway {
-	case labGatewayOutdated:
+	case labGatewayRedefined, labGatewayOutdated:
 		problem = "still runs with an earlier configuration, so its models or keys can differ from the current ones"
 	case labGatewayUnknown:
 		problem = "was created before Taxiway recorded gateway configurations, so Taxiway cannot tell whether it has the current one"

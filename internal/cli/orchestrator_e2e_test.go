@@ -472,7 +472,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	})
 
 	// LiteLLM reads its model list only when it starts, and a restart can cut the
-	// responses in progress: only a command that asks for it may restart the gateway.
+	// responses in progress: for another model list, only a command that asks for it may.
 	ref := config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()}
 	var addedModel, gatewayBefore, gatewayApplied string
 	var restoreCatalog func(*testing.T)
@@ -483,7 +483,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		gatewayBefore = e2eGatewayGeneration(fixtureT, state, ref)
 	})
 	runE2EStep(t, e2eCommandStepAt("changed-catalog", "create"), func(t *testing.T) {
-		shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "create", lab, "--type", orch) })
+		shown := e2eStderrOf(t, func() { runE2ECommand(t, root, tb, "create", lab, "--type", orch) })
 		runE2EAssert(t, "assert:running-gateway-left-alone", func(t *testing.T) {
 			assertE2EGatewayLeftAlone(t, state, ref, shown, gatewayBefore, addedModel)
 		})
@@ -491,7 +491,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	runE2EStep(t, e2eCommandStepAt("changed-catalog", "gateway"), func(t *testing.T) {
 		database := strings.TrimSuffix(e2eLabLiteLLMContainer(state, ref), "-litellm-1") + "-postgres-1"
 		databaseBefore := e2eContainerGeneration(t, database)
-		shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "gateway", lab) })
+		shown := e2eStderrOf(t, func() { runE2ECommand(t, root, tb, "gateway", lab) })
 		gatewayApplied = e2eGatewayGeneration(t, state, ref)
 		runE2EAssert(t, "assert:changed-models-served", func(t *testing.T) {
 			require.Contains(t, shown, "Restarting the gateway of lab")
@@ -501,7 +501,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 	})
 	runE2EStep(t, e2eCommandStepAt("unchanged-catalog", "gateway"), func(t *testing.T) {
-		shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "gateway", lab) })
+		shown := e2eStderrOf(t, func() { runE2ECommand(t, root, tb, "gateway", lab) })
 		runE2EAssert(t, "assert:unchanged-gateway-not-restarted", func(t *testing.T) {
 			require.NotContains(t, shown, "Restarting the gateway of lab")
 			require.Equal(t, gatewayApplied, e2eGatewayGeneration(t, state, ref))
@@ -634,13 +634,13 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			gatewayBefore = e2eGatewayGeneration(fixtureT, state, ref)
 		})
 		runE2EStep(t, e2eCommandStepAt("changed-catalog", "up"), func(t *testing.T) {
-			shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "up", lab, "--type", orch, "--skip-auth-check") })
+			shown := e2eStderrOf(t, func() { runE2ECommand(t, root, tb, "up", lab, "--type", orch, "--skip-auth-check") })
 			runE2EAssert(t, "assert:running-gateway-left-alone", func(t *testing.T) {
 				assertE2EGatewayLeftAlone(t, state, ref, shown, gatewayBefore, addedModel)
 			})
 		})
 		runE2EStep(t, e2eCommandStepAt("changed-catalog", "start"), func(t *testing.T) {
-			shown := stderrOf(t, func() { runE2ECommand(t, root, tb, "start", lab) })
+			shown := e2eStderrOf(t, func() { runE2ECommand(t, root, tb, "start", lab) })
 			runE2EAssert(t, "assert:running-gateway-left-alone", func(t *testing.T) {
 				assertE2EGatewayLeftAlone(t, state, ref, shown, gatewayBefore, addedModel)
 			})
@@ -654,7 +654,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			gatewayBefore = e2eGatewayGeneration(fixtureT, state, ref)
 		})
 		runE2EStep(t, e2eCommandStepAt("running-lab", "up", "--set=model=<added>"), func(t *testing.T) {
-			shown := stderrOf(t, func() {
+			shown := e2eStderrOf(t, func() {
 				runE2ECommand(t, root, tb, "up", lab, "--type", orch, "--skip-auth-check", "--set", "model="+addedModel)
 			})
 			runE2EAssert(t, "assert:selected-model-served", func(t *testing.T) {
@@ -4377,10 +4377,32 @@ func e2eContainerGeneration(t *testing.T, container string) string {
 	return string(out)
 }
 
+// e2eStderrOf returns what a command writes to the process's stderr, and logs it
+// without secrets when the command fails.
+func e2eStderrOf(t *testing.T, run func()) string {
+	t.Helper()
+	file, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	require.NoError(t, err)
+	defer file.Close()
+	original := os.Stderr
+	defer func() {
+		os.Stderr = original
+		if t.Failed() {
+			shown, _ := os.ReadFile(file.Name())
+			t.Logf("stderr:\n%s", redactE2EDiagnosticSecrets(string(shown)))
+		}
+	}()
+	os.Stderr = file
+	run()
+	shown, err := os.ReadFile(file.Name())
+	require.NoError(t, err)
+	return string(shown)
+}
+
 func assertE2EGatewayLeftAlone(t *testing.T, state *RootState, ref config.LabRef, shown, before, added string) {
 	t.Helper()
 	require.Contains(t, shown, "still runs with an earlier configuration")
-	require.Equal(t, before, e2eGatewayGeneration(t, state, ref), "a command without a request must not restart a running gateway")
+	require.Equal(t, before, e2eGatewayGeneration(t, state, ref), "another model list alone must not restart a running gateway")
 	require.NotContains(t, e2eServedModelNames(t, state, ref), added)
 }
 

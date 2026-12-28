@@ -117,7 +117,7 @@ func countLines(t *testing.T, path string) int {
 	return strings.Count(string(data), "\n")
 }
 
-func TestRunningGatewayChangesConfigurationOnlyOnRequest(t *testing.T) {
+func TestRunningGatewayChangesModelsOnlyOnRequest(t *testing.T) {
 	state, ref, stateDir, _ := gatewaySelectionTestState(t, gatewayCatalogOne, "anthropic", "")
 	docker := fakeGatewayDocker(t)
 	composePath := filepath.Join(labGatewayDir(stateDir, ref), "litellm.compose.yml")
@@ -195,63 +195,96 @@ func TestRunningGatewayChangesConfigurationOnlyOnRequest(t *testing.T) {
 	require.NotContains(t, read(configPath), "model_name: two")
 }
 
-// The label covers no key, so a new one is found in the Compose file.
-func TestRunningGatewayChangesKeysOnlyOnRequest(t *testing.T) {
+// A plain up applies another Compose definition, and says that it restarts the gateway.
+func TestRunningGatewayAppliesAChangedDefinition(t *testing.T) {
 	state, ref, stateDir, _ := gatewaySelectionTestState(t, gatewayCatalogOne, "anthropic", "")
 	docker := fakeGatewayDocker(t)
+	composePath := filepath.Join(labGatewayDir(stateDir, ref), "litellm.compose.yml")
 	run := func(apply bool) string {
 		return stderrOf(t, func() {
 			require.NoError(t, ensureLabLiteLLMSidecar(context.Background(), state, ref, apply))
 		})
+	}
+	cut := func() {
+		require.NoError(t, os.WriteFile(filepath.Join(docker, "cut"), nil, 0o600))
+		require.Error(t, ensureLabLiteLLMSidecar(context.Background(), state, ref, false))
+		require.NoError(t, os.Remove(filepath.Join(docker, "cut")))
 	}
 	setKeys := func(gateway, langfuse string) {
 		require.NoError(t, writeLabGatewayEnv(stateDir, ref, map[string]string{
 			labLiteLLMAPIKeyEnv: gateway, labLangfuseProjectPublicKeyEnv: "fixture-public", labLangfuseProjectSecretKeyEnv: langfuse,
 		}))
 	}
-	starts := func() int { return countLines(t, filepath.Join(docker, "starts")) }
-	const restarting = "Restarting the gateway of lab \"demo\""
-	const outdated = "still runs with an earlier configuration"
-
-	setKeys("fixture-key-a", "fixture-secret-a")
-	require.Empty(t, run(true))
-	for number, keys := range [][2]string{{"fixture-key-b", "fixture-secret-a"}, {"fixture-key-b", "fixture-secret-b"}} {
-		setKeys(keys[0], keys[1])
-		for range 2 {
-			require.Contains(t, run(false), outdated)
-			require.Equal(t, number+1, starts())
-		}
-		require.Contains(t, run(true), restarting)
-		require.Equal(t, number+2, starts())
-		require.Empty(t, run(false))
-		require.Empty(t, run(true))
+	formerVersion := func(change func(string) string) {
+		compose, err := os.ReadFile(composePath)
+		require.NoError(t, err)
+		former := change(string(compose))
+		require.False(t, former == string(compose), "the fixture must change the Compose file")
+		require.NoError(t, os.WriteFile(composePath, []byte(former), 0o600))
+	}
+	formerImage := func(compose string) string {
+		return strings.Replace(compose, "image: litellm/litellm:", "image: litellm/litellm:0.", 1)
+	}
+	withoutLabel := func(compose string) string {
+		start := strings.Index(compose, "    labels:\n")
+		end := strings.Index(compose, "    image: litellm/")
+		require.True(t, start > 0 && end > start)
+		return compose[:start] + compose[end:]
+	}
+	starts := 0
+	requireRestart := func(change string) {
+		t.Helper()
+		shown := run(false)
+		starts++
+		require.Contains(t, shown, "Restarting the gateway of lab \"demo\"", change)
+		require.Equal(t, 1, strings.Count(shown, "\n"), change)
+		require.Equal(t, starts, countLines(t, filepath.Join(docker, "starts")), change)
+		require.Empty(t, run(false), change)
+		require.Empty(t, run(true), change)
+		require.Equal(t, starts, countLines(t, filepath.Join(docker, "starts")), change)
 	}
 
-	// Cut after the files are written: they hold the new key, the gateway does not.
-	setKeys("fixture-key-c", "fixture-secret-b")
-	require.NoError(t, os.WriteFile(filepath.Join(docker, "cut"), nil, 0o600))
-	require.Error(t, ensureLabLiteLLMSidecar(context.Background(), state, ref, true))
-	require.NoError(t, os.Remove(filepath.Join(docker, "cut")))
-	require.Contains(t, run(false), outdated)
-	require.Equal(t, 3, starts())
-	require.Contains(t, run(true), restarting)
-	require.Equal(t, 4, starts())
 	require.Empty(t, run(false))
+	starts++
+	setKeys("fixture-key", "fixture-secret-a")
+	requireRestart("tracing turned on")
+	setKeys("fixture-key", "fixture-secret-b")
+	requireRestart("another Langfuse key")
+	setKeys("fixture-key-b", "fixture-secret-b")
+	requireRestart("another gateway key")
+
+	formerVersion(formerImage)
+	requireRestart("another image")
+	formerVersion(formerImage)
+	formerVersion(withoutLabel)
+	require.NoError(t, os.WriteFile(filepath.Join(docker, "label"), []byte("\n"), 0o600))
+	requireRestart("another image, for a gateway without a label")
+
+	formerVersion(formerImage)
+	require.NoError(t, os.WriteFile(liteLLMModelsAssetPath(state), []byte(gatewayCatalogTwo), 0o644))
+	requireRestart("another image and another catalog")
+	generated, err := os.ReadFile(liteLLMConfigStatePath(labGatewayDir(stateDir, ref)))
+	require.NoError(t, err)
+	require.Contains(t, string(generated), "model_name: two", "one restart applies both")
+
+	setKeys("fixture-key-c", "fixture-secret-b")
+	cut()
+	requireRestart("a command cut before the restart")
 
 	// The same cut while the gateway is stopped; its container is then started by hand.
 	label, err := os.ReadFile(filepath.Join(docker, "label"))
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(filepath.Join(docker, "label")))
 	setKeys("fixture-key-d", "fixture-secret-b")
-	require.NoError(t, os.WriteFile(filepath.Join(docker, "cut"), nil, 0o600))
-	require.Error(t, ensureLabLiteLLMSidecar(context.Background(), state, ref, true))
-	require.NoError(t, os.Remove(filepath.Join(docker, "cut")))
+	cut()
 	require.NoError(t, os.WriteFile(filepath.Join(docker, "label"), label, 0o600))
-	require.Contains(t, run(false), outdated)
-	require.Equal(t, 4, starts())
-	require.Contains(t, run(true), restarting)
-	require.Equal(t, 5, starts())
-	require.Empty(t, run(false))
+	requireRestart("a command cut while the gateway was stopped")
+
+	// The line that this version adds is not a change of definition.
+	formerVersion(withoutLabel)
+	require.NoError(t, os.WriteFile(filepath.Join(docker, "label"), []byte("\n"), 0o600))
+	require.Contains(t, run(false), "Taxiway cannot tell")
+	require.Equal(t, starts, countLines(t, filepath.Join(docker, "starts")))
 }
 
 // A command is cut while it applies another catalog, the container is started again
@@ -316,6 +349,10 @@ func TestStartReportsAnOutdatedGateway(t *testing.T) {
 	after, err := os.ReadFile(liteLLMConfigStatePath(labGatewayDir(stateDir, ref)))
 	require.NoError(t, err)
 	require.Equal(t, string(before), string(after))
+	require.Equal(t, calls, countLines(t, filepath.Join(docker, "compose")))
+
+	require.NoError(t, writeLabGatewayEnv(stateDir, ref, map[string]string{labLiteLLMAPIKeyEnv: "fixture-key-b"}))
+	require.Contains(t, report(), "still runs with an earlier configuration", "start does not apply another definition")
 	require.Equal(t, calls, countLines(t, filepath.Join(docker, "compose")))
 
 	require.NoError(t, os.WriteFile(liteLLMModelsAssetPath(state), []byte("models: []"), 0o644))

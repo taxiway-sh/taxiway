@@ -139,14 +139,24 @@ than about 10 more seconds can be cut. Other labs keep their own gateways. A
 gateway that already has the current configuration is not restarted.
 
 When the `gateway` phase is already done, `taxiway up` and `taxiway run` without
-these options leave a running gateway alone, as `taxiway create` and
-`taxiway start` always do. When its configuration is out of date, they name the
-lab and the command to run. For a gateway created by an earlier Taxiway
-version, they say that Taxiway cannot tell; `taxiway gateway <lab>` settles it.
+these options, and `taxiway create`, do one of these for a running gateway:
+
+- If its container definition changed, for example the LiteLLM version after a
+  Taxiway update or a gateway key, they restart it and say so. The restart also
+  applies the current model list.
+- If only its model list or another file that LiteLLM reads changed, they leave
+  it alone and name the command to run.
+- If it was created by an earlier Taxiway version and its container definition
+  did not change, they leave it alone and say that Taxiway cannot tell;
+  `taxiway gateway <lab>` settles it.
+
+`taxiway start`, and `taxiway up` or `taxiway run` with `--skip-gateway`, never
+restart a gateway: before they start the agents, they only report one that is, or
+can be, out of date.
 
 Taxiway does not detect a literal `api_key` replaced by another one in the
-catalog, nor a change in an `api_base` outside its scheme, host and port. After one, run
-`taxiway down <lab>`, then `taxiway up <lab>`.
+catalog, nor a change in an `api_base` outside its scheme, host and port. After
+one, run `taxiway down <lab>`, then `taxiway up <lab>`.
 
 The bundled LiteLLM version is 1.103.2. Compatibility shims preserve signed
 thinking blocks with omitted text during Anthropic tool replay and the explicit

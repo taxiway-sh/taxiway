@@ -96,13 +96,7 @@ func stderrOf(t *testing.T, run func()) string {
 	require.NoError(t, err)
 	defer file.Close()
 	original := os.Stderr
-	defer func() {
-		os.Stderr = original
-		if t.Failed() {
-			shown, _ := os.ReadFile(file.Name())
-			t.Logf("stderr:\n%s", shown)
-		}
-	}()
+	defer func() { os.Stderr = original }()
 	os.Stderr = file
 	run()
 	shown, err := os.ReadFile(file.Name())
