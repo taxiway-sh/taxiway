@@ -314,9 +314,12 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	store := recording.NewStore(stateDir, lab)
-	idx, err := store.Load()
+	idx, err := store.LoadValid()
 	if err != nil {
 		return err
+	}
+	if err := idx.InvalidError(func(s recording.Session) bool { return s.State == recording.StateRecording }); err != nil {
+		return fmt.Errorf("a recording of lab %q is marked active, but its entry cannot be used; correct or delete that entry before starting a new one: %w", lab, err)
 	}
 	if active, ok := idx.LatestActive(); ok {
 		if recordingStateNow(ctx, state, active) == recordingEnded {
@@ -376,7 +379,7 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	store := recording.NewStore(stateDir, lab)
-	idx, err := store.Load()
+	idx, err := store.LoadValid()
 	if err != nil {
 		return err
 	}
@@ -390,6 +393,11 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 		session, ok = idx.LatestActive()
 	}
 	if !ok {
+		if err := idx.InvalidError(func(s recording.Session) bool {
+			return s.State == recording.StateRecording && (name == "" || s.Name == name)
+		}); err != nil {
+			return err
+		}
 		return fmt.Errorf("no active recording found for lab %q", lab)
 	}
 
@@ -455,20 +463,23 @@ func recordingStateNow(ctx context.Context, state *RootState, session recording.
 func runRecordList(cmd *cobra.Command, state *RootState, lab string) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	store := recording.NewStore(stateDir, lab)
-	idx, err := store.Load()
+	idx, err := store.LoadValid()
 	if err != nil {
 		return err
 	}
+	invalidErr := idx.InvalidError(nil)
 	if len(idx.Sessions) == 0 {
-		fmt.Fprintln(cmd.OutOrStdout(), "(no recordings found)")
-		return nil
+		if invalidErr == nil {
+			fmt.Fprintln(cmd.OutOrStdout(), "(no recordings found)")
+		}
+		return invalidErr
 	}
 	rows := make([]recordListRow, 0, len(idx.Sessions))
 	for _, session := range idx.Sessions {
 		rows = append(rows, recordListRowFromSession(session, recordingStateNow(cmd.Context(), state, session)))
 	}
 	printRecordListRows(cmd.OutOrStdout(), false, rows)
-	return nil
+	return invalidErr
 }
 
 func runRecordListAll(cmd *cobra.Command, state *RootState) error {
@@ -488,10 +499,13 @@ func runRecordListAll(cmd *cobra.Command, state *RootState) error {
 			continue
 		}
 		store := recording.NewStore(stateDir, entry.Name())
-		idx, err := store.Load()
+		idx, err := store.LoadValid()
 		if err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recordings for lab %q: %v\n", entry.Name(), err)
 			continue
+		}
+		for _, invalid := range idx.Invalid {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recordings for lab %q: %v\n", entry.Name(), invalid.Err)
 		}
 		sessions = append(sessions, idx.Sessions...)
 	}
@@ -576,18 +590,28 @@ func runRecordRmByID(cmd *cobra.Command, state *RootState, lab, recordingID stri
 func removeRecording(cmd *cobra.Command, state *RootState, lab, name, recordingID string, force bool) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	store := recording.NewStore(stateDir, lab)
-	idx, err := store.Load()
+	idx, err := store.LoadValid()
 	if err != nil {
 		return err
 	}
+	matches := func(s recording.Session) bool {
+		return (recordingID != "" && s.ID == recordingID) || (recordingID == "" && s.Name == name)
+	}
+	ambiguous := fmt.Errorf("recording name %q is ambiguous for lab %q; use --id from record list", name, lab)
 	selected := -1
 	for i, candidate := range idx.Sessions {
-		if (recordingID != "" && candidate.ID == recordingID) || (recordingID == "" && candidate.Name == name) {
+		if matches(candidate) {
 			if selected != -1 {
-				return fmt.Errorf("recording name %q is ambiguous for lab %q; use --id from record list", name, lab)
+				return ambiguous
 			}
 			selected = i
 		}
+	}
+	if err := idx.InvalidError(matches); err != nil {
+		if selected >= 0 && recordingID == "" {
+			return ambiguous
+		}
+		return err
 	}
 	if selected < 0 {
 		return fmt.Errorf("recording %q not found for lab %q", name+recordingID, lab)

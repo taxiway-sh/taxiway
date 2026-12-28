@@ -92,6 +92,25 @@ the lab stops. What followed is not in the cast. Run `record stop` to close the
 entry, then start a new recording. Global listing warns by lab name when an index cannot be read and
 continues with the healthy labs.
 
+Recordings stay usable after you move the state directory with its contents.
+Taxiway looks for each cast by its file name, only in the lab's recordings
+directory.
+
+An index entry is invalid when its cast path is not one that `record start`
+writes for this lab, or when its cast is a symbolic link. Taxiway never opens
+what such an entry points to:
+
+| Command | With an invalid entry |
+|---|---|
+| `record list <lab>` | Shows the other recordings, reports the entry, exits 1 |
+| `record list` | Shows the other recordings and prints a warning |
+| `record stop`, `record rm` | Refuses that entry; the others can be stopped or removed |
+| `record start` | Refuses only if the entry is marked active |
+| `record analyze` | Refuses to run, even for another recording |
+
+No command changes or removes an invalid entry. The message names the index
+file: correct or delete the entry there.
+
 ## Replay Recordings
 
 Serve the browser player for a lab:

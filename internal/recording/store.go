@@ -39,6 +39,26 @@ type Session struct {
 
 type Index struct {
 	Sessions []Session `json:"sessions"`
+	// Invalid holds the entries that LoadValid refused. Save writes them back
+	// unchanged; nothing reads or removes what they point to.
+	Invalid []InvalidSession `json:"-"`
+}
+
+type InvalidSession struct {
+	Session Session
+	Err     error
+}
+
+// InvalidError joins the errors of the invalid entries that match, or of all of
+// them when match is nil. It returns nil when there are none.
+func (idx Index) InvalidError(match func(Session) bool) error {
+	var errs []error
+	for _, invalid := range idx.Invalid {
+		if match == nil || match(invalid.Session) {
+			errs = append(errs, invalid.Err)
+		}
+	}
+	return errors.Join(errs...)
 }
 
 type Store struct {
@@ -81,7 +101,22 @@ func NewID(t time.Time, name string) (string, error) {
 	return t.UTC().Format("20060102-150405") + "-" + name + "-" + rand.Text(), nil
 }
 
+// Load reads the index and fails if one of its entries is invalid.
 func (s Store) Load() (Index, error) {
+	idx, err := s.LoadValid()
+	if err != nil {
+		return Index{}, err
+	}
+	if err := idx.InvalidError(nil); err != nil {
+		return Index{}, err
+	}
+	return idx, nil
+}
+
+// LoadValid reads the index and sets its invalid entries apart, so that one of
+// them does not hide the others. Cast paths point into the recordings directory
+// as it is now: the state directory may have moved since they were saved.
+func (s Store) LoadValid() (Index, error) {
 	root, err := s.OpenRoot(false)
 	if errors.Is(err, os.ErrNotExist) {
 		return Index{}, nil
@@ -97,14 +132,21 @@ func (s Store) Load() (Index, error) {
 	if err != nil {
 		return Index{}, fmt.Errorf("recording: read index: %w", err)
 	}
-	var idx Index
-	if err := json.Unmarshal(data, &idx); err != nil {
+	var saved, idx Index
+	if err := json.Unmarshal(data, &saved); err != nil {
 		return Index{}, fmt.Errorf("recording: parse index: %w", err)
 	}
-	for _, session := range idx.Sessions {
-		if err := s.validateSession(root, session); err != nil {
-			return Index{}, err
+	for _, session := range saved.Sessions {
+		name, err := s.validateSession(root, session)
+		if err != nil {
+			err = fmt.Errorf("recording entry %q of %s: %w", session.ID, s.path, err)
+			idx.Invalid = append(idx.Invalid, InvalidSession{Session: session, Err: err})
+			continue
 		}
+		if name != "" {
+			session.CastPathHost = filepath.Join(s.dir, name)
+		}
+		idx.Sessions = append(idx.Sessions, session)
 	}
 	sortSessions(idx.Sessions)
 	return idx, nil
@@ -117,12 +159,16 @@ func (s Store) Save(idx Index) error {
 	}
 	defer root.Close()
 	for _, session := range idx.Sessions {
-		if err := s.validateSession(root, session); err != nil {
+		if _, err := s.validateSession(root, session); err != nil {
 			return err
 		}
 	}
-	sortSessions(idx.Sessions)
-	data, err := json.MarshalIndent(idx, "", "  ")
+	saved := Index{Sessions: append([]Session{}, idx.Sessions...)}
+	for _, invalid := range idx.Invalid {
+		saved.Sessions = append(saved.Sessions, invalid.Session)
+	}
+	sortSessions(saved.Sessions)
+	data, err := json.MarshalIndent(saved, "", "  ")
 	if err != nil {
 		return fmt.Errorf("recording: marshal index: %w", err)
 	}
@@ -183,6 +229,10 @@ func (s Store) OpenRoot(create bool) (*os.Root, error) {
 	return root, nil
 }
 
+// castName returns the file name of a cast. The saved host path must be the one
+// that record start writes, <state directory>/<lab>/recordings/<name>.cast, in
+// this state directory or in the one it moved from. Callers use only the name,
+// inside OpenRoot: they never open the saved path itself.
 func (s Store) castName(session Session) (string, error) {
 	if err := ValidateName(session.ID); err != nil {
 		return "", err
@@ -193,19 +243,16 @@ func (s Store) castName(session Session) (string, error) {
 	if session.CastPathHost == "" {
 		return "", nil
 	}
-	dir, err := filepath.Abs(s.dir)
-	if err != nil {
-		return "", err
-	}
-	path, err := filepath.Abs(session.CastPathHost)
-	if err != nil {
-		return "", err
-	}
-	name, err := filepath.Rel(dir, path)
-	if err != nil || name != filepath.Base(name) || name == "." || !strings.HasSuffix(name, ".cast") {
+	path := filepath.Clean(session.CastPathHost)
+	name, dir := filepath.Base(path), filepath.Dir(path)
+	if filepath.Base(dir) != "recordings" || filepath.Base(filepath.Dir(dir)) != s.lab {
 		return "", fmt.Errorf("recording: cast path is outside the lab recordings directory")
 	}
-	if err := ValidateName(strings.TrimSuffix(name, ".cast")); err != nil {
+	base, ok := strings.CutSuffix(name, ".cast")
+	if !ok {
+		return "", fmt.Errorf("recording: cast file must have the .cast extension")
+	}
+	if err := ValidateName(base); err != nil {
 		return "", fmt.Errorf("recording: invalid cast filename: %w", err)
 	}
 	if session.CastPath != "" && session.CastPath != "/lab/recordings/"+name {
@@ -214,22 +261,23 @@ func (s Store) castName(session Session) (string, error) {
 	return name, nil
 }
 
-func (s Store) validateSession(root *os.Root, session Session) error {
+// validateSession returns the file name of the cast, empty when there is none.
+func (s Store) validateSession(root *os.Root, session Session) (string, error) {
 	name, err := s.castName(session)
 	if err != nil || name == "" {
-		return err
+		return "", err
 	}
 	info, err := root.Lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return name, nil
 	} // Interrupted launches remain recoverable.
 	if err != nil {
-		return err
+		return "", err
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("recording: cast must not be a symbolic link")
+		return "", fmt.Errorf("recording: cast must not be a symbolic link")
 	}
-	return nil
+	return name, nil
 }
 
 func (s Store) ReadCast(session Session) ([]byte, error) {
@@ -238,10 +286,7 @@ func (s Store) ReadCast(session Session) ([]byte, error) {
 		return nil, err
 	}
 	defer root.Close()
-	if err := s.validateSession(root, session); err != nil {
-		return nil, err
-	}
-	name, err := s.castName(session)
+	name, err := s.validateSession(root, session)
 	if err != nil {
 		return nil, err
 	}
