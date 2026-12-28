@@ -1053,7 +1053,7 @@ func TestResumeDryRunShowsStoppedLabRestart(t *testing.T) {
 	// the flags of a run stay set for the next one.
 	out, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "start", "--set", "model=claude-opus-4-8", "--dry-run")
 	require.NoError(t, err)
-	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its configuration changed")
+	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its configuration changed, or if Taxiway cannot tell")
 	require.NotContains(t, out, "container definition")
 }
 
