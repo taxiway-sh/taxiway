@@ -147,6 +147,75 @@ func TestRecordStartUsesStableRecordingSizeAndResizesTargetTmux(t *testing.T) {
 	require.Contains(t, joined, "tmux attach-session -f read-only,ignore-size -t sampleorch")
 }
 
+func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
+	const (
+		asciinema2 = "usage: asciinema rec [-h] [--stdin] [--append] [--raw] [--overwrite]"
+		asciinema3 = "Usage: asciinema record [OPTIONS] <PATH>\n  -f, --output-format <FORMAT>\n  --window-size <COLSxROWS>"
+		v2Format   = "asciinema rec --overwrite --output-format asciicast-v2 -c"
+		oldCommand = "asciinema rec --overwrite -c"
+	)
+	for name, test := range map[string]struct {
+		help, session string
+		sessionExit   int
+		command, size string
+		resizes       bool
+	}{
+		"asciinema 2":                   {help: asciinema2, session: "1 220 60", command: oldCommand, size: "-x 160 -y 48", resizes: true},
+		"asciinema 3, nobody attached":  {help: asciinema3, session: "0 220 60\n", command: v2Format, size: "-x 160 -y 48", resizes: true},
+		"asciinema 3, terminal":         {help: asciinema3, session: "1 220 60\n", command: v2Format, size: "-x 220 -y 60"},
+		"asciinema 3, small terminal":   {help: asciinema3, session: "2 80 24\n", command: v2Format, size: "-x 80 -y 24"},
+		"asciinema 3, no size":          {help: asciinema3, command: v2Format, size: "-x 160 -y 48", resizes: true},
+		"asciinema 3, tmux fails":       {help: asciinema3, session: "1 220 60\n", sessionExit: 1, command: v2Format, size: "-x 160 -y 48", resizes: true},
+		"asciinema 3, not a size":       {help: asciinema3, session: "1 220 $(id)", command: v2Format, size: "-x 160 -y 48", resizes: true},
+		"asciinema 3, size of no tmux":  {help: asciinema3, session: "1 0 99999", command: v2Format, size: "-x 160 -y 48", resizes: true},
+		"asciinema 3, too many answers": {help: asciinema3, session: "1 220 60 1", command: v2Format, size: "-x 160 -y 48", resizes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildRecordTestRoot(t)
+			createRecordLab(t, state, mock, "demo", "sampleorch")
+			var commands [][]string
+			mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+				commands = append(commands, slices.Clone(req.Argv))
+				switch command := strings.Join(req.Argv, " "); {
+				case command == "asciinema rec --help":
+					return driver.MockExecResponse{Stdout: test.help}
+				case strings.HasPrefix(command, "tmux display-message -p -t sampleorch "):
+					return driver.MockExecResponse{Stdout: test.session, ExitCode: test.sessionExit}
+				}
+				return driver.MockExecResponse{}
+			}
+			_, _, err := execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "size")
+			require.NoError(t, err)
+			joined := joinedCommands(commands)
+			require.Contains(t, joined, test.command)
+			require.Contains(t, joined, "tmux new-session -d "+test.size+" -s")
+			require.Contains(t, joined, "tmux attach-session -f read-only,ignore-size -t sampleorch")
+			require.NotContains(t, joined, "--window-size")
+			if test.resizes {
+				require.Contains(t, joined, "tmux resize-window -t sampleorch "+test.size)
+			} else {
+				require.NotContains(t, joined, "tmux resize-window")
+			}
+		})
+	}
+}
+
+func TestRecordStartSavesNothingWhenAsciinemaCannotBeChecked(t *testing.T) {
+	root, state, mock, stdout, stderr := buildRecordTestRoot(t)
+	createRecordLab(t, state, mock, "demo", "sampleorch")
+	mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+		if strings.Join(req.Argv, " ") == "asciinema rec --help" {
+			return driver.MockExecResponse{ExitCode: 126}
+		}
+		return driver.MockExecResponse{}
+	}
+	_, _, err := execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "size")
+	require.ErrorContains(t, err, "cannot check asciinema: exit code 126")
+	idx, err := recording.NewStore(state.Flags.StateDir, "demo").Load()
+	require.NoError(t, err)
+	require.Empty(t, idx.Sessions)
+}
+
 func TestRecordStartUsesManifestShellCommand(t *testing.T) {
 	root, state, mock, stdout, stderr := buildRecordTestRoot(t)
 	createRecordLab(t, state, mock, "demo", "customorch")
@@ -541,7 +610,7 @@ func TestRecordStartPersistsBeforeLaunch(t *testing.T) {
 	createRecordLab(t, state, mock, "demo", "sampleorch")
 	launched := false
 	mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
-		if strings.Contains(strings.Join(req.Argv, " "), "asciinema rec") {
+		if strings.Contains(strings.Join(req.Argv, " "), "asciinema rec --overwrite") {
 			idx, err := recording.NewStore(config.StateDir(state.Flags.StateDir, state.RepoDir), "demo").Load()
 			require.NoError(t, err)
 			require.Len(t, idx.Sessions, 1)

@@ -35,11 +35,17 @@ taxiway record start mylab --name delivery-run
 Only one recording can be active for a lab at a time. Stop the active recording
 before starting another one.
 
-Taxiway starts recordings with a stable terminal size and aligns the target tmux
-session to that size before attaching in read-only mode, so your terminal size
-does not disrupt the recording. When you
-later open the lab shell, Taxiway resizes the live shell and active recordings
-to match your terminal.
+The recorder attaches to the lab session in read-only mode. The size of the
+recording depends on the asciinema version of the lab and on who uses the session:
+
+| At the start | Size of the recording | Lab session |
+|---|---|---|
+| No terminal attached | 160x48 | Resized to 160x48 |
+| Terminal attached, asciinema 3.x | Size of the session | Unchanged |
+| Terminal attached, asciinema 2.x | 160x48 | Resized to 160x48 |
+
+When you later open the lab shell, Taxiway resizes the live shell and active
+recordings to match your terminal. Recordings use the asciicast v2 format.
 
 ## Stop A Recording
 

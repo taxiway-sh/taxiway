@@ -343,6 +343,10 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 	if err := checkRecordingMount(ctx, d, driverID); err != nil {
 		return err
 	}
+	options, err := inspectRecorder(ctx, d, driverID, target)
+	if err != nil {
+		return err
+	}
 	session := recording.Session{
 		ID:              recordingID,
 		Name:            name,
@@ -362,7 +366,7 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 	}
 
 	// Save first: interrupted or ambiguous launches remain visible and recoverable.
-	if err := startRecordingProcess(ctx, d, driverID, target, recorderSession, castlab); err != nil {
+	if err := startRecordingProcess(ctx, d, driverID, target, recorderSession, castlab, options); err != nil {
 		return err
 	}
 	if castIsOnlyInLab(ctx, d, driverID, castlab, castHost) {
@@ -1529,25 +1533,87 @@ func openBrowserURL(url string) error {
 	return exec.Command(opener, args...).Run()
 }
 
-func startRecordingProcess(ctx context.Context, d driver.Driver, id string, target shellTarget, recorderSession, castPath string) error {
+// recorderOptions depends on the asciinema of the lab and on who uses its session.
+type recorderOptions struct {
+	formatArgs   string
+	cols, rows   int
+	resizeTarget bool
+}
+
+// inspectRecorder chooses how to record. asciinema 3 writes asciicast v3 unless
+// told otherwise, while analysis reads v2. It follows the size of the recorder's
+// tmux session: --window-size would fix the size and cut what a larger terminal,
+// attached later, shows. With asciinema 3, a session that somebody watches keeps
+// its size.
+func inspectRecorder(ctx context.Context, d driver.Driver, id string, target shellTarget) (recorderOptions, error) {
+	options := recorderOptions{cols: recordingDefaultCols, rows: recordingDefaultRows, resizeTarget: true}
+	help := labOutput{limit: 1 << 20}
+	res, err := d.Exec(ctx, id, driver.ExecRequest{Argv: []string{"asciinema", "rec", "--help"}, Stdout: &help})
+	if err != nil {
+		return options, fmt.Errorf("cannot check asciinema: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return options, fmt.Errorf("cannot check asciinema: exit code %d", res.ExitCode)
+	}
+	if !strings.Contains(help.String(), "--output-format") {
+		return options, nil
+	}
+	options.formatArgs = " --output-format asciicast-v2"
+	if !target.RequiresTmux || target.SessionName == "" {
+		return options, nil
+	}
+	size := labOutput{limit: 1 << 10}
+	res, err = d.Exec(ctx, id, driver.ExecRequest{
+		Argv:   []string{"tmux", "display-message", "-p", "-t", target.SessionName, "#{session_attached} #{window_width} #{window_height}"},
+		Stdout: &size,
+	})
+	if err != nil || res.ExitCode != 0 {
+		return options, nil
+	}
+	if cols, rows, ok := watchedSessionSize(size.String()); ok {
+		options.cols, options.rows, options.resizeTarget = cols, rows, false
+	}
+	return options, nil
+}
+
+// watchedSessionSize reads "<attached clients> <columns> <rows>". ok is false when
+// nobody is attached or when the answer is not a size that tmux can have.
+func watchedSessionSize(answer string) (cols, rows int, ok bool) {
+	const tmuxMaximum = 10000
+	fields := strings.Fields(answer)
+	if len(fields) != 3 {
+		return 0, 0, false
+	}
+	var values [3]int
+	for i, field := range fields {
+		value, err := strconv.Atoi(field)
+		if err != nil || value < 1 || value > tmuxMaximum {
+			return 0, 0, false
+		}
+		values[i] = value
+	}
+	return values[1], values[2], true
+}
+
+func startRecordingProcess(ctx context.Context, d driver.Driver, id string, target shellTarget, recorderSession, castPath string, options recorderOptions) error {
 	attachCommand := target.AttachCommand
 	if target.RequiresTmux && target.SessionName != "" {
 		attachCommand = "tmux attach-session -f read-only,ignore-size -t " + target.SessionName
 	}
 	attachCommand = "tmux set-option -t " + shellQuote(recorderSession) + " @taxiway-recorder-client \"$(tty)\" && exec " + attachCommand
 	resizeTargetCmd := ""
-	if target.RequiresTmux && target.SessionName != "" {
+	if options.resizeTarget && target.RequiresTmux && target.SessionName != "" {
 		resizeTargetCmd = fmt.Sprintf(
 			"tmux resize-window -t %s -x %d -y %d 2>/dev/null || true; ",
 			target.SessionName,
-			recordingDefaultCols,
-			recordingDefaultRows,
+			options.cols,
+			options.rows,
 		)
 	}
-	recordCmd := resizeTargetCmd + fmt.Sprintf("tmux new-session -d -x %d -y %d", recordingDefaultCols, recordingDefaultRows) +
+	recordCmd := resizeTargetCmd + fmt.Sprintf("tmux new-session -d -x %d -y %d", options.cols, options.rows) +
 		" -s " + shellQuote(recorderSession) +
 		" -c " + shellQuotePath(target.Workdir) +
-		" " + shellQuote("asciinema rec --overwrite -c "+shellQuote(attachCommand)+" "+shellQuotePath(castPath))
+		" " + shellQuote("asciinema rec --overwrite"+options.formatArgs+" -c "+shellQuote(attachCommand)+" "+shellQuotePath(castPath))
 	res, err := d.Exec(ctx, id, driver.ExecRequest{
 		Argv: []string{"/bin/sh", "-c", recordCmd},
 	})

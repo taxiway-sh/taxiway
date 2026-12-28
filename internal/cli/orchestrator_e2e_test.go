@@ -3479,9 +3479,13 @@ func assertE2EAsciicastFile(t *testing.T, path string) {
 	require.GreaterOrEqual(t, len(lines), 2, "asciicast must contain a header and at least one event")
 	var header struct {
 		Version int `json:"version"`
+		Width   int `json:"width"`
+		Height  int `json:"height"`
 	}
 	require.NoError(t, json.Unmarshal(lines[0], &header))
 	require.Equal(t, 2, header.Version)
+	// The scenarios start their recordings with no terminal attached.
+	require.Equal(t, []int{recordingDefaultCols, recordingDefaultRows}, []int{header.Width, header.Height})
 }
 
 func e2eGastownFixtureWorkspace(t *testing.T) e2eFixtureWorkspace {
