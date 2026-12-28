@@ -97,10 +97,10 @@ func TestMain(m *testing.M) {
 	}
 
 	code := m.Run()
+	_ = runLock.Close()
 	if err := endE2ERun(testRoot, daemon); err != nil {
 		fmt.Fprintf(os.Stderr, "WARN kept the folder of this E2E run for the next cleanup, %s: %v\n", testRoot, err)
 	}
-	_ = runLock.Close()
 	os.Exit(code)
 }
 

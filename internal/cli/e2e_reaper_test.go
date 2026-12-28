@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -30,17 +31,21 @@ var errE2EWithoutDocker = errors.New("no answer from Docker, or LAB_NO_DOCKER is
 
 var e2eContextID = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
-// lockE2ERun marks a run as alive until the returned file is closed. The kernel also
-// frees the lock of a killed process, and no other process can be taken for it. The
-// file gets its name once it is locked, so a run is never seen marked but unlocked. It
-// records the Docker daemon of the run: with another one, a cleanup would find nothing
-// and take the run for clean.
+// lockE2ERun marks a run as alive until the returned file is closed and every command
+// that the run started has ended: they inherit the open file, and the lock with it. A
+// command that outlives a killed test may have created nothing yet, so without this a
+// cleanup would find nothing and forget the run. The kernel frees the lock when the last
+// of them ends, however it ends. The file gets its name once it is locked, so a run is
+// never seen marked but unlocked. It records the Docker daemon of the run: with another
+// one, a cleanup would find nothing and take the run for clean.
 func lockE2ERun(root, daemon string) (*os.File, error) {
 	path := filepath.Join(root, e2eRunLock)
-	file, err := os.OpenFile(path+".new", os.O_CREATE|os.O_RDWR, 0o600)
+	// os.OpenFile would close the file in the commands that the run starts.
+	fd, err := syscall.Open(path+".new", syscall.O_CREAT|syscall.O_RDWR, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, &os.PathError{Op: "open", Path: path + ".new", Err: err}
 	}
+	file := os.NewFile(uintptr(fd), path)
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = file.Close()
 		return nil, fmt.Errorf("lock %s: %w", path, err)
@@ -71,7 +76,8 @@ func e2eDockerDaemon() string {
 	return strings.TrimSpace(string(out))
 }
 
-// takeDeadE2ERun locks a run that has ended. Otherwise it tells why the run is left.
+// takeDeadE2ERun locks a run that has ended. Otherwise it tells why the run is left. The
+// commands of the cleanup do not inherit this lock.
 func takeDeadE2ERun(root string) (*os.File, string) {
 	info, err := os.Lstat(root)
 	if err != nil || !info.IsDir() {
@@ -89,7 +95,7 @@ func takeDeadE2ERun(root string) (*os.File, string) {
 	}
 	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = file.Close()
-		return nil, "it is in progress"
+		return nil, "it is in progress, or a process that it started still runs; to find it, run: lsof " + file.Name()
 	}
 	return file, ""
 }
@@ -156,15 +162,15 @@ func (r e2eReaper) reapRun(ctx context.Context, root string) error {
 			return err
 		}
 	}
-	// A command that the killed test had started can still create resources. The files
-	// that name them stay until none is left.
+	// No command of the run is left, but the Docker daemon can still finish what one had
+	// asked for. The files that name the resources stay until none is left.
 	for _, id := range ids {
 		left, err := e2eLeftResources(ctx, id)
 		if err != nil {
 			return err
 		}
 		if len(left) > 0 && !r.listOnly {
-			return fmt.Errorf("a command of this run still creates resources: %s", strings.Join(left, ", "))
+			return fmt.Errorf("resources of this run have appeared during the cleanup: %s", strings.Join(left, ", "))
 		}
 	}
 	for _, id := range ids {
@@ -336,9 +342,15 @@ func e2eScenarioIDs(root string) (map[string]string, error) {
 	return ids, nil
 }
 
-// endE2ERun deletes the folder of a run that ends normally. It fails, and leaves the
-// folder for the next cleanup, when Docker still holds something of the run.
+// endE2ERun deletes the folder of a run that ends normally, once the run has closed its
+// lock. It fails, and leaves the folder for the next cleanup, when a command of the run
+// is still at work or Docker still holds something of the run.
 func endE2ERun(root, daemon string) error {
+	lock, reason := takeDeadE2ERun(root)
+	if lock == nil {
+		return errors.New(reason)
+	}
+	defer lock.Close()
 	if e2eDockerDaemon() != daemon {
 		return errors.New("the Docker daemon is no longer the one that the run started with")
 	}
@@ -558,7 +570,7 @@ func TestReapE2ERunsKeepsTheFilesUntilNothingIsLeft(t *testing.T) {
 	require.FileExists(t, mark)
 	require.NoError(t, os.Remove(filepath.Join(docker, "busy")))
 
-	// A command that outlives the killed test creates a container during the cleanup.
+	// The Docker daemon finishes creating a container during the cleanup.
 	require.NoError(t, os.WriteFile(filepath.Join(docker, "late"), []byte("late\te2e\tdeadbeef\t\n"), 0o600))
 	require.ErrorContains(t, e2eReaper{w: io.Discard}.reap(tmp), "container late")
 	require.FileExists(t, mark)
@@ -620,9 +632,50 @@ func TestReapE2ERunsLeavesWhatItCannotAttribute(t *testing.T) {
 	}
 }
 
+func TestE2ERunIsInProgressUntilItsLastCommandEnds(t *testing.T) {
+	fakeReaperDocker(t)
+	tmp := t.TempDir()
+	root := e2eTestRun(t, tmp, "dead", "deadbeef")
+	// The shell ends at once and leaves its own child, as a killed test leaves Compose.
+	start := func() *os.Process {
+		out, err := exec.Command("/bin/sh", "-c", "/bin/sleep 60 >/dev/null 2>&1 & echo $!").Output()
+		require.NoError(t, err)
+		pid, err := strconv.Atoi(strings.TrimSpace(string(out)))
+		require.NoError(t, err)
+		process, err := os.FindProcess(pid)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = process.Kill() })
+		return process
+	}
+	lock, err := lockE2ERun(root, "this-daemon")
+	require.NoError(t, err)
+	command := start()
+	require.NoError(t, lock.Close())
+
+	var out strings.Builder
+	require.NoError(t, e2eReaper{w: &out}.reap(tmp))
+	require.Contains(t, out.String(), "a process that it started still runs; to find it, run: lsof "+filepath.Join(root, e2eRunLock))
+	require.ErrorContains(t, endE2ERun(root, "this-daemon"), "a process that it started still runs")
+	require.FileExists(t, filepath.Join(root, "scenarios", "test", "codex", ".context-id"))
+
+	require.NoError(t, command.Kill())
+	var taken *os.File
+	require.Eventually(t, func() bool {
+		taken, _ = takeDeadE2ERun(root)
+		return taken != nil
+	}, 10*time.Second, 10*time.Millisecond)
+
+	// A command of the cleanup does not keep the run in progress.
+	start()
+	require.NoError(t, taken.Close())
+	require.NoError(t, e2eReaper{w: io.Discard}.reap(tmp))
+	require.NoDirExists(t, root)
+}
+
 func TestE2ERunThatEndsKeepsItsFolderWhileResourcesAreLeft(t *testing.T) {
 	docker, tmp := fakeReaperDocker(t), t.TempDir()
 	root := e2eTestRun(t, tmp, "ended", "deadbeef")
+	endE2ETestRun(t, root)
 	for _, kind := range []string{"containers", "volumes", "networks"} {
 		require.NoError(t, os.WriteFile(filepath.Join(docker, kind), []byte("live\te2e\tcafecafe\t\n"), 0o600))
 	}

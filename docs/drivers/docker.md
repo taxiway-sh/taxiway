@@ -115,6 +115,10 @@ resource it is, the command says so, keeps the run's files and exits with an err
   it, delete by hand the folder that the command names.
 - The proxy's own container is not covered yet. When one is left, the command prints
   how to remove it, once only since the run's files then go; this is not an error.
+- A killed run stays in progress until the last command that it started has ended, such
+  as a `docker compose up` that still pulls images. The command names the run and leaves
+  it: run it again later. If the run never ends, `lsof <folder>/run.lock` lists the
+  processes that still hold it.
 - It names, and leaves, a run that may still be in progress because it carries no mark,
   such as one from before this command existed.
 - Some tests also use temporary folders of their own, which a killed run leaves behind.
