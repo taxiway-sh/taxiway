@@ -25,6 +25,9 @@ const (
 	e2eRunLock       = "run.lock"
 )
 
+// errE2EWithoutDocker means that runs have ended, but Docker cannot tell what they left.
+var errE2EWithoutDocker = errors.New("no answer from Docker, or LAB_NO_DOCKER is set")
+
 var e2eContextID = regexp.MustCompile(`^[0-9a-f]{8}$`)
 
 // lockE2ERun marks a run as alive until the returned file is closed. The kernel also
@@ -99,8 +102,8 @@ type e2eReaper struct {
 	listOnly bool
 }
 
-// reap looks at the runs in tmpDir. Without Docker it does nothing, since the E2E tests
-// are skipped too.
+// reap looks at the runs in tmpDir. It fails when something of a run that has ended is
+// left, other than its proxy. Runs that may not have ended are only named.
 func (r e2eReaper) reap(tmpDir string) error {
 	roots, err := filepath.Glob(filepath.Join(tmpDir, e2eRunRootPrefix+"*"))
 	if err != nil {
@@ -119,7 +122,7 @@ func (r e2eReaper) reap(tmpDir string) error {
 		if daemon == "" {
 			if daemon = e2eDockerDaemon(); daemon == "" {
 				_ = lock.Close()
-				return nil
+				return errE2EWithoutDocker
 			}
 		}
 		recorded, err := io.ReadAll(lock)
@@ -138,37 +141,25 @@ func (r e2eReaper) reap(tmpDir string) error {
 }
 
 func (r e2eReaper) reapRun(ctx context.Context, root string) error {
-	scenarios, err := filepath.Glob(filepath.Join(root, "scenarios", "*", "*"))
+	// Every scenario must be known before anything is removed.
+	ids, err := e2eScenarioIDs(root)
 	if err != nil {
 		return err
 	}
-	// Every scenario must be known before anything is removed.
-	ids := map[string]string{}
-	for _, scenario := range scenarios {
-		data, err := os.ReadFile(filepath.Join(scenario, ".context-id"))
-		if err != nil {
-			return fmt.Errorf("left, a scenario has no known context: %w", err)
-		}
-		id := strings.TrimSpace(string(data))
-		if !e2eContextID.MatchString(id) {
-			return fmt.Errorf("left, a scenario has no known context: %s", scenario)
-		}
-		ids[scenario] = id
-	}
-	for _, scenario := range scenarios {
-		if _, err := e2eLeftResources(ctx, ids[scenario]); err != nil {
+	for _, id := range ids {
+		if _, err := e2eLeftResources(ctx, id); err != nil {
 			return err
 		}
 	}
-	for _, scenario := range scenarios {
-		if err := r.removeResources(ctx, ids[scenario]); err != nil {
+	for _, id := range ids {
+		if err := r.removeResources(ctx, id); err != nil {
 			return err
 		}
 	}
 	// A command that the killed test had started can still create resources. The files
 	// that name them stay until none is left.
-	for _, scenario := range scenarios {
-		left, err := e2eLeftResources(ctx, ids[scenario])
+	for _, id := range ids {
+		left, err := e2eLeftResources(ctx, id)
 		if err != nil {
 			return err
 		}
@@ -178,15 +169,22 @@ func (r e2eReaper) reapRun(ctx context.Context, root string) error {
 	}
 	// The driver removes a lab's container and volume by name, so this comes once no
 	// resource has such a name.
-	for _, scenario := range scenarios {
-		if err := r.deleteLabs(ctx, filepath.Join(scenario, ".lab-state"), ids[scenario]); err != nil {
+	for scenario, id := range ids {
+		if err := r.deleteLabs(ctx, filepath.Join(scenario, ".lab-state"), id); err != nil {
 			return err
 		}
 	}
-	for _, scenario := range scenarios {
-		proxy := e2eProxyName(ids[scenario])
-		if exec.CommandContext(ctx, "docker", "container", "inspect", proxy).Run() == nil {
-			fmt.Fprintf(r.w, "The proxy of an interrupted E2E run is left; to remove it, run: docker rm -f %s && docker network rm %s_default\n", proxy, proxy)
+	for _, id := range ids {
+		var commands []string
+		container, network := e2eProxyLeft(ctx, id)
+		if container {
+			commands = append(commands, "docker rm -f "+e2eProxyName(id))
+		}
+		if network {
+			commands = append(commands, "docker network rm "+e2eProxyName(id)+"_default")
+		}
+		if len(commands) > 0 {
+			fmt.Fprintf(r.w, "The proxy of an interrupted E2E run is left; to remove it, run: %s\n", strings.Join(commands, " && "))
 		}
 	}
 	if r.listOnly {
@@ -307,6 +305,57 @@ func e2eLeftResources(ctx context.Context, id string) ([]string, error) {
 	return left, nil
 }
 
+// e2eScenarioIDs gives the context id of every scenario folder of a run.
+func e2eScenarioIDs(root string) (map[string]string, error) {
+	scenarios, err := filepath.Glob(filepath.Join(root, "scenarios", "*", "*"))
+	if err != nil {
+		return nil, err
+	}
+	ids := map[string]string{}
+	for _, scenario := range scenarios {
+		data, err := os.ReadFile(filepath.Join(scenario, ".context-id"))
+		if err != nil {
+			return nil, fmt.Errorf("left, a scenario has no known context: %w", err)
+		}
+		id := strings.TrimSpace(string(data))
+		if !e2eContextID.MatchString(id) {
+			return nil, fmt.Errorf("left, a scenario has no known context: %s", scenario)
+		}
+		ids[scenario] = id
+	}
+	return ids, nil
+}
+
+// checkE2ERunLeftNothing fails when a run that ends normally still has resources: its
+// folder must then stay, so that the next cleanup finds them.
+func checkE2ERunLeftNothing(root string) error {
+	ids, err := e2eScenarioIDs(root)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	for _, id := range ids {
+		left, err := e2eLeftResources(ctx, id)
+		if err != nil {
+			return err
+		}
+		if container, network := e2eProxyLeft(ctx, id); container || network {
+			left = append(left, "proxy "+e2eProxyName(id))
+		}
+		if len(left) > 0 {
+			return fmt.Errorf("it still has %s", strings.Join(left, ", "))
+		}
+	}
+	return nil
+}
+
+func e2eProxyLeft(ctx context.Context, id string) (container, network bool) {
+	container = exec.CommandContext(ctx, "docker", "container", "inspect", e2eProxyName(id)).Run() == nil
+	network = exec.CommandContext(ctx, "docker", "network", "inspect", e2eProxyName(id)+"_default").Run() == nil
+	return container, network
+}
+
 func e2eProxyName(id string) string { return "taxiway-e2e-" + id + "-proxy" }
 
 // e2eResources names the resources that an E2E scenario owns: Taxiway's labels say so,
@@ -377,6 +426,7 @@ case "$1 $2" in
 "volume rm") drop volumes "$3" ;;
 "network rm") drop networks "$3" ;;
 "container inspect") grep -q "^$3	" "$FAKE_REAPER/containers" ;;
+"network inspect") grep -q "^$3	" "$FAKE_REAPER/networks" ;;
 esac
 `)
 	return dir
@@ -419,6 +469,7 @@ func TestReapE2ERunsRemovesOnlyDeadRuns(t *testing.T) {
 		"other\t\t\tdeadbeef-shop",
 		"taxiway-proxy\t\t\t",
 		"taxiway-e2e-deadbeef-proxy\t\t\t",
+		"taxiway-e2e-deadbeef-proxy_default\t\t\t",
 	}
 	dead := []string{"dead\te2e\tdeadbeef\t", "dead-gateway\t\t\ttaxiway-e2e-deadbeef-codex-up-gateway"}
 	for _, kind := range []string{"containers", "volumes", "networks"} {
@@ -461,6 +512,7 @@ func TestReapE2ERunsRemovesOnlyDeadRuns(t *testing.T) {
 	require.NotContains(t, calls, "taxiway-codex-up", "a user's own lab can have the same name")
 	require.Equal(t, 2, strings.Count(calls, "network disconnect "), "only the networks of the dead run")
 	require.Equal(t, 2, strings.Count(calls, " taxiway-e2e-deadbeef-proxy\n")-strings.Count(calls, "container inspect "), "only its own proxy")
+	require.Contains(t, calls, "network disconnect -f dead taxiway-e2e-deadbeef-proxy\n")
 	require.Less(t, strings.Index(calls, "network disconnect -f dead taxiway-e2e-deadbeef-proxy\n"), strings.Index(calls, "network rm dead\n"))
 
 	// Nothing is left to reap: Docker is not even asked.
@@ -481,7 +533,7 @@ func TestReapE2ERunsKeepsTheFilesUntilNothingIsLeft(t *testing.T) {
 	}
 
 	require.NoError(t, os.WriteFile(filepath.Join(docker, "down"), nil, 0o600))
-	require.NoError(t, e2eReaper{w: io.Discard}.reap(tmp), "without Docker, the E2E tests are skipped")
+	require.ErrorIs(t, e2eReaper{w: io.Discard}.reap(tmp), errE2EWithoutDocker)
 	require.FileExists(t, mark)
 	require.NoError(t, os.Remove(filepath.Join(docker, "down")))
 
@@ -549,6 +601,23 @@ func TestReapE2ERunsLeavesWhatItCannotAttribute(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "info --format {{.ID}}\n", string(calls))
 		})
+	}
+}
+
+func TestE2ERunThatEndsKeepsItsFolderWhileResourcesAreLeft(t *testing.T) {
+	docker, tmp := fakeReaperDocker(t), t.TempDir()
+	root := e2eTestRun(t, tmp, "ended", "deadbeef")
+	for _, kind := range []string{"containers", "volumes", "networks"} {
+		require.NoError(t, os.WriteFile(filepath.Join(docker, kind), []byte("live\te2e\tcafecafe\t\n"), 0o600))
+	}
+	require.NoError(t, checkE2ERunLeftNothing(root))
+	for kind, line := range map[string]string{
+		"volumes":  "dead\te2e\tdeadbeef\t\n",
+		"networks": "taxiway-e2e-deadbeef-proxy_default\t\t\t\n",
+	} {
+		require.NoError(t, os.WriteFile(filepath.Join(docker, kind), []byte(line), 0o600))
+		require.ErrorContains(t, checkE2ERunLeftNothing(root), "it still has ")
+		require.NoError(t, os.WriteFile(filepath.Join(docker, kind), nil, 0o600))
 	}
 }
 

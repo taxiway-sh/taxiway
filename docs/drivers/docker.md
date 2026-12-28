@@ -96,7 +96,7 @@ Desktop, or a GitHub Actions `ubuntu-latest` runner.
 ### Orphan Containers
 
 The end-to-end tests clean up when they end, but a killed run leaves containers,
-volumes, networks and temporary files behind. The next end-to-end run removes them.
+volumes, networks and its folder of files behind. The next end-to-end run removes them.
 To remove them without running a test:
 
 ```bash
@@ -104,13 +104,16 @@ make test-e2e-clean-list  # shows what would be removed, and removes nothing
 make test-e2e-clean
 ```
 
-Both look only at end-to-end runs that have ended. Your labs and other runs in progress
-stay. So does a resource that the command cannot attribute to an ended run: it then
-names the resource and keeps the run's files.
+Both look only at end-to-end runs that have ended. Your labs, other runs in progress and
+every resource that does not belong to an ended run stay. When something of an ended run
+is left, because Docker does not answer, a removal fails or the command cannot tell whose
+resource it is, the command says so, keeps the run's files and exits with an error.
 
 - It finds the runs in the temporary directory of your session (`TMPDIR`): run it with
   the same one as the interrupted tests. With another Docker daemon than theirs, it
   leaves them.
 - The proxy's own container is not covered yet. When one is left, the command prints
-  how to remove it.
-- Runs from before this command existed carry no mark, so it leaves them alone.
+  how to remove it; this is not an error.
+- It names, and leaves, a run that may still be in progress because it carries no mark,
+  such as one from before this command existed.
+- Some tests also use temporary folders of their own, which a killed run leaves behind.
