@@ -828,6 +828,24 @@ func TestRecordStopWorksAfterStateDirectoryMoves(t *testing.T) {
 	require.Equal(t, filepath.Join(store.Dir(), "one.cast"), idx.Sessions[0].CastPathHost)
 }
 
+func TestRecordStartWithoutWritableFolderSavesNothingAndProtectsTheLab(t *testing.T) {
+	root, state, mock, out, errs := buildRecordTestRoot(t)
+	createRecordLab(t, state, mock, "demo", "sampleorch")
+	mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+		if strings.Contains(strings.Join(req.Argv, " "), "test -w") {
+			return driver.MockExecResponse{ExitCode: 1}
+		}
+		return driver.MockExecResponse{}
+	}
+	_, _, err := execRoot(t, root, out, errs, "record", "start", "demo", "--name", "next")
+	require.ErrorContains(t, err, `lab "demo" cannot write to its recordings folder, /lab/recordings`)
+	require.ErrorContains(t, err, "After A Move")
+	require.ErrorContains(t, err, fmt.Sprintf(labDeletionWarning, "demo"))
+	idx, err := recording.NewStore(state.Flags.StateDir, "demo").Load()
+	require.NoError(t, err)
+	require.Empty(t, idx.Sessions)
+}
+
 func TestRecordStartReportsACastThatIsOnlyInTheLab(t *testing.T) {
 	for name, test := range map[string]struct {
 		answer string
