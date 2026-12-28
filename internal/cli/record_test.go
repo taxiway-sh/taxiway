@@ -921,7 +921,7 @@ func TestRecordStartWithoutWritableFolderSavesNothingAndProtectsTheLab(t *testin
 	}
 	_, _, err := execRoot(t, root, out, errs, "record", "start", "demo", "--name", "next")
 	require.ErrorContains(t, err, `lab "demo" cannot write to its recordings folder, /lab/recordings`)
-	require.ErrorContains(t, err, "After A Move")
+	require.ErrorContains(t, err, recordingsMoveGuide)
 	require.ErrorContains(t, err, fmt.Sprintf(labDeletionWarning, "demo"))
 	idx, err := recording.NewStore(state.Flags.StateDir, "demo").Load()
 	require.NoError(t, err)
