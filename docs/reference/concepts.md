@@ -17,6 +17,18 @@ A lab has:
 Lab names are used to derive lab identifiers. The default prefix is
 `taxiway-`, so `mylab` becomes `taxiway-mylab`.
 
+A new lab's name:
+
+- has 48 characters or fewer: letters, numbers, dashes and underscores;
+- starts and ends with a letter or a number, with no two dashes or underscores
+  in a row;
+- does not start with `taxiway-`, and is not `proxy`, `help` or `version`;
+- differs from the names of existing labs by more than case or a dash instead of
+  an underscore: `my-lab` and `My_Lab` would share one gateway.
+
+Labs created before these rules keep their names. When two of them share a
+gateway, `taxiway rm` says so before it removes it.
+
 ## Drivers
 
 Taxiway can create labs with either Lima or Docker.

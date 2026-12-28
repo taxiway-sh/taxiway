@@ -774,3 +774,19 @@ func TestLimaRunningPropagatesInspectionFailure(t *testing.T) {
 	require.Error(t, err)
 	require.False(t, running)
 }
+
+func TestLimaRecordingsDirReadsTheConfigurationOfTheCreation(t *testing.T) {
+	stateDir := t.TempDir()
+	template, err := filepath.Abs("../../infra/lima/agent-lab.yaml.tmpl")
+	require.NoError(t, err)
+	data := LimaTemplateData{RepoDir: "/repo", Orch: "codex", GitDir: "/state/demo/git", RecordingsDir: "/state/demo/recordings"}
+	require.NoError(t, renderLimaYAML(template, data, filepath.Join(stateDir, "demo", "agent-lab.yaml")))
+	l := NewLimaDriver(stateDir)
+
+	dir, err := l.RecordingsDir(context.Background(), "taxiway-demo")
+	require.NoError(t, err)
+	require.Equal(t, "/state/demo/recordings", dir)
+
+	_, err = l.RecordingsDir(context.Background(), "taxiway-gone")
+	require.Error(t, err)
+}
