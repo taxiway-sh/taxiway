@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -173,7 +174,7 @@ func (d *DockerDriver) Create(_ context.Context, id string, opts CreateOptions) 
 	volName := labVolumeName(id)
 
 	// 1. Create the named volume for /lab.
-	if out, err := exec.Command("docker", "volume", "create", volName).CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := exec.Command("docker", append(append([]string{"volume", "create"}, dockerLabelArgs(opts.Labels)...), volName)...).CombinedOutput(); err != nil { //nolint:gosec
 		return fmt.Errorf("docker volume create %s: %w\n%s", volName, err, out)
 	}
 
@@ -273,6 +274,14 @@ echo "[docker-shim] systemctl $* — no-op (no systemd in container)" >&2
 exit 0
 `
 
+func dockerLabelArgs(labels map[string]string) []string {
+	var args []string
+	for _, name := range slices.Sorted(maps.Keys(labels)) {
+		args = append(args, "--label", name+"="+labels[name])
+	}
+	return args
+}
+
 func dockerRunArgs(id, volName string, opts CreateOptions, image string) []string {
 	args := []string{
 		"run", "-d",
@@ -298,6 +307,7 @@ func dockerRunArgs(id, volName string, opts CreateOptions, image string) []strin
 	if opts.RecordingsDir != "" {
 		args = append(args, "-v", opts.RecordingsDir+":/lab/recordings")
 	}
+	args = append(args, dockerLabelArgs(opts.Labels)...)
 	args = append(args, image, "sleep", "infinity")
 	return args
 }
