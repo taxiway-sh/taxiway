@@ -38,6 +38,12 @@ if name == 'sudo':
         (root / 'state.json').write_text(json.dumps(state))
         path = root / 'bin' / 'asciinema'
         if not path.exists(): path.symlink_to('fixture-tool')
+    elif args[0] == 'apt-get' and args[-1] == 'asciinema':
+        if state.get('asciinema_package_failure'): sys.exit(100)
+        (root / 'package-asciinema').touch()
+        state['asciinema'] = '2.4.0'
+        (root / 'state.json').write_text(json.dumps(state))
+        (root / 'bin' / 'asciinema').symlink_to('fixture-tool')
     elif args[0] == 'apt-get' and args[-1].startswith('nodejs='):
         assert '--allow-downgrades' in args
         assert args[-1] == 'nodejs=' + state.get('candidate', '24.24.0-1nodesource1')
@@ -149,24 +155,26 @@ for name, state, success, installs in cases:
 
 healthy = {'node': 'v24.24.0', 'npm': True}
 asciinema_cases = [
-    # name, state, success, installs asciinema, expected text
+    # name, state, success, installs asciinema, expected texts
     ('asciinema-missing', {}, True, True, 'Installing asciinema 3.2.1'),
     ('asciinema-older', {'asciinema': '2.4.0'}, True, True, 'Installing asciinema 3.2.1'),
     ('asciinema-current', {'asciinema': '3.2.1'}, True, False, 'asciinema already installed'),
     ('asciinema-aarch64', {'machine': 'aarch64'}, True, True, 'Installing asciinema 3.2.1'),
-    ('asciinema-download-fails', {'asciinema_download_failure': True}, False, False, 'Recordings need asciinema'),
+    ('asciinema-download-fails', {'asciinema_download_failure': True}, True, False, 'could not download asciinema 3.2.1', 'installed asciinema 2.4.0 from the distribution'),
+    ('asciinema-download-and-package-fail', {'asciinema_download_failure': True, 'asciinema_package_failure': True}, False, False, 'Recordings need asciinema'),
     ('asciinema-download-fails-older', {'asciinema': '2.4.0', 'asciinema_download_failure': True}, True, False, 'keeping asciinema 2.4.0'),
-    ('asciinema-wrong-digest', {'asciinema_wrong_digest': True}, False, False, 'does not match its pinned digest'),
-    ('asciinema-wrong-digest-older', {'asciinema': '2.4.0', 'asciinema_wrong_digest': True}, False, False, 'does not match its pinned digest'),
-    ('asciinema-other-architecture', {'machine': 'riscv64'}, False, False, 'No asciinema 3.2.1 release for riscv64'),
+    ('asciinema-wrong-digest', {'asciinema_wrong_digest': True}, True, False, 'does not match its pinned digest', 'installed asciinema 2.4.0 from the distribution'),
+    ('asciinema-wrong-digest-older', {'asciinema': '2.4.0', 'asciinema_wrong_digest': True}, True, False, 'does not match its pinned digest', 'keeping asciinema 2.4.0'),
+    ('asciinema-other-architecture', {'machine': 'riscv64'}, True, False, 'no asciinema 3.2.1 release for riscv64', 'installed asciinema 2.4.0 from the distribution'),
     ('asciinema-other-architecture-older', {'asciinema': '2.4.0', 'machine': 'riscv64'}, True, False, 'keeping asciinema 2.4.0'),
     ('asciinema-hidden-by-another', {'installed_asciinema': '2.4.0'}, False, True, 'but the lab runs asciinema 2.4.0'),
 ]
-for name, state, success, installs, text in asciinema_cases:
+for name, state, success, installs, *texts in asciinema_cases:
     with tempfile.TemporaryDirectory(prefix='taxiway-bootstrap-') as directory:
         root, result = run_bootstrap(directory, {**healthy, **state})
         assert (result.returncode == 0) == success, (name, result.returncode, result.stdout)
         assert (root / 'install-asciinema').exists() == installs, (name, result.stdout)
-        assert text in result.stdout, (name, result.stdout)
+        for text in texts: assert text in result.stdout, (name, result.stdout)
+        assert (root / 'package-asciinema').exists() == ('from the distribution' in texts[-1]), (name, result.stdout)
         print('PASS: bootstrap ' + name)
 PY
