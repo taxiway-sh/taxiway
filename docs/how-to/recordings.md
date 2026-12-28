@@ -76,7 +76,8 @@ taxiway record stop mylab --name delivery-run
 ```
 
 If the recorder session has disappeared or the lab is stopped, `record stop`
-reconciles the index and preserves the cast file. `record rm --force` can also
+reconciles the index, preserves the cast file and warns that the cast can miss what
+followed. `record rm --force` can also
 recover these entries, but removes the cast. Inspection or transport failures
 leave the entry active so they can be retried safely.
 
@@ -107,7 +108,9 @@ is no value. The state `ended` means that the recorder is gone although nobody r
 `record stop`: it ends with the session it records, for example when
 `taxiway start` or `taxiway up --from start --force` restarts the agent, or when
 the lab stops. What followed is not in the cast. Run `record stop` to close the
-entry, then start a new recording. Global listing warns by lab name when an index cannot be read and
+entry, then start a new recording. When something else kills the tmux session of
+the recorder, the last line of the cast can be cut: the browser player leaves out
+a last line that is not complete. Global listing warns by lab name when an index cannot be read and
 continues with the healthy labs.
 
 An index entry is invalid when its ID is missing or malformed, when it names

@@ -3404,9 +3404,15 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 				runE2EAssert(t, "assert:recovery-recording-cast-started", func(t *testing.T) {
 					assertE2EAsciicastFile(t, session.CastPathHost, recordingDefaultCols, recordingDefaultRows)
 				})
+				var cast *os.File
 				if stoppedLab {
 					runE2ECommand(t, root, tb, "down", lab)
 				} else {
+					// Still readable once the recording is removed.
+					var err error
+					cast, err = os.Open(session.CastPathHost)
+					require.NoError(t, err)
+					defer cast.Close()
 					res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{
 						Argv: []string{"tmux", "kill-session", "-t", "=" + session.RecorderSession},
 					})
@@ -3431,6 +3437,23 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 						assertE2EAsciicastFile(t, session.CastPathHost, recordingDefaultCols, recordingDefaultRows)
 					})
 					runE2ECommand(t, root, tb, "record", "rm", lab, "--name", name)
+				}
+				if !stoppedLab {
+					runE2EAssert(t, "assert:killed-recorder-is-gone", func(t *testing.T) {
+						require.Eventually(t, func() bool { return !e2eRecorderLeft(state, lab, orch, session) },
+							5*time.Second, 100*time.Millisecond, "no process and no tmux client of the recorder must be left")
+					})
+					runE2EStep(t, "lab:write[after-the-kill]", func(t *testing.T) {
+						const text = "TAXIWAY_AFTER_KILL_E2E_MARKER"
+						writeE2ESessionRow(t, state, lab, orch, 1, text)
+						runE2EAssert(t, "assert:cast-no-longer-grows", func(t *testing.T) {
+							time.Sleep(time.Second) // A recorder that goes on writes within milliseconds.
+							data, err := io.ReadAll(cast)
+							require.NoError(t, err)
+							require.NotEmpty(t, data)
+							require.NotContains(t, string(data), text)
+						})
+					})
 				}
 				if stoppedLab {
 					runE2ECommand(t, root, tb, "up", lab, "--skip-auth-check")
@@ -3497,14 +3520,7 @@ func runE2ERecordWithTerminal(t *testing.T, root *cobra.Command, tb *dockerTestB
 		})
 
 		runE2EStep(t, "lab:write[last-row]", func(t *testing.T) {
-			pane, err := tmux("display-message", "-p", "-t", orch, "#{pane_tty}")
-			require.NoError(t, err)
-			// Written to the terminal itself, with the cursor saved and restored, so that the agent gets no input.
-			res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: []string{
-				"sh", "-c", `printf '\0337\033[%s;1H%s\0338' "$1" "$2" >"$3"`, "sh", fmt.Sprint(rows), lastRowText, pane,
-			}})
-			require.NoError(t, err)
-			require.Zero(t, res.ExitCode)
+			writeE2ESessionRow(t, state, lab, orch, rows, lastRowText)
 			runE2EAssert(t, "assert:last-row-recorded", func(t *testing.T) {
 				require.Eventually(t, func() bool { return strings.Contains(e2eCastOutput(session.CastPathHost), lastRowText) },
 					10*time.Second, 100*time.Millisecond, "the cast must show the last row of the session")
@@ -3519,6 +3535,32 @@ func runE2ERecordWithTerminal(t *testing.T, root *cobra.Command, tb *dockerTestB
 		require.NoError(t, err)
 		require.Eventually(t, func() bool { return strings.HasPrefix(watched(), "0 ") }, 10*time.Second, 100*time.Millisecond, "the terminal must be gone")
 	})
+}
+
+// writeE2ESessionRow shows text on a row of the lab session. It writes to the terminal
+// itself, with the cursor saved and restored, so that the agent gets no input.
+func writeE2ESessionRow(t *testing.T, state *RootState, lab, orch string, row int, text string) {
+	t.Helper()
+	res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: []string{
+		"sh", "-c", `printf '\0337\033[%s;1H%s\0338' "$1" "$2" >"$(tmux display-message -p -t "$3" '#{pane_tty}')"`,
+		"sh", fmt.Sprint(row), text, orch,
+	}})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode)
+}
+
+// e2eRecorderLeft tells whether a process of this recording, found by its own cast
+// path, or a tmux client that is a recorder is left. It says yes when it cannot check.
+func e2eRecorderLeft(state *RootState, lab, orch string, session recording.Session) bool {
+	res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: []string{"pgrep", "-f", "--", session.CastPath}})
+	if err != nil || res.ExitCode != 1 {
+		return true
+	}
+	var clients bytes.Buffer
+	res, err = state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{
+		Argv: []string{"tmux", "list-clients", "-t", orch, "-F", "#{client_flags}"}, Stdout: &clients,
+	})
+	return err != nil || res.ExitCode != 0 || strings.Contains(clients.String(), "ignore-size")
 }
 
 func requireE2ERecordingSession(t *testing.T, state *RootState, lab, name string) recording.Session {

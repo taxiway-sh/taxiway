@@ -432,7 +432,7 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 		return err
 	}
 	if ended {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recording %q had already ended, with the session it recorded or with the lab; its cast stops there.\n", session.Name)
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: the tmux session of recording %q was already closed, for example because the agent restarted or the lab stopped. Its cast can miss what followed.\n", session.Name)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Recording stopped: %s\nCast: %s\n", session.Name, session.CastPathHost)
 	return nil
@@ -1564,6 +1564,14 @@ func inspectRecorder(ctx context.Context, d driver.Driver, id string, target she
 	}
 	options.formatArgs = " --output-format asciicast-v2"
 	options.fitRecorder = true
+	// startRecordingProcess needs it. It is part of Ubuntu, in util-linux.
+	res, err = d.Exec(ctx, id, driver.ExecRequest{Argv: []string{"setpriv", "--pdeathsig", "KILL", "true"}})
+	if err != nil {
+		return options, fmt.Errorf("cannot check setpriv: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return options, fmt.Errorf("recording with asciinema 3 requires setpriv --pdeathsig in the lab, from the util-linux package: exit code %d", res.ExitCode)
+	}
 	if !target.RequiresTmux || target.SessionName == "" {
 		return options, nil
 	}
@@ -1584,7 +1592,7 @@ func inspectRecorder(ctx context.Context, d driver.Driver, id string, target she
 // watchedSessionSize reads one line per attached client, "<client flags> <columns>
 // <rows> <status line>", and returns the size of a terminal that shows the whole
 // session. A client with ignore-size has no say in that size and does not count: a
-// recorder is one, and it can stay attached for a moment after its session is killed.
+// recorder is one, and its client can still be there when its session is gone.
 // Other lines are left out, since a login profile can print some. ok is false when
 // nobody watches or when the answer is not one that tmux can give.
 func watchedSessionSize(answer string) (cols, rows int, ok bool) {
@@ -1631,10 +1639,14 @@ func startRecordingProcess(ctx context.Context, d driver.Driver, id string, targ
 		// for tmux to apply it, so that the cast starts with it. Fixed in tmux 3.6:
 		// https://github.com/tmux/tmux/issues/4268. #9 tracks the removal of
 		// this resize and wait.
+		//
+		// When its tmux session is killed, asciinema 3 can miss the hangup and go on
+		// recording until the lab session ends. So this shell stays its parent, which
+		// the last command ensures, and the kernel ends asciinema with the shell.
 		paneCmd = fmt.Sprintf(
-			"tmux resize-window -t %[1]s -x %[2]d -y %[3]d 2>/dev/null || true; i=0; until test \"$(stty size)\" = \"%[3]d %[2]d\" || test $i -ge 20; do i=$((i+1)); sleep 0.05; done; exec ",
+			"tmux resize-window -t %[1]s -x %[2]d -y %[3]d 2>/dev/null || true; i=0; until test \"$(stty size)\" = \"%[3]d %[2]d\" || test $i -ge 20; do i=$((i+1)); sleep 0.05; done; setpriv --pdeathsig KILL ",
 			shellQuote(recorderSession), options.cols, options.rows,
-		) + paneCmd
+		) + paneCmd + "; exit $?"
 	}
 	recordCmd := resizeTargetCmd + fmt.Sprintf("tmux new-session -d -x %d -y %d", options.cols, options.rows) +
 		" -s " + shellQuote(recorderSession) +

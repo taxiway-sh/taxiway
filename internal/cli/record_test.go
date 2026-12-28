@@ -204,7 +204,11 @@ func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
 			if test.help == asciinema3 {
 				require.Contains(t, joined, fit)
 				require.Less(t, strings.Index(joined, fit), strings.Index(joined, test.command))
+				// The recorder ends with its shell, which has to stay its parent.
+				require.Contains(t, joined, "done; setpriv --pdeathsig KILL "+test.command)
+				require.Contains(t, joined, ".cast; exit $?")
 			} else {
+				require.NotContains(t, joined, "setpriv")
 				require.NotContains(t, joined, "stty size")
 			}
 			require.Contains(t, joined, "tmux attach-session -f read-only,ignore-size -t sampleorch")
@@ -229,6 +233,25 @@ func TestRecordStartSavesNothingWhenAsciinemaCannotBeChecked(t *testing.T) {
 	}
 	_, _, err := execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "size")
 	require.ErrorContains(t, err, "cannot check asciinema: exit code 126")
+	idx, err := recording.NewStore(state.Flags.StateDir, "demo").Load()
+	require.NoError(t, err)
+	require.Empty(t, idx.Sessions)
+}
+
+func TestRecordStartSavesNothingWhenARecorderCouldOutliveItsSession(t *testing.T) {
+	root, state, mock, stdout, stderr := buildRecordTestRoot(t)
+	createRecordLab(t, state, mock, "demo", "sampleorch")
+	mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+		switch strings.Join(req.Argv, " ") {
+		case "asciinema rec --help":
+			return driver.MockExecResponse{Stdout: "  -f, --output-format <FORMAT>"}
+		case "setpriv --pdeathsig KILL true":
+			return driver.MockExecResponse{ExitCode: 127}
+		}
+		return driver.MockExecResponse{}
+	}
+	_, _, err := execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "size")
+	require.ErrorContains(t, err, "requires setpriv --pdeathsig in the lab, from the util-linux package: exit code 127")
 	idx, err := recording.NewStore(state.Flags.StateDir, "demo").Load()
 	require.NoError(t, err)
 	require.Empty(t, idx.Sessions)
@@ -618,7 +641,7 @@ func TestRecordingWhoseRecorderIsGoneIsShownAsEnded(t *testing.T) {
 			}
 			_, warning, err := execRoot(t, root, stdout, stderr, "record", "stop", "demo")
 			require.NoError(t, err)
-			require.Contains(t, warning, `recording "evidence" had already ended`)
+			require.Contains(t, warning, `the tmux session of recording "evidence" was already closed`)
 		})
 	}
 }
