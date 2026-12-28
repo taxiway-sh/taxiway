@@ -1048,6 +1048,13 @@ func TestResumeDryRunShowsStoppedLabRestart(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its container definition changed")
 	require.Contains(t, out, "Reloading shared gateway proxy")
+
+	// With --set, the gateway also restarts for its model list alone. This comes last:
+	// the flags of a run stay set for the next one.
+	out, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "start", "--set", "model=claude-opus-4-8", "--dry-run")
+	require.NoError(t, err)
+	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its configuration changed")
+	require.NotContains(t, out, "container definition")
 }
 
 func TestPhaseCommandOnStoppedLabSaysHowToStartIt(t *testing.T) {

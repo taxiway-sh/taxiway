@@ -49,7 +49,7 @@ func newCreateCmd(state *RootState) *cobra.Command {
 					return err
 				}
 				if phases.Done(config.StateDir(state.Flags.StateDir, state.RepoDir), idName(ref.Lab), phases.PhaseGateway) {
-					planGatewayReconciled(plan)
+					planGatewayReconciled(plan, false)
 				}
 				plan.Finish()
 				return nil

@@ -644,7 +644,7 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		if !opts.force && !profileMustRun && !settingsMustRun && !authMustRun && !startMustRunAfterResume && phaseDone {
 			if phase == phases.PhaseGateway {
 				if opts.dryRun {
-					planGatewayReconciled(plan)
+					planGatewayReconciled(plan, false)
 					fmt.Fprintf(opts.out, "  ✓  %-20s (ready)\n", phase)
 					continue
 				}
@@ -751,7 +751,7 @@ func resumeStoppedLab(ctx context.Context, state *RootState, ref config.LabRef, 
 			plan.Step("create", fmt.Sprintf("Starting existing %s lab runtime", driverDisplayName(d.Name())))
 		}
 		if reconcileSkippedGateway {
-			planGatewayReconciled(plan)
+			planGatewayReconciled(plan, opts.settingsChanged)
 		}
 		return !running, nil
 	}
