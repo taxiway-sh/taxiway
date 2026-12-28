@@ -78,6 +78,7 @@ Start Docker, then choose the scope you need:
 | `make test-e2e-up` | `taxiway up` across orchestrators |
 | `make test-e2e-prepare-run` | Separate prepare and run across orchestrators |
 | `make test-e2e-phase-by-phase` | Individual lifecycle phases across orchestrators |
+| `make test-e2e-clean` | No test: remove [what interrupted runs left](../drivers/docker.md#orphan-containers) |
 
 To focus on one orchestrator, use `make test-e2e-<orchestrator>`, with
 `claude-code`, `codex`, `gastown`, or `gascity`. Append `-up`, `-prepare-run`, or

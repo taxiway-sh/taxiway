@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -58,7 +59,29 @@ func TestMain(m *testing.M) {
 		}
 	}
 
-	testRoot, err := os.MkdirTemp("", "taxiway-cli-e2e-tests-*")
+	// Before HOME changes, so that Docker is the one that the former runs used.
+	// TAXIWAY_E2E_CLEAN runs no test: « only » cleans up, and any other value lists, so
+	// that a mistake removes nothing.
+	clean := os.Getenv("TAXIWAY_E2E_CLEAN")
+	err := e2eReaper{w: os.Stderr, listOnly: clean != "" && clean != "only"}.reap(os.TempDir())
+	// A run without Docker skips its tests, so it has nothing to say about the others.
+	if err != nil && (clean != "" || !errors.Is(err, errE2EWithoutDocker)) {
+		fmt.Fprintf(os.Stderr, "WARN could not clean up after every interrupted E2E run: %v\n", err)
+	}
+	if clean != "" {
+		fmt.Fprintln(os.Stderr, "TAXIWAY_E2E_CLEAN is set: no test runs")
+		if err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	daemon := e2eDockerDaemon()
+	testRoot, err := os.MkdirTemp("", e2eRunRootPrefix+"*")
+	if err != nil {
+		panic(err)
+	}
+	runLock, err := lockE2ERun(testRoot, daemon)
 	if err != nil {
 		panic(err)
 	}
@@ -74,7 +97,10 @@ func TestMain(m *testing.M) {
 	}
 
 	code := m.Run()
-	_ = os.RemoveAll(testRoot)
+	_ = runLock.Close()
+	if err := endE2ERun(testRoot, daemon); err != nil {
+		fmt.Fprintf(os.Stderr, "WARN kept the folder of this E2E run for the next cleanup, %s: %v\n", testRoot, err)
+	}
 	os.Exit(code)
 }
 

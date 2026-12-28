@@ -1,4 +1,4 @@
-.PHONY: build snapshot completion completion-bash completion-fish completion-zsh test test-unit test-e2e test-e2e-only test-e2e-up test-e2e-prepare-run test-e2e-phase-by-phase test-e2e-codex test-e2e-codex-up test-e2e-codex-prepare-run test-e2e-codex-phase-by-phase test-e2e-claude-code test-e2e-claude-code-up test-e2e-claude-code-prepare-run test-e2e-claude-code-phase-by-phase test-e2e-gastown test-e2e-gastown-up test-e2e-gastown-prepare-run test-e2e-gastown-phase-by-phase test-e2e-gascity test-e2e-gascity-up test-e2e-gascity-prepare-run test-e2e-gascity-phase-by-phase lint lint-scripts lint-agent-docs test-scripts
+.PHONY: build snapshot completion completion-bash completion-fish completion-zsh test test-unit test-e2e test-e2e-only test-e2e-clean test-e2e-clean-list test-e2e-up test-e2e-prepare-run test-e2e-phase-by-phase test-e2e-codex test-e2e-codex-up test-e2e-codex-prepare-run test-e2e-codex-phase-by-phase test-e2e-claude-code test-e2e-claude-code-up test-e2e-claude-code-prepare-run test-e2e-claude-code-phase-by-phase test-e2e-gastown test-e2e-gastown-up test-e2e-gastown-prepare-run test-e2e-gastown-phase-by-phase test-e2e-gascity test-e2e-gascity-up test-e2e-gascity-prepare-run test-e2e-gascity-phase-by-phase lint lint-scripts lint-agent-docs test-scripts
 
 .PHONY: test-release-tools
 
@@ -73,6 +73,16 @@ test-e2e:
 ## Usage: make test-e2e-only
 test-e2e-only:
 	go test -v -tags=e2e -count=1 -timeout=$(E2E_SUITE_TIMEOUT) -run '^TestE2E_' ./...
+
+## test-e2e-clean: remove the Docker resources and files of interrupted end-to-end runs
+## Usage: make test-e2e-clean
+test-e2e-clean:
+	TAXIWAY_E2E_CLEAN=only go test -v -tags=e2e -count=1 -run '^$$' ./internal/cli
+
+## test-e2e-clean-list: show what test-e2e-clean would remove, and remove nothing
+## Usage: make test-e2e-clean-list
+test-e2e-clean-list:
+	TAXIWAY_E2E_CLEAN=list go test -v -tags=e2e -count=1 -run '^$$' ./internal/cli
 
 ## test-e2e-up: run only up end-to-end tests
 ## Usage: make test-e2e-up

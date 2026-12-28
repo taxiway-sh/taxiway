@@ -218,6 +218,9 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 		runE2EAssert(t, "assert:lab-has-installed-scripts", func(t *testing.T) {
 			assertE2ELabHasInstalledScripts(t, state, id)
 		})
+		runE2EAssert(t, "assert:docker-resources-labelled", func(t *testing.T) {
+			assertE2EDockerResourcesLabelled(t, state)
+		})
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "running", "started")
 		})
@@ -608,6 +611,9 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2EAssert(t, "assert:lab-has-installed-scripts", func(t *testing.T) {
 			assertE2ELabHasInstalledScripts(t, state, id)
 		})
+		runE2EAssert(t, "assert:docker-resources-labelled", func(t *testing.T) {
+			assertE2EDockerResourcesLabelled(t, state)
+		})
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "running", "started")
 		})
@@ -769,7 +775,8 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		proxy := state.proxyRuntime()
 		network := proxy.ComposeProject + "-removed-peer"
 		routeID := "lab:" + lab + "-removed-peer"
-		out, err := exec.Command("docker", "network", "create", network).CombinedOutput()
+		out, err := exec.Command("docker", "network", "create",
+			"--label", contextLabel+"="+proxy.Context, "--label", contextIDLabel+"="+proxy.ContextID, network).CombinedOutput()
 		require.NoError(t, err, string(out))
 		restored := false
 		restoreRemovedPeerRoute = func() {
@@ -1058,6 +1065,9 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 		})
 		runE2EAssert(t, "assert:lab-has-installed-scripts", func(t *testing.T) {
 			assertE2ELabHasInstalledScripts(t, state, id)
+		})
+		runE2EAssert(t, "assert:docker-resources-labelled", func(t *testing.T) {
+			assertE2EDockerResourcesLabelled(t, state)
 		})
 		runE2EAssert(t, "assert:node-toolchain-ready", func(t *testing.T) {
 			assertE2ENodeToolchain(t, state, id)
@@ -3553,6 +3563,26 @@ func assertE2ERuntimeDestroyed(t *testing.T, state *RootState) {
 	require.NoDirExists(t, proxy.StateDir, "proxy state dir must be removed")
 	require.NoDirExists(t, runtime.StateDir, "observability state dir must be removed")
 	require.NoDirExists(t, config.StateDir(state.Flags.StateDir, state.RepoDir), "lab state dir must be removed")
+}
+
+// assertE2EDockerResourcesLabelled checks that the reaper would find every resource of
+// the scenario if the run were killed now, except the proxy's own container and network.
+func assertE2EDockerResourcesLabelled(t *testing.T, state *RootState) {
+	t.Helper()
+	proxy := state.proxyRuntime()
+	for _, kind := range []string{"container", "volume", "network"} {
+		var expected []string
+		for _, name := range e2eDockerNames(kind, "") {
+			if strings.Contains(name, proxy.ContextID) && name != proxy.Container && name != proxy.DockerNetwork() {
+				expected = append(expected, name)
+			}
+		}
+		require.NotEmpty(t, expected, kind)
+		found, unclear, err := e2eResources(context.Background(), kind, proxy.ContextID)
+		require.NoError(t, err)
+		require.Empty(t, unclear, kind)
+		require.ElementsMatch(t, expected, found, kind)
+	}
 }
 
 func e2eDockerContainerState(t *testing.T, name string) string {
