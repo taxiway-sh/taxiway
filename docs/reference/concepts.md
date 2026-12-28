@@ -50,7 +50,7 @@ taxiway describe <type>
 ```
 
 It lists the settings that `--set <key>=<value>` accepts. Taxiway warns about any
-other key: it has no effect, and `--clear-set <key>` removes it from the lab.
+other key, and `--clear-set <key>` removes it from the lab.
 
 ## Phases
 

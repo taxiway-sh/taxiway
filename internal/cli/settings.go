@@ -85,13 +85,14 @@ func labSettings(repoDir string, manifest *config.OrchManifest) ([]config.OrchSe
 				setting.Description += " " + mode + ": " + description
 			}
 		}
-		// The agents of a lab all get the same mode.
+		// The agents of a lab all get the same mode. With several agents, only the
+		// modes of the first one are listed, while checkSettings covers them all.
 		return append(settings, setting), nil
 	}
 	return settings, nil
 }
 
-// checkSettings warns about each new setting that the orchestrator does not have.
+// checkSettings warns about each new setting that the orchestrator does not declare.
 // It refuses a wrong auth mode only when the auth phase of the same command would,
 // and warns otherwise. No message holds a value, which may be a misplaced secret.
 func checkSettings(repoDir, orch string, sel settingsSelection) error {
@@ -122,7 +123,7 @@ func checkSettings(repoDir, orch string, sel settingsSelection) error {
 	for _, key := range slices.Sorted(maps.Keys(sel.values)) {
 		env := settingEnvName(key)
 		if !known[env] {
-			warnings = append(warnings, fmt.Sprintf("%s has no setting %q, so it has no effect. Supported settings: %s.\n  To remove it from the lab, use: --clear-set %s",
+			warnings = append(warnings, fmt.Sprintf("%s does not declare the setting %q. Supported settings: %s.\n  To remove it from the lab, use: --clear-set %s",
 				orch, key, cmp.Or(strings.Join(names, ", "), "none"), key))
 			continue
 		}
@@ -200,8 +201,13 @@ func mergeSettings(current map[string]string, sel settingsSelection) (map[string
 	for _, key := range sel.clears {
 		delete(next, key)
 	}
-	for key, value := range sel.values {
-		next[key] = value
+	for _, key := range slices.Sorted(maps.Keys(sel.values)) {
+		for _, saved := range slices.Sorted(maps.Keys(next)) {
+			if saved != key && settingEnvName(saved) == settingEnvName(key) {
+				return nil, fmt.Errorf("setting %q is already saved as %q; to replace it, add --clear-set %s", key, saved, saved)
+			}
+		}
+		next[key] = sel.values[key]
 	}
 	if len(next) == 0 {
 		return nil, nil

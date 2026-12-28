@@ -76,7 +76,7 @@ auth:
 `
 
 func TestNewSettingsAreChecked(t *testing.T) {
-	const unknown = "Warning: gastown has no setting \"modle\", so it has no effect. Supported settings: auth-mode, model, tool-search.\n" +
+	const unknown = "Warning: gastown does not declare the setting \"modle\". Supported settings: auth-mode, beads-version, model.\n" +
 		"  To remove it from the lab, use: --clear-set modle\n"
 	for _, tc := range []struct {
 		name  string
@@ -87,7 +87,7 @@ func TestNewSettingsAreChecked(t *testing.T) {
 		after map[string]string
 	}{
 		{name: "declared", set: []string{"model=m2"}, after: map[string]string{"model": "m2"}},
-		{name: "declared, other spelling", set: []string{"tool_search=false"}, after: map[string]string{"tool_search": "false"}},
+		{name: "declared without a default, other spelling", set: []string{"beads_version=1.0.0"}, after: map[string]string{"beads_version": "1.0.0"}},
 		{name: "auth mode", set: []string{"auth-mode=api-key"}, after: map[string]string{"auth-mode": "api-key"}},
 		{name: "auth mode, other spelling", set: []string{"auth_mode=api-key"}, after: map[string]string{"auth_mode": "api-key"}},
 		{name: "unknown", set: []string{"modle=private-value"}, want: unknown, after: map[string]string{"modle": "private-value"}},
@@ -99,7 +99,7 @@ func TestNewSettingsAreChecked(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, state, mock, _, _ := buildUpTestRoot(t)
-			setManifest(t, state, "gastown", "name: gastown\nagents: [claude-code]\nsettings: [{name: tool-search}, {name: model, default: m}]\n")
+			setManifest(t, state, "gastown", "name: gastown\nagents: [claude-code]\nsettings: [{name: beads-version}, {name: model, default: m}]\n")
 			writeAgentManifest(t, state, "claude-code", settingsTestAgent)
 			id := idName("demo")
 			ref := config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock", Settings: tc.saved}
@@ -139,6 +139,85 @@ func TestWrongAuthModeIsRefusedBeforeItIsSaved(t *testing.T) {
 			require.Empty(t, saved.Settings)
 		})
 	}
+}
+
+// The auth phase does not run, so the command does its work and only warns.
+func TestWrongAuthModeIsOnlyAWarningWithoutTheAuthPhase(t *testing.T) {
+	for _, args := range [][]string{
+		{"up", "demo", "--prepare-only"},
+		{"up", "demo", "--from", "start"},
+		{"up", "demo", "--skip-auth-check"},
+		{"run", "demo", "--skip-auth-check"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			setManifest(t, state, "gastown", "name: gastown\nagents: [claude-code]\n")
+			writeAgentManifest(t, state, "claude-code", settingsTestAgent)
+			addAgentLifecycleScripts(t, state, "claude-code")
+			id := idName("demo")
+			require.NoError(t, mock.Create(testCtx(t), id, driver.CreateOptions{}))
+			require.NoError(t, mock.WriteLabRef(testCtx(t), id, config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock"}))
+			markPrepareCompleted(t, state.Flags.StateDir, id)
+
+			var err error
+			shown := stderrOf(t, func() {
+				_, _, err = execUpRoot(t, root, stdout, stderr, append(args, "--set", "auth-mode=private-value")...)
+			})
+
+			require.NoError(t, err)
+			require.Contains(t, shown, "This command does not run the auth phase, which will refuse it")
+			require.NotContains(t, shown, "private-value")
+			saved, _, err := mock.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.Equal(t, map[string]string{"auth-mode": "private-value"}, saved.Settings)
+		})
+	}
+}
+
+func TestAuthModeIsCheckedForTheAgentsOfTheCommand(t *testing.T) {
+	for _, tc := range []struct {
+		args    []string
+		refused bool
+	}{
+		{[]string{"auth", "demo", "claude-code"}, false},
+		{[]string{"auth", "demo", "helper"}, true},
+		{[]string{"auth", "demo"}, true},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			setManifest(t, state, "gastown", "name: gastown\nagents: [claude-code, helper]\n")
+			writeAgentManifest(t, state, "claude-code", settingsTestAgent)
+			writeAgentManifest(t, state, "helper", "name: helper\nauth: {default_mode: subscription, modes: {subscription: {scope: lab}}}\n")
+			addAuthScript(t, state, "claude-code")
+			addAuthScript(t, state, "helper")
+			id := idName("demo")
+			require.NoError(t, mock.Create(testCtx(t), id, driver.CreateOptions{}))
+			require.NoError(t, mock.WriteLabRef(testCtx(t), id, config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock"}))
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, append(tc.args, "--set", "auth-mode=api-key")...)
+
+			if tc.refused {
+				require.ErrorContains(t, err, `agent "helper" is not one of its modes (subscription)`)
+				require.Empty(t, mock.InteractiveExecLog)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, mock.InteractiveExecLog, 1)
+		})
+	}
+}
+
+func TestSettingSavedInAnotherSpellingNamesTheWayOut(t *testing.T) {
+	saved := map[string]string{"auth_mode": "typo"}
+	sel := settingsSelection{values: map[string]string{"auth-mode": "api-key"}}
+
+	_, err := mergeSettings(saved, sel)
+	require.EqualError(t, err, `setting "auth-mode" is already saved as "auth_mode"; to replace it, add --clear-set auth_mode`)
+
+	sel.clears = []string{"auth_mode"}
+	got, err := mergeSettings(saved, sel)
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"auth-mode": "api-key"}, got)
 }
 
 func TestInjectSettingsEnv(t *testing.T) {
