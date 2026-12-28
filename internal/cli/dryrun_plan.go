@@ -169,6 +169,12 @@ func planCreate(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 	return nil
 }
 
+// planGatewayReconciled describes ensureLabLiteLLMSidecar without applyConfig.
+func planGatewayReconciled(plan *dryRunPlan) {
+	plan.Step("gateway", "Reconciling LiteLLM sidecar; a running one restarts if its container definition changed")
+	plan.Step("gateway", "Reloading shared gateway proxy")
+}
+
 func planGateway(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 	plan.Step("gateway", "Configuring lab gateway environment")
 	plan.Detail(fmt.Sprintf("lab: %s", ref.Lab))
