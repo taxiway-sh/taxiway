@@ -209,7 +209,7 @@ Use --from <phase> to resume from a specific phase.`,
 				if !profileSel.set && !profileSel.clear && existing.OrchestratorProfile != nil {
 					ref.OrchestratorProfile = existing.OrchestratorProfile
 				}
-				ref.Settings = existing.Settings
+				ref.Settings = savedSettings(state.RepoDir, ref.Orch, existing.Settings)
 			}
 			if ref.Driver == "" {
 				ref.Driver = state.Driver.Name()
@@ -353,7 +353,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 				if !profileSel.set && !profileSel.clear && existing.OrchestratorProfile != nil {
 					ref.OrchestratorProfile = existing.OrchestratorProfile
 				}
-				ref.Settings = existing.Settings
+				ref.Settings = savedSettings(state.RepoDir, ref.Orch, existing.Settings)
 			}
 			if ref.Driver == "" {
 				ref.Driver = state.Driver.Name()

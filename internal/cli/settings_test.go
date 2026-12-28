@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -87,9 +88,15 @@ func TestNewSettingsAreChecked(t *testing.T) {
 		after map[string]string
 	}{
 		{name: "declared", set: []string{"model=m2"}, after: map[string]string{"model": "m2"}},
-		{name: "declared without a default, other spelling", set: []string{"beads_version=1.0.0"}, after: map[string]string{"beads_version": "1.0.0"}},
+		{name: "declared without a default, other spelling", set: []string{"beads_version=1.0.0"}, after: map[string]string{"beads-version": "1.0.0"},
+			want: "Setting \"beads_version\" is another spelling of \"beads-version\", which is used instead.\n"},
+		{name: "declared with a default, other spelling", set: []string{"MODEL=m2"}, after: map[string]string{"model": "m2"},
+			want: "Setting \"MODEL\" is another spelling of \"model\", which is used instead.\n"},
+		{name: "saved in another spelling, then set", set: []string{"model=m2"}, saved: map[string]string{"MODEL": "m1"}, after: map[string]string{"model": "m2"}},
+		{name: "saved in another spelling, then cleared", clear: []string{"MODEL"}, saved: map[string]string{"MODEL": "m1"}},
 		{name: "auth mode", set: []string{"auth-mode=api-key"}, after: map[string]string{"auth-mode": "api-key"}},
-		{name: "auth mode, other spelling", set: []string{"auth_mode=api-key"}, after: map[string]string{"auth_mode": "api-key"}},
+		{name: "auth mode, other spelling", set: []string{"auth_mode=api-key"}, after: map[string]string{"auth-mode": "api-key"},
+			want: "Setting \"auth_mode\" is another spelling of \"auth-mode\", which is used instead.\n"},
 		{name: "unknown", set: []string{"modle=private-value"}, want: unknown, after: map[string]string{"modle": "private-value"}},
 		{name: "unknown and saved", set: []string{"model=m2"}, saved: map[string]string{"modle": "x"}, after: map[string]string{"modle": "x", "model": "m2"}},
 		{name: "unknown and cleared", clear: []string{"modle"}, saved: map[string]string{"modle": "x"}},
@@ -102,11 +109,11 @@ func TestNewSettingsAreChecked(t *testing.T) {
 			setManifest(t, state, "gastown", "name: gastown\nagents: [claude-code]\nsettings: [{name: beads-version}, {name: model, default: m}]\n")
 			writeAgentManifest(t, state, "claude-code", settingsTestAgent)
 			id := idName("demo")
-			ref := config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock", Settings: tc.saved}
 			require.NoError(t, mock.Create(testCtx(t), id, driver.CreateOptions{}))
-			require.NoError(t, mock.WriteLabRef(testCtx(t), id, ref))
+			require.NoError(t, mock.WriteLabRef(testCtx(t), id, config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock", Settings: tc.saved}))
+			ref, err := loadLabRef(testCtx(t), state, id)
+			require.NoError(t, err)
 
-			var err error
 			shown := stderrOf(t, func() { _, err = applySettingsFromFlags(testCtx(t), state, id, &ref, tc.set, tc.clear) })
 
 			require.NoError(t, err)
@@ -207,17 +214,53 @@ func TestAuthModeIsCheckedForTheAgentsOfTheCommand(t *testing.T) {
 	}
 }
 
-func TestSettingSavedInAnotherSpellingNamesTheWayOut(t *testing.T) {
-	saved := map[string]string{"auth_mode": "typo"}
-	sel := settingsSelection{values: map[string]string{"auth-mode": "api-key"}}
+func TestLabSavedWithAnotherSpellingWorks(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		saved map[string]string
+		want  string
+		shown string
+	}{
+		{"other spelling", map[string]string{"MODEL": "m2"}, "m2", ""},
+		{"both", map[string]string{"MODEL": "m2", "model": "m3"}, "m3",
+			"Warning: the lab has saved both \"model\" and \"MODEL\", which are the same setting; \"model\" is used.\n"},
+	} {
+		for _, args := range [][]string{
+			{"up", "demo", "--prepare-only", "--force"},
+			{"prepare", "demo", "--type", "gastown", "--force"},
+			{"install", "demo"},
+		} {
+			t.Run(tc.name+", "+args[0], func(t *testing.T) {
+				root, state, mock, stdout, stderr := buildUpTestRoot(t)
+				setManifest(t, state, "gastown", "name: gastown\nsettings: [{name: model, default: m1}]\n")
+				id := idName("demo")
+				require.NoError(t, mock.Create(testCtx(t), id, driver.CreateOptions{}))
+				require.NoError(t, mock.WriteLabRef(testCtx(t), id, config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock", Settings: tc.saved}))
+				markPrepareCompleted(t, state.Flags.StateDir, id)
+				var err error
+				shown := stderrOf(t, func() { _, _, err = execUpRoot(t, root, stdout, stderr, args...) })
+
+				require.NoError(t, err)
+				install := slices.Index(mock.ExecLog, "install.sh")
+				require.GreaterOrEqual(t, install, 0)
+				require.Equal(t, tc.want, mock.ExecEnvLog[install]["TAXIWAY_SET_MODEL"])
+				require.Contains(t, shown, tc.shown)
+			})
+		}
+	}
+}
+
+func TestSettingSavedInAnotherSpellingThatIsNotDeclaredNamesTheWayOut(t *testing.T) {
+	saved := map[string]string{"foo_bar": "typo"}
+	sel := settingsSelection{values: map[string]string{"foo-bar": "api-key"}}
 
 	_, err := mergeSettings(saved, sel)
-	require.EqualError(t, err, `setting "auth-mode" is already saved as "auth_mode"; to replace it, add --clear-set auth_mode`)
+	require.EqualError(t, err, `setting "foo-bar" is already saved as "foo_bar"; to replace it, add --clear-set foo_bar`)
 
-	sel.clears = []string{"auth_mode"}
+	sel.clears = []string{"foo_bar"}
 	got, err := mergeSettings(saved, sel)
 	require.NoError(t, err)
-	require.Equal(t, map[string]string{"auth-mode": "api-key"}, got)
+	require.Equal(t, map[string]string{"foo-bar": "api-key"}, got)
 }
 
 func TestInjectSettingsEnv(t *testing.T) {

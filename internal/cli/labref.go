@@ -56,6 +56,7 @@ func loadLabRef(ctx context.Context, state *RootState, id string) (config.LabRef
 		if ref.Driver == "" {
 			return config.LabRef{}, fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
 		}
+		ref.Settings = savedSettings(state.RepoDir, ref.Orch, ref.Settings)
 		return ref, nil
 	}
 	lab, nameErr := config.LabNameFromID(id)

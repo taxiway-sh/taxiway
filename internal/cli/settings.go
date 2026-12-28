@@ -146,6 +146,73 @@ func checkSettings(repoDir, orch string, sel settingsSelection) error {
 	return nil
 }
 
+// declaredSettingNames maps the variable of each setting of an orchestrator to its
+// declared name: several spellings of a key give the same variable.
+func declaredSettingNames(repoDir, orch string) (map[string]string, error) {
+	manifest, err := config.LoadOrchManifest(repoDir, orch)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := labSettings(repoDir, manifest)
+	if err != nil {
+		return nil, err
+	}
+	names := map[string]string{}
+	for _, setting := range settings {
+		names[settingEnvName(setting.Name)] = setting.Name
+	}
+	return names, nil
+}
+
+// useDeclaredNames makes a selection name the settings as the orchestrator does.
+func (sel settingsSelection) useDeclaredNames(repoDir, orch string) (settingsSelection, error) {
+	names, err := declaredSettingNames(repoDir, orch)
+	if err != nil {
+		return sel, err
+	}
+	values := map[string]string{}
+	for _, key := range slices.Sorted(maps.Keys(sel.values)) {
+		name := cmp.Or(names[settingEnvName(key)], key)
+		if name != key {
+			fmt.Fprintf(os.Stderr, "Setting %q is another spelling of %q, which is used instead.\n", key, name)
+		}
+		values[name] = sel.values[key]
+	}
+	sel.values = values
+	sel.clears = slices.Clone(sel.clears)
+	for i, key := range sel.clears {
+		sel.clears[i] = cmp.Or(names[settingEnvName(key)], key)
+	}
+	return sel, nil
+}
+
+// savedSettings returns the settings read from a lab under their declared names, so
+// that a lab saved with another spelling works. The declared name wins over another
+// spelling. A manifest that cannot be read is reported by the commands that need it.
+func savedSettings(repoDir, orch string, saved map[string]string) map[string]string {
+	if len(saved) == 0 {
+		return saved
+	}
+	names, err := declaredSettingNames(repoDir, orch)
+	if err != nil {
+		return saved
+	}
+	settings := maps.Clone(saved)
+	for _, key := range slices.Sorted(maps.Keys(saved)) {
+		name := cmp.Or(names[settingEnvName(key)], key)
+		if name == key {
+			continue
+		}
+		delete(settings, key)
+		if _, both := settings[name]; both {
+			fmt.Fprintf(os.Stderr, "Warning: the lab has saved both %q and %q, which are the same setting; %q is used.\n", name, key, name)
+			continue
+		}
+		settings[name] = saved[key]
+	}
+	return settings
+}
+
 func validateSettingKey(key string) error {
 	if key == "" {
 		return fmt.Errorf("key must not be empty")
@@ -226,6 +293,10 @@ func agentVersionChanged(before, after map[string]string) bool {
 func applySettingsSelection(ctx context.Context, state *RootState, id string, ref *config.LabRef, sel settingsSelection) (bool, error) {
 	if len(sel.values) == 0 && len(sel.clears) == 0 {
 		return false, nil
+	}
+	sel, err := sel.useDeclaredNames(state.RepoDir, ref.Orch)
+	if err != nil {
+		return false, err
 	}
 	if err := checkSettings(state.RepoDir, ref.Orch, sel); err != nil {
 		return false, err
