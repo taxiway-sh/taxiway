@@ -65,8 +65,8 @@ func (d *DockerDriver) idDir(id string) string {
 	return filepath.Join(d.stateDir, config.LabDirOf(id))
 }
 
-// dockerCmd runs a docker command without a terminal and returns its stdout. A
-// failure is an *exec.ExitError that carries its stderr.
+// dockerCmd runs a docker command without a terminal and returns its stdout. When
+// docker itself runs and fails, the error is an *exec.ExitError with its stderr.
 func dockerCmd(ctx context.Context, args ...string) ([]byte, error) {
 	//nolint:gosec
 	cmd := exec.CommandContext(ctx, "docker", args...)

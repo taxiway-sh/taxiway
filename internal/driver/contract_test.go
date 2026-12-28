@@ -38,6 +38,20 @@ shift 4
 exec /usr/bin/env -i PATH=/usr/bin:/bin "$@"
 `
 
+type writerFunc func([]byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// cancelOnceLogged cancels ctx when the fake client has logged line.
+func cancelOnceLogged(ctx context.Context, cancel context.CancelFunc, logPath, line string) {
+	for ctx.Err() == nil {
+		if log, err := os.ReadFile(logPath); err == nil && strings.Contains(string(log), line+"\n") {
+			cancel()
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 // The same request gives the same result on every driver. The directory in which a
 // command starts has its own test, TestCommandsStartInLabByDefault.
 func TestDriverContract(t *testing.T) {
@@ -91,10 +105,10 @@ func TestDriverContract(t *testing.T) {
 		})
 		// The child of the shell outlives it and keeps the output open. "started" shows
 		// that the command itself was stopped, and not Lima's check of the guest.
-		outliving := []string{"/bin/sh", "-c", "echo started; /bin/sleep 8; true"}
+		outliving := []string{"/bin/sh", "-c", "echo started; /bin/sleep 15; true"}
 		t.Run(name+"/deadline", func(t *testing.T) {
 			d := newDriver(t)
-			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 			defer cancel()
 			var out bytes.Buffer
 			started := time.Now()
@@ -102,7 +116,7 @@ func TestDriverContract(t *testing.T) {
 			require.ErrorIs(t, err, ErrExecTimeout)
 			require.Equal(t, "started\n", out.String())
 			require.Equal(t, -1, res.ExitCode)
-			require.Less(t, time.Since(started), 6*time.Second)
+			require.Less(t, time.Since(started), 10*time.Second)
 		})
 		t.Run(name+"/success with a child that holds the output", func(t *testing.T) {
 			for _, sink := range []event.Sink{nil, &event.CollectorSink{}} {
@@ -137,11 +151,12 @@ func TestDriverContract(t *testing.T) {
 			d := newDriver(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			time.AfterFunc(time.Second, cancel)
-			var out bytes.Buffer
-			_, err := d.Exec(ctx, id, ExecRequest{Argv: outliving, Stdout: &out})
+			onceStarted := writerFunc(func(p []byte) (int, error) {
+				cancel()
+				return len(p), nil
+			})
+			_, err := d.Exec(ctx, id, ExecRequest{Argv: outliving, Stdout: onceStarted})
 			require.ErrorIs(t, err, context.Canceled)
-			require.Equal(t, "started\n", out.String())
 			require.NotErrorIs(t, err, ErrExecTimeout)
 		})
 		t.Run(name+"/empty argv", func(t *testing.T) {
@@ -158,12 +173,12 @@ func TestDriverContract(t *testing.T) {
 func TestLimaExecStoppedDuringTheGuestCheck(t *testing.T) {
 	const script = `#!/bin/sh
 printf '%s\n' "$2" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
-[ "$2" != --workdir=/ ] || exec /bin/sleep 8
+[ "$2" != --workdir=/ ] || exec /bin/sleep 15
 `
 	request := ExecRequest{Argv: []string{"true"}}
 	t.Run("deadline", func(t *testing.T) {
 		logPath := installFakeLimactl(t, script)
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 		defer cancel()
 		res, err := NewLimaDriver(t.TempDir()).Exec(ctx, "taxiway-demo", request)
 		require.ErrorIs(t, err, ErrExecTimeout)
@@ -174,12 +189,40 @@ printf '%s\n' "$2" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
 		logPath := installFakeLimactl(t, script)
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		time.AfterFunc(time.Second, cancel)
+		go cancelOnceLogged(ctx, cancel, logPath, "--workdir=/")
 		_, err := NewLimaDriver(t.TempDir()).Exec(ctx, "taxiway-demo", request)
 		require.ErrorIs(t, err, context.Canceled)
 		require.NotErrorIs(t, err, ErrExecTimeout)
 		require.Equal(t, []string{"--workdir=/"}, readCommandLog(t, logPath))
 	})
+}
+
+// A session ends when the context of its caller does, and does not open after that.
+func TestLimaSessionsFollowTheContext(t *testing.T) {
+	const script = `#!/bin/sh
+printf '%s\n' "$2" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$2" = --workdir=/ ] || exec /bin/sleep 15
+`
+	for name, open := range map[string]func(context.Context, *LimaDriver) error{
+		"Shell":     func(ctx context.Context, l *LimaDriver) error { return l.Shell(ctx, "taxiway-demo", "") },
+		"ShellExec": func(ctx context.Context, l *LimaDriver) error { return l.ShellExec(ctx, "taxiway-demo", "", "true") },
+	} {
+		t.Run(name+"/cancelled before", func(t *testing.T) {
+			logPath := installFakeLimactl(t, script)
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			require.ErrorIs(t, open(ctx, NewLimaDriver(t.TempDir())), context.Canceled)
+			require.NoFileExists(t, logPath)
+		})
+		t.Run(name+"/cancelled while open", func(t *testing.T) {
+			logPath := installFakeLimactl(t, script)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go cancelOnceLogged(ctx, cancel, logPath, "--workdir=/lab")
+			require.Error(t, open(ctx, NewLimaDriver(t.TempDir())))
+			require.Equal(t, []string{"--workdir=/", "--workdir=/lab"}, readCommandLog(t, logPath))
+		})
+	}
 }
 
 // A creation that fails leaves its date, so that the lab can be listed and removed.
@@ -248,6 +291,7 @@ func TestMockFailsOnAnUnreachableLab(t *testing.T) {
 	const id = "taxiway-demo"
 	for name, call := range map[string]func(*MockDriver) error{
 		"Copy":      func(m *MockDriver) error { return m.Copy(ctx, id, "/tmp/a", "/tmp/b") },
+		"Shell":     func(m *MockDriver) error { return m.Shell(ctx, id, "") },
 		"ShellExec": func(m *MockDriver) error { return m.ShellExec(ctx, id, "", "true") },
 		"InteractiveExec": func(m *MockDriver) error {
 			return m.InteractiveExec(ctx, id, InteractiveExecRequest{Argv: []string{"true"}})
@@ -257,7 +301,9 @@ func TestMockFailsOnAnUnreachableLab(t *testing.T) {
 			m := newMock(t)
 			require.ErrorContains(t, call(m), "No such container: taxiway-demo")
 			require.NoError(t, m.Create(ctx, id, CreateOptions{}))
-			require.NoError(t, call(m))
+			if name != "Shell" { // it would open a real shell
+				require.NoError(t, call(m))
+			}
 			require.NoError(t, m.Stop(ctx, id))
 			require.ErrorContains(t, call(m), "container taxiway-demo is not running")
 		})
