@@ -49,6 +49,7 @@ type RootState struct {
 
 	labScripts         map[string]labScripts // read once per command, by lab
 	labScriptsReported bool
+	labScriptsUnknown  bool // "cannot tell" was printed
 	checksLab          bool // the user asked for a check: say what cannot be told
 }
 

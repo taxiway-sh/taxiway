@@ -192,8 +192,8 @@ func checkLabScript(ctx context.Context, state *RootState, ref config.LabRef, la
 	}
 	scripts, err := state.labScriptsOnce(ctx, ref)
 	if err != nil {
-		if state.checksLab && !state.labScriptsReported && !errors.Is(err, errLabScriptsNotMounted) && labRuns(ctx, state, ref) {
-			state.labScriptsReported = true
+		if state.checksLab && !state.labScriptsUnknown && !errors.Is(err, errLabScriptsNotMounted) && labRuns(ctx, state, ref) {
+			state.labScriptsUnknown = true
 			fmt.Fprintf(w, "  WARN cannot tell whether lab %q has the installed Taxiway scripts\n", ref.Lab)
 		}
 		return nil

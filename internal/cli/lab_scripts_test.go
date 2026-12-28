@@ -210,6 +210,23 @@ func TestALabThatHangsIsAskedOnce(t *testing.T) {
 	}
 }
 
+func TestAnUnansweredCheckDoesNotHideALaterWarning(t *testing.T) {
+	_, state, _, _, _ := buildAliasTestRoot(t)
+	createAliasLab(t, state, "gastown")
+	require.NoError(t, os.MkdirAll(filepath.Join(state.RepoDir, "agents"), 0o755))
+	state.checksLab = true
+	ref := config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "mock"}
+	var out bytes.Buffer
+	for _, seen := range []func(map[string]string) (map[string]string, error){
+		unknownScripts, unknownScripts, otherScripts, otherScripts,
+	} {
+		stubLabScripts(t, seen)
+		require.NoError(t, checkLabScript(testCtx(t), state, ref, LabRepoRoot+"/orchestrators/gastown/start.sh", &out))
+	}
+	require.Equal(t, 1, bytes.Count(out.Bytes(), []byte("cannot tell")), out.String())
+	require.Equal(t, 1, bytes.Count(out.Bytes(), []byte(otherScriptsText)), out.String())
+}
+
 func TestADryRunDoesNotAskTheLabForItsScripts(t *testing.T) {
 	root, state, _, stdout, stderr := buildAliasTestRoot(t)
 	createAliasLab(t, state, "gastown")

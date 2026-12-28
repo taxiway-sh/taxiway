@@ -105,9 +105,11 @@ minutes.
 ## Update Taxiway
 
 Run the installation command again. A lab that is running loses its access to
-Taxiway's scripts during the update: its agents keep running, but commands such as
-`taxiway up`, `start`, `verify` and `doctor` stop and tell you to restart the lab. A
-lab can also keep the former scripts, and then these commands only warn.
+Taxiway's scripts during the update. The agents that already run continue, but
+commands such as `taxiway up`, `start`, `verify` and `doctor` stop and tell you to
+restart the lab. In Gas Town, a new agent or a handoff also needs these scripts, so
+neither can start until then. A lab can also keep the former scripts, and then these
+commands only warn.
 Restart each running lab when its agents can stop:
 
 ```bash
