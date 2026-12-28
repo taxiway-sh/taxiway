@@ -56,8 +56,9 @@ func writeGatewayCallbacks(t *testing.T, state *RootState) {
 }
 
 // fakeGatewayDocker keeps the label of the one gateway container that runs, and
-// recreates it as Compose does when its label or its keys change. Each Compose run
-// brings the database back. With a "cut" file, Compose fails before anything.
+// recreates it as Compose does when its label or its keys change, if the command
+// names it. Each Compose run brings the database back. With a "cut" file, Compose
+// fails before anything.
 func fakeGatewayDocker(t *testing.T) (dir string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -75,14 +76,15 @@ ps)
 compose)
     echo "$*" >>"$FAKE_GATEWAY/compose"
     [ ! -e "$FAKE_GATEWAY/cut" ] || exit 1
-    file= keep= force= previous=
+    file= named= force= previous=
     for arg in "$@"; do
         [ "$previous" != -f ] || file=$arg
-        [ "$arg" != --no-recreate ] || keep=1
+        [ "$arg" != litellm ] || named=1
         [ "$arg" != --force-recreate ] || force=1
         previous=$arg
     done
     : >"$FAKE_GATEWAY/database"
+    [ -n "$named" ] || exit 0
     wanted= keys=
     while read -r key value; do
         case "$key" in
@@ -93,7 +95,6 @@ compose)
     wanted=${wanted#\"}
     wanted=${wanted%\"}
     if [ -e "$FAKE_GATEWAY/label" ]; then
-        [ -z "$keep" ] || exit 0
         read -r label <"$FAKE_GATEWAY/label"
         read -r running <"$FAKE_GATEWAY/keys"
         [ -n "$force" ] || [ "$label $running" != "$wanted${keys}" ] || exit 0
@@ -137,6 +138,10 @@ func TestRunningGatewayChangesModelsOnlyOnRequest(t *testing.T) {
 		})
 	}
 	starts := func() int { return countLines(t, filepath.Join(docker, "starts")) }
+	requireCompose := func(command, reason string) {
+		t.Helper()
+		require.True(t, strings.HasSuffix(read(filepath.Join(docker, "compose")), command+"\n"), reason)
+	}
 	const restarting = "Restarting the gateway of lab \"demo\""
 	const outdated = "still runs with an earlier configuration"
 	command := labGatewayCommand(state, "demo")
@@ -146,6 +151,7 @@ func TestRunningGatewayChangesModelsOnlyOnRequest(t *testing.T) {
 	for _, apply := range []bool{true, false} {
 		require.Empty(t, run(apply), "nothing changed")
 		require.Equal(t, 1, starts(), "an unchanged gateway keeps running")
+		requireCompose(" up -d postgres litellm", "Compose applies an image that was pulled again")
 	}
 
 	setCatalog(gatewayCatalogTwo)
@@ -158,6 +164,7 @@ func TestRunningGatewayChangesModelsOnlyOnRequest(t *testing.T) {
 	require.Equal(t, 1, strings.Count(shown, "\n"))
 	require.Equal(t, 1, starts())
 	require.FileExists(t, filepath.Join(docker, "database"), "a stopped database comes back")
+	requireCompose(" up -d postgres", "Compose must not touch a gateway that is left alone")
 	require.True(t, compose == read(composePath), "the Compose file must not change")
 	require.True(t, generated == read(configPath), "the LiteLLM configuration must not change")
 

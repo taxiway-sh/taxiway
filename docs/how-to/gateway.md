@@ -137,7 +137,8 @@ and say so, except with `--skip-gateway` or `--prepare-only`:
 **The restart can interrupt model responses in progress in that lab.** The
 gateway accepts no new call until it is back, and a response that needs more
 than about 10 more seconds can be cut. Other labs keep their own gateways. A
-gateway that already has the current configuration is not restarted.
+gateway that already has the current configuration is not restarted, unless its
+image was pulled again.
 
 When the `gateway` phase is already done, `taxiway up` and `taxiway run` without
 these options, and `taxiway create`, do one of these for a running gateway:
@@ -154,6 +155,11 @@ these options, and `taxiway create`, do one of these for a running gateway:
 `taxiway start`, and `taxiway up` or `taxiway run` with `--skip-gateway`, never
 restart a gateway: before they start the agents, they only report one that is, or
 can be, out of date.
+
+When an image was pulled again under the same tag, such as `postgres:17`, Docker
+Compose recreates that container at the next `taxiway gateway`, `up`, `run` or
+`create`, and Taxiway prints no line for it. LiteLLM waits while its model list
+or another of its files is out of date and left alone.
 
 Taxiway does not detect a literal `api_key` replaced by another one in the
 catalog, nor a change in an `api_base` outside its scheme, host and port. After

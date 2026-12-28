@@ -146,16 +146,17 @@ func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.L
 		return err
 	}
 	args := []string{"up", "-d"}
-	if restart {
+	switch {
+	case restart:
 		reportLabGatewayRestart(os.Stderr, ref.Lab)
 		// Compose can find nothing to change although the gateway loaded other files:
 		// a command was cut, then the container was started again by hand. Only the
 		// named service is forced; Compose still starts its database first.
 		args = append(args, "--force-recreate", files.Service)
-	} else if gateway != labGatewayNotRunning {
-		// Brings a stopped database back, and never replaces a running gateway.
-		args = append(args, "--no-recreate", files.DBService, files.Service)
-	} else {
+	case leaveRunning:
+		args = append(args, files.DBService)
+	default:
+		// Compose also replaces a container whose image was pulled again.
 		args = append(args, files.DBService, files.Service)
 	}
 	if err := composeProjectCmd(files.Project, filepath.Dir(files.ComposePath), "", []string{files.ComposePath}, args...).Run(); err != nil {
