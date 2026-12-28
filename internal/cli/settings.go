@@ -123,7 +123,7 @@ func checkSettings(repoDir, orch string, sel settingsSelection) error {
 	for _, key := range slices.Sorted(maps.Keys(sel.values)) {
 		env := settingEnvName(key)
 		if !known[env] {
-			warnings = append(warnings, fmt.Sprintf("%s does not declare the setting %q. Supported settings: %s.\n  To remove it from the lab, use: --clear-set %s",
+			warnings = append(warnings, fmt.Sprintf("%s does not declare the setting %q. Supported settings: %s.\n  If it is saved in the lab, remove it with: --clear-set %s",
 				orch, key, cmp.Or(strings.Join(names, ", "), "none"), key))
 			continue
 		}

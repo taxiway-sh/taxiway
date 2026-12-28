@@ -143,7 +143,7 @@ The adapter exposes these settings through `--set`:
 | `template` | Template for a new city: `gastown` or `minimal` (both define always-on sessions, which start waits for) | `gastown` |
 | `claude-code-version` | Claude Code CLI release used by Gas City agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed with `--model` to every agent through LiteLLM | `claude-opus-5-5` |
-| `auth-mode` | How the agent logs in: `subscription` or `api-key` | `subscription` |
+| `auth-mode` | How the agent logs in: `subscription`, or `api-key`, which needs a provider API key in LiteLLM: see [Claude Code](claude-code.md) | `subscription` |
 | `effort` | Claude Code effort passed with `--effort` to every agent: `low`, `medium`, `high`, `xhigh`, or `max` | `max` (Gas City's default) |
 | `tool-search` | Load MCP tool definitions on demand: `true`, `false`, `auto`, or `auto:N` | `true` |
 | `claudeai-mcp-servers` | Import Claude.ai connectors: `true` or `false` | `false` |

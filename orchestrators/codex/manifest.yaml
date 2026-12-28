@@ -14,7 +14,7 @@ settings:
       - install
       - start
   - name: model
-    description: Codex model name passed to the Codex CLI and resolved by LiteLLM.
+    description: Codex model name written to the Codex configuration and resolved by LiteLLM.
     default: gpt-6.1-sol
     examples:
       - gpt-6.1-sol
