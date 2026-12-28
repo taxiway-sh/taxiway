@@ -163,6 +163,10 @@ func runAuth(ctx context.Context, state *RootState, ref config.LabRef, requireAu
 			return fmt.Errorf("auth agent %q: %w", agent, err)
 		}
 
+		if err := checkLabScript(ctx, state, ref, labScript, os.Stderr); err != nil {
+			return fmt.Errorf("auth agent %q: %w", agent, err)
+		}
+
 		argv := buildEnvScriptArgv(agentEnv, labScript)
 
 		var sink event.Sink = event.DiscardSink{}

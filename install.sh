@@ -133,6 +133,8 @@ fi
 
 runtime_dir="$HOME/.taxiway/runtime"
 runtime_tmp="$HOME/.taxiway/runtime.tmp"
+updating=
+[ ! -e "$runtime_dir" ] || updating=yes
 mkdir -p "$HOME/.taxiway"
 rm -rf "$runtime_tmp"
 mkdir -p "$runtime_tmp"
@@ -149,6 +151,9 @@ install -m 0755 "$tmpdir/$BIN_NAME" "$BIN_DIR/$BIN_NAME"
 
 echo "Installed $BIN_NAME $release_version to $BIN_DIR/$BIN_NAME"
 echo "Installed taxiway runtime assets to $runtime_dir"
+if [ -n "$updating" ]; then
+  echo "Restart each lab that is running, so that it gets the installed scripts: '$BIN_NAME down <lab>', then '$BIN_NAME up <lab>'. 'down' stops the agents of the lab."
+fi
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "Add $BIN_DIR to PATH before running '$BIN_NAME' without its full path." ;;

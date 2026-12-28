@@ -102,6 +102,21 @@ taxiway init
 The first run downloads and starts the shared services. This can take a few
 minutes.
 
+## Update Taxiway
+
+Run the installation command again. A lab that is running loses its access to
+Taxiway's scripts during the update: its agents keep running, but commands such as
+`taxiway start`, `verify` and `doctor` stop and tell you to restart the lab. A lab
+can also keep the former scripts, and then these commands only warn.
+Restart each running lab when its agents can stop:
+
+```bash
+taxiway down <lab>
+taxiway up <lab>
+```
+
+`taxiway status` shows the running labs that still need it.
+
 ## Check your installation
 
 ```bash

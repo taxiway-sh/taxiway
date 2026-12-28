@@ -694,6 +694,8 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	if plan != nil {
 		plan.Finish()
 	}
+	// Cached phases run no script, so nothing else would say it.
+	warnLabScriptsOutdated(ctx, state, ref, os.Stderr)
 
 	return nil
 }
@@ -1005,6 +1007,7 @@ func runAgentScripts(ctx context.Context, state *RootState, ref config.LabRef, s
 }
 
 func runDoctor(ctx context.Context, state *RootState, ref config.LabRef, fix bool) error {
+	state.checksLab = true
 	baseEnv, err := buildBaseEnv(state.RepoDir, ref)
 	if err != nil {
 		return err

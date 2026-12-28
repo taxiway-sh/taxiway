@@ -451,6 +451,7 @@ func newVerifyCmd(state *RootState) *cobra.Command {
 			if ref.Orch == "" {
 				return fmt.Errorf("lab %q has no orchestrator type", a[0])
 			}
+			state.checksLab = true
 			if state.Flags.DryRun {
 				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseVerify)
 			}
