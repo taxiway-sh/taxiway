@@ -1159,7 +1159,8 @@ func TestUp_FromStartReusesExistingTypeWhenTypeOmitted(t *testing.T) {
 	_, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "codex", "--from", "start", "--force")
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "requested \"codex\"")
-	require.Contains(t, stderr.String(), "   Omit --type to re-use the existing lab, or create another lab: taxiway up <new-lab> --type <type>\n"+
+	require.Contains(t, stderr.String(), "   For another type, create another lab; this one stays as it is: taxiway up <new-lab> --type <type>\n"+
+		"   If its container or VM is still there, omit --type to re-use it.\n"+
 		"   `taxiway rm gastown` would delete this lab, with its work, pushes, tasks, recordings and traces.\n")
 }
 
@@ -1299,6 +1300,87 @@ func TestPrepareCommandRunsPrepareSegment(t *testing.T) {
 	require.False(t, phases.Done(stateDir, id, phases.PhaseAuth), "auth should not be marked")
 	require.False(t, phases.Done(stateDir, id, phases.PhaseStart), "start should not be marked")
 	require.False(t, containsStr(mock.ExecLog, "start.sh"), "start should not run during prepare")
+}
+
+func TestPrepareKeepsTheTypeOfAnExistingLab(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		installs int
+	}{
+		{"setting", []string{"--set", "version=1.1.0"}, 1},
+		{"profile", []string{"--profile", "budget"}, 0},
+		{"force", []string{"--force"}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			addOrchestratorProfile(t, state, "gastown", "budget", map[string]string{
+				"settings/config.json": `{"type":"town-settings","default_agent":"claude-sonnet"}`,
+			})
+			id := createCLITestLabWithOrch(t, state, "demo", "gastown")
+			markPrepareCompleted(t, state.Flags.StateDir, id)
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, append([]string{"prepare", "demo"}, tc.args...)...)
+
+			require.NoError(t, err)
+			ref, ok, err := mock.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.True(t, ok)
+			require.Equal(t, "gastown", ref.Orch)
+			require.Equal(t, tc.installs, countStr(mock.ExecLog, "install.sh"))
+			for i, script := range mock.ExecLog {
+				if script == "install.sh" {
+					require.Equal(t, "gastown", mock.ExecEnvLog[i]["TAXIWAY_ORCH"])
+				}
+			}
+		})
+	}
+}
+
+// removableRuntimeDriver finds a lab by its runtime, as Docker and Lima do. The
+// mock alone also finds one whose saved files are all that is left.
+type removableRuntimeDriver struct{ *driver.MockDriver }
+
+func (d removableRuntimeDriver) Exists(ctx context.Context, id string) (bool, error) {
+	// Running fails when the saved lab has no runtime.
+	_, err := d.Running(ctx, id)
+	return err == nil, nil
+}
+
+func TestPrepareRefusesAnotherTypeAndSavesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		created bool
+	}{
+		{"existing container", true},
+		{"container gone", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			state.Driver = removableRuntimeDriver{mock}
+			id := idName("demo")
+			if tc.created {
+				require.NoError(t, mock.Create(testCtx(t), id, driver.CreateOptions{}))
+			}
+			saved := config.LabRef{Lab: "demo", Orch: "gastown", Driver: "mock"}
+			require.NoError(t, mock.WriteLabRef(testCtx(t), id, saved))
+			markPrepareCompleted(t, state.Flags.StateDir, id)
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, "prepare", "demo", "--type", "codex", "--set", "version=1.1.0")
+
+			require.ErrorContains(t, err, `lab "demo" already exists with orchestrator type "gastown" (requested "codex")`)
+			require.Contains(t, stderr.String(), "   For another type, create another lab; this one stays as it is: taxiway up <new-lab> --type <type>\n"+
+				"   If its container or VM is still there, omit --type to re-use it.\n"+
+				"   `taxiway rm demo` would delete this lab, with its work, pushes, tasks, recordings and traces.\n")
+			ref, _, err := mock.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.Equal(t, saved, ref)
+			require.Empty(t, mock.ExecLog)
+			exists, err := state.Driver.Exists(testCtx(t), id)
+			require.NoError(t, err)
+			require.Equal(t, tc.created, exists)
+		})
+	}
 }
 
 func TestRunCommandRunsRunSegment(t *testing.T) {
