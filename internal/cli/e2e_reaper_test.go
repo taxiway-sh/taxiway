@@ -213,10 +213,10 @@ func (r e2eReaper) reapRun(ctx context.Context, root string) error {
 	return nil
 }
 
-// removeE2ERunFolder deletes the files of a run once Docker holds nothing of it. A deletion that fails or
-// is cut can be tried again. The scenarios are first renamed as a whole, since a folder
-// left without its context id would look like one that may still own resources. The
-// mark of the run goes last.
+// removeE2ERunFolder deletes the files of a run once Docker holds nothing of it. A
+// deletion that fails or is cut can be tried again. The scenarios are first renamed as
+// a whole, since a folder left without its context id would look like one that may
+// still own resources. The mark of the run goes last.
 func removeE2ERunFolder(ctx context.Context, root string, ids map[string]string) error {
 	for scenario, id := range ids {
 		if err := deleteE2ELabs(ctx, filepath.Join(scenario, ".lab-state"), id); err != nil {

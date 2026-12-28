@@ -53,17 +53,23 @@ func TestCreate_PassesStateMountDirs(t *testing.T) {
 	require.Equal(t, state.RepoDir, mock.LastCreateOptions.RepoDir)
 }
 
-func TestCreate_FailsWhenItsContextIsNotKnown(t *testing.T) {
-	_, state, mock, _, _ := buildUpTestRoot(t)
-	state.Proxy = proxyRuntime{Context: "e2e"}
-	t.Setenv("TAXIWAY_CONTEXT_ID", "")
-	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+func TestCreate_HasNoLabelWhenItsContextIsNotKnown(t *testing.T) {
+	for name, proxy := range map[string]proxyRuntime{
+		"no id":           {Context: "dev"},
+		"another context": {Context: "staging"},
+		"malformed id":    {Context: "e2e", ContextID: "Not/an id"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, state, mock, _, _ := buildUpTestRoot(t)
+			t.Setenv("TAXIWAY_CONTEXT_ID", "")
+			state.Proxy = proxy
 
-	err := labUp(context.Background(), state, config.LabRef{Lab: "gastown", Orch: "gastown"}, io.Discard)
+			require.NoError(t, labUp(context.Background(), state, config.LabRef{Lab: "gastown", Orch: "gastown"}, io.Discard))
 
-	require.ErrorContains(t, err, "TAXIWAY_CONTEXT_ID")
-	require.Empty(t, mock.LastCreateOptions.Lab, "no lab without an owner in its labels")
-	require.NoDirExists(t, filepath.Join(stateDir, "gastown"))
+			require.Equal(t, "gastown", mock.LastCreateOptions.Lab)
+			require.Empty(t, mock.LastCreateOptions.Labels)
+		})
+	}
 }
 
 func TestStart_RecreatesMissingStateMountDirs(t *testing.T) {

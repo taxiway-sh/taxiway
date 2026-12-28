@@ -691,10 +691,10 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		return d.Start(ctx, id)
 	}
 
-	owner, err := state.resolveProxyRuntime()
-	if err != nil {
-		rollback()
-		return fmt.Errorf("labUp: find the context of %s: %w", id, err)
+	// A lab whose context is not known has no label, rather than a wrong one.
+	var labels map[string]string
+	if owner, err := state.resolveProxyRuntime(); err == nil {
+		labels = contextLabels(owner)
 	}
 
 	fmt.Fprintf(logW, "Creating lab %q\n", ref.Lab)
@@ -722,7 +722,7 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		Lab:           ref.Lab,
 		GitDir:        gitDir,
 		RecordingsDir: recordingsDir,
-		Labels:        contextLabels(owner),
+		Labels:        labels,
 	}); err != nil {
 		return err
 	}
