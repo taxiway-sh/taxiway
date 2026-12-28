@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -28,6 +29,8 @@ import (
 	"github.com/taxiway-sh/taxiway/internal/driver"
 	"github.com/taxiway-sh/taxiway/internal/recording"
 )
+
+const recordingsMoveGuide = "https://github.com/taxiway-sh/taxiway/blob/main/docs/how-to/recordings.md#after-a-move"
 
 const labRecordingDir = LabRecordingsRoot
 
@@ -135,7 +138,7 @@ func newRecordRmCmd(state *RootState) *cobra.Command {
 		Use:               "rm <lab> (--name <name> | --id <id>)",
 		Aliases:           []string{"remove", "delete"},
 		Short:             "Remove a lab recording",
-		Long:              "Remove a lab recording.\n\nRemoval is explicit: pass --name for a unique name or --id for a specific recording. Use --force to stop an active recording before removing it.",
+		Long:              "Remove a lab recording.\n\nRemoval is explicit: pass --name for a unique name or --id for a specific recording. Use --force to stop an active recording before removing it.\n\nWhen the cast file cannot be deleted, the command fails and the recording stays listed.",
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -314,9 +317,12 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	store := recording.NewStore(stateDir, lab)
-	idx, err := store.Load()
+	idx, err := store.LoadValid()
 	if err != nil {
 		return err
+	}
+	if err := idx.InvalidError(func(s recording.Session) bool { return s.State == recording.StateRecording }); err != nil {
+		return fmt.Errorf("a recording of lab %q is marked active, but its entry cannot be used; correct or delete that entry before starting a new one: %w", lab, err)
 	}
 	if active, ok := idx.LatestActive(); ok {
 		if recordingStateNow(ctx, state, active) == recordingEnded {
@@ -361,6 +367,12 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 	if err := startRecordingProcess(ctx, d, driverID, target, recorderSession, castlab); err != nil {
 		return err
 	}
+	if castIsOnlyInLab(ctx, d, driverID, castlab, castHost) {
+		fmt.Fprintf(cmd.OutOrStdout(), "Recording started: %s\n", name)
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: lab %q writes the cast, but the file is not visible here yet: %s\nIf it does not appear, the lab may still use the folders mounted at its creation, before the state directory moved. Then run: %s record stop -- %s\nTo record in this lab again, see \"After A Move\": %s\n",
+			lab, castHost, taxiwayCommand(state), shellQuote(lab), recordingsMoveGuide)
+		return nil
+	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Recording started: %s\nCast: %s\n", name, castHost)
 	return nil
@@ -376,7 +388,7 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	store := recording.NewStore(stateDir, lab)
-	idx, err := store.Load()
+	idx, err := store.LoadValid()
 	if err != nil {
 		return err
 	}
@@ -390,6 +402,11 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 		session, ok = idx.LatestActive()
 	}
 	if !ok {
+		if err := idx.InvalidError(func(s recording.Session) bool {
+			return s.State == recording.StateRecording && (name == "" || s.Name == name)
+		}); err != nil {
+			return err
+		}
 		return fmt.Errorf("no active recording found for lab %q", lab)
 	}
 
@@ -455,20 +472,23 @@ func recordingStateNow(ctx context.Context, state *RootState, session recording.
 func runRecordList(cmd *cobra.Command, state *RootState, lab string) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	store := recording.NewStore(stateDir, lab)
-	idx, err := store.Load()
+	idx, err := store.LoadValid()
 	if err != nil {
 		return err
 	}
+	invalidErr := idx.InvalidError(nil)
 	if len(idx.Sessions) == 0 {
-		fmt.Fprintln(cmd.OutOrStdout(), "(no recordings found)")
-		return nil
+		if invalidErr == nil {
+			fmt.Fprintln(cmd.OutOrStdout(), "(no recordings found)")
+		}
+		return invalidErr
 	}
 	rows := make([]recordListRow, 0, len(idx.Sessions))
 	for _, session := range idx.Sessions {
 		rows = append(rows, recordListRowFromSession(session, recordingStateNow(cmd.Context(), state, session)))
 	}
 	printRecordListRows(cmd.OutOrStdout(), false, rows)
-	return nil
+	return invalidErr
 }
 
 func runRecordListAll(cmd *cobra.Command, state *RootState) error {
@@ -488,10 +508,13 @@ func runRecordListAll(cmd *cobra.Command, state *RootState) error {
 			continue
 		}
 		store := recording.NewStore(stateDir, entry.Name())
-		idx, err := store.Load()
+		idx, err := store.LoadValid()
 		if err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recordings for lab %q: %v\n", entry.Name(), err)
 			continue
+		}
+		for _, invalid := range idx.Invalid {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recordings for lab %q: %v\n", entry.Name(), invalid.Err)
 		}
 		sessions = append(sessions, idx.Sessions...)
 	}
@@ -576,18 +599,28 @@ func runRecordRmByID(cmd *cobra.Command, state *RootState, lab, recordingID stri
 func removeRecording(cmd *cobra.Command, state *RootState, lab, name, recordingID string, force bool) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	store := recording.NewStore(stateDir, lab)
-	idx, err := store.Load()
+	idx, err := store.LoadValid()
 	if err != nil {
 		return err
 	}
+	matches := func(s recording.Session) bool {
+		return (recordingID != "" && s.ID == recordingID) || (recordingID == "" && s.Name == name)
+	}
+	ambiguous := fmt.Errorf("recording name %q is ambiguous for lab %q; use --id from record list", name, lab)
 	selected := -1
 	for i, candidate := range idx.Sessions {
-		if (recordingID != "" && candidate.ID == recordingID) || (recordingID == "" && candidate.Name == name) {
+		if matches(candidate) {
 			if selected != -1 {
-				return fmt.Errorf("recording name %q is ambiguous for lab %q; use --id from record list", name, lab)
+				return ambiguous
 			}
 			selected = i
 		}
+	}
+	if err := idx.InvalidError(matches); err != nil {
+		if selected >= 0 && recordingID == "" {
+			return ambiguous
+		}
+		return err
 	}
 	if selected < 0 {
 		return fmt.Errorf("recording %q not found for lab %q", name+recordingID, lab)
@@ -614,17 +647,34 @@ func removeRecording(cmd *cobra.Command, state *RootState, lab, name, recordingI
 			idx.Upsert(session)
 			return err
 		}
+		now := time.Now().UTC()
+		session.State = recording.StateStopped
+		session.StoppedAt = &now
 	}
+	// Save first: a failed save must not lose the cast.
 	if err := store.Save(idx); err != nil {
 		return err
 	}
-	if session.CastPathHost != "" {
-		if err := store.RemoveCast(session); err != nil && !os.IsNotExist(err) {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recording removed from index, but cast %s could not be deleted: %v\n", session.CastPathHost, err)
+	if err := store.RemoveCast(session); err != nil && !errors.Is(err, os.ErrNotExist) {
+		err = fmt.Errorf("cast %s could not be deleted: %w", session.CastPathHost, err)
+		if saveErr := listRecordingAgain(store, session); saveErr != nil {
+			return errors.Join(err, fmt.Errorf("recording %q is no longer listed, delete its cast by hand: %w", session.Name, saveErr))
 		}
+		return fmt.Errorf("%w\nRecording %q is still listed. Solve the cause, then run: %s record rm --id %s -- %s",
+			err, session.Name, taxiwayCommand(state), session.ID, shellQuote(lab))
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Recording removed: %s\n", session.Name)
 	return nil
+}
+
+// listRecordingAgain reads the index again: another command may have changed it.
+func listRecordingAgain(store recording.Store, session recording.Session) error {
+	idx, err := store.LoadValid()
+	if err != nil {
+		return err
+	}
+	idx.Upsert(session)
+	return store.Save(idx)
 }
 
 func recordingCastDisplay(session recording.Session) string {
@@ -1525,9 +1575,31 @@ func checkRecordingMount(ctx context.Context, d driver.Driver, id string) error 
 		return fmt.Errorf("cannot check recording mount: %w", err)
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("recording mount %s is not available in lab %q; recreate or update the lab so it mounts the recordings state directory", labRecordingDir, lab)
+		return fmt.Errorf("lab %q cannot write to its recordings folder, %s\n"+
+			"If the state directory moved since the lab was created, the lab still uses its old path. Nothing needs to be deleted, see \"After A Move\": %s\n"+
+			"If the folder was never mounted, only a new lab gets it. "+labDeletionWarning, lab, labRecordingDir, recordingsMoveGuide, lab)
 	}
 	return nil
+}
+
+// castIsOnlyInLab reports a cast that the lab has and that this host does not show
+// yet: the lab may write to another host folder, or the shared folder is slow. The
+// lab itself waits for its cast, so a recorder that is slow to start is not reported.
+func castIsOnlyInLab(ctx context.Context, d driver.Driver, id, castPath, castHost string) bool {
+	answer := labOutput{limit: 1 << 10}
+	wait := "for i in $(seq 50); do if test -f " + shellQuote(castPath) + "; then echo present; exit 0; fi; sleep 0.1; done"
+	res, err := d.Exec(ctx, id, driver.ExecRequest{Argv: []string{"/bin/sh", "-c", wait}, Stdout: &answer})
+	if err != nil || res.ExitCode != 0 || strings.TrimSpace(answer.String()) != "present" {
+		return false
+	}
+	// A shared folder may show a new file on the host a moment later.
+	for range 20 {
+		if _, err := os.Lstat(castHost); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return true
 }
 
 func stopRecordingProcess(ctx context.Context, d driver.Driver, id, recorderSession string) error {
