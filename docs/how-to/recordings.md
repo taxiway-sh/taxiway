@@ -119,9 +119,10 @@ contents. Taxiway looks for each cast by its file name, only in the lab's
 recordings directory.
 
 An existing lab does not follow the move: it keeps the host folders that were
-mounted when it was created. `record start` then exits 1, because the lab writes
-the new cast in the old place. Run `record stop` to close that entry. To record
-in this lab again:
+mounted when it was created, so it writes new casts in the old place. `record
+start` warns when the lab has the new cast and the host does not show it yet. If
+the file does not appear, run `record stop` to close that entry. To record in
+this lab again:
 
 1. Stop the lab with `taxiway down <lab>`.
 2. Move the state directory back to its old path. The lab may have written files

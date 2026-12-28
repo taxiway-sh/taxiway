@@ -366,8 +366,10 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 		return err
 	}
 	if castIsOnlyInLab(ctx, d, driverID, castlab, castHost) {
-		return fmt.Errorf("lab %q records in another host folder than %s, where Taxiway looks for the cast: a lab keeps the folders mounted at its creation, even after the state directory moved\nRun: %s record stop -- %s\nTo record in this lab again, see \"After A Move\" in docs/how-to/recordings.md",
-			lab, filepath.Dir(castHost), taxiwayCommand(state), shellQuote(lab))
+		fmt.Fprintf(cmd.OutOrStdout(), "Recording started: %s\n", name)
+		fmt.Fprintf(cmd.ErrOrStderr(), "warning: lab %q writes the cast, but the file is not visible here yet: %s\nIf it does not appear, the lab may still use the folders mounted at its creation, before the state directory moved. Then run: %s record stop -- %s\nTo record in this lab again, see \"After A Move\" in docs/how-to/recordings.md\n",
+			lab, castHost, taxiwayCommand(state), shellQuote(lab))
+		return nil
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Recording started: %s\nCast: %s\n", name, castHost)
@@ -1576,9 +1578,9 @@ func checkRecordingMount(ctx context.Context, d driver.Driver, id string) error 
 	return nil
 }
 
-// castIsOnlyInLab reports a lab whose recordings folder is not the one on this
-// host. The lab itself waits for its cast: a recorder that is slow to start, or a
-// lab that cannot answer, is never taken for that case.
+// castIsOnlyInLab reports a cast that the lab has and that this host does not show
+// yet: the lab may write to another host folder, or the shared folder is slow. The
+// lab itself waits for its cast, so a recorder that is slow to start is not reported.
 func castIsOnlyInLab(ctx context.Context, d driver.Driver, id, castPath, castHost string) bool {
 	answer := labOutput{limit: 1 << 10}
 	wait := "for i in $(seq 50); do if test -f " + shellQuote(castPath) + "; then echo present; exit 0; fi; sleep 0.1; done"

@@ -833,10 +833,10 @@ func TestRecordStartReportsACastThatIsOnlyInTheLab(t *testing.T) {
 		answer string
 		exit   int
 		onHost bool
-		fails  bool
+		warns  bool
 	}{
 		"in the lab and on the host": {answer: "present\n", onHost: true},
-		"only in the lab":            {answer: "present\n", fails: true},
+		"only in the lab":            {answer: "present\n", warns: true},
 		"slow to start":              {},
 		"lab does not answer":        {exit: 1},
 	} {
@@ -855,14 +855,16 @@ func TestRecordStartReportsACastThatIsOnlyInTheLab(t *testing.T) {
 				}
 				return driver.MockExecResponse{Stdout: test.answer, ExitCode: test.exit}
 			}
-			output, _, err := execRoot(t, root, out, errs, "record", "start", "demo", "--name", "next")
-			if test.fails {
-				require.ErrorContains(t, err, "records in another host folder than "+store.Dir())
-				require.ErrorContains(t, err, "record stop -- 'demo'")
-				require.NotContains(t, output, "Recording started")
+			output, warning, err := execRoot(t, root, out, errs, "record", "start", "demo", "--name", "next")
+			require.NoError(t, err)
+			require.Contains(t, output, "Recording started: next")
+			if test.warns {
+				require.Contains(t, warning, "not visible here yet: "+store.Dir())
+				require.Contains(t, warning, "record stop -- 'demo'")
+				require.NotContains(t, output, "Cast:")
 			} else {
-				require.NoError(t, err)
-				require.Contains(t, output, "Recording started: next")
+				require.NotContains(t, warning, "not visible here")
+				require.Contains(t, output, "Cast: "+store.Dir())
 			}
 			idx, err := store.Load()
 			require.NoError(t, err)
