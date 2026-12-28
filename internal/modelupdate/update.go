@@ -247,7 +247,7 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 		if r.Date != "" {
 			local = set(m, "retirement_date", r.Date) || local
 		}
-		// The gateway refuses a model that the catalog does not have: never advise one.
+		// Taxiway refuses a model that the catalog does not have: never advise one.
 		if r.Replacement != "" && byName[r.Replacement] != nil {
 			local = set(m, "replacement", r.Replacement) || local
 		} else if r.Replacement != "" {

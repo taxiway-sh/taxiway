@@ -258,8 +258,8 @@ func withReplacement(t *testing.T, id string) Sources {
 	return s
 }
 
-// The gateway refuses a model that the catalog does not have, so the updater
-// never advises one.
+// Taxiway refuses a model that the catalog does not have, so the updater never
+// advises one.
 func TestPrepareKeepsReplacementWhenTheCatalogLacksTheNewOne(t *testing.T) {
 	const present = "    replacement: claude-sonnet-5-5\n"
 	const lifecycle = "    status: deprecated\n    retirement_date: '2026-11-30'\n"
@@ -289,6 +289,20 @@ func TestPrepareKeepsReplacementWhenTheCatalogLacksTheNewOne(t *testing.T) {
 				t.Fatalf("report lacks %q:\n%s", note, report)
 			}
 		})
+	}
+}
+
+func TestPrepareRecordsNewRetirementWithoutAReplacementTheCatalogLacks(t *testing.T) {
+	const source = "    source: https://platform.claude.com/docs/en/about-claude/model-deprecations\n"
+	const recorded = "    status: deprecated\n    retirement_date: '2026-11-30'\n    replacement: claude-sonnet-5-5\n" + source
+	original := replaceOnce(t, readCatalog(t, fixtureCatalog), recorded, "    status: active\n"+source)
+	out, report, changed, err := Prepare(original, withReplacement(t, "claude-sonnet-5-6"), time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC))
+	expected := replaceOnce(t, readCatalog(t, fixtureCatalog), recorded, "    status: deprecated\n"+source+"    retirement_date: \"2026-11-30\"\n")
+	if err != nil || !changed || !bytes.Equal(out, expected) {
+		t.Fatalf("want the new retirement and no replacement: changed=%v err=%v\n%s", changed, err, out)
+	}
+	if !strings.Contains(report, "- Replacement of claude-sonnet-4-5-20250929 not updated: the source names `claude-sonnet-5-6`, which the catalog does not have.\n") {
+		t.Fatal(report)
 	}
 }
 
