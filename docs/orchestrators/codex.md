@@ -39,6 +39,7 @@ The adapter exposes these settings through `--set`:
 |---|---|---|
 | `codex-version` | Codex CLI release: `latest` or an exact release | `latest` |
 | `model` | Codex model name passed through LiteLLM | `gpt-6.1-sol` |
+| `auth-mode` | How the agent logs in: `subscription` or `api-key` | `subscription` |
 
 The model name should match a Codex model name declared in LiteLLM, such as
 `gpt-6.1-sol`, `gpt-6-astra`, or `gpt-6-luna`.

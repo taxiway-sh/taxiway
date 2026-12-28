@@ -49,6 +49,9 @@ Use this command to inspect any adapter:
 taxiway describe <type>
 ```
 
+It lists the settings that `--set <key>=<value>` accepts. Taxiway warns about any
+other key: it has no effect, and `--clear-set <key>` removes it from the lab.
+
 ## Phases
 
 `taxiway up` runs two phase groups:

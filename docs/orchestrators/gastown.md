@@ -43,7 +43,7 @@ On every launch, including handoff, the launcher reloads the managed Lab gateway
 configuration from `~/.config/taxiway/env`. Gateway credentials are not placed
 in command arguments, and missing gateway configuration stops the launch.
 The launcher also reloads the selected Claude authentication mode. In
-`auth_mode=api-key`, every role and handoff receives the gateway key as the
+`auth-mode=api-key`, every role and handoff receives the gateway key as the
 native `ANTHROPIC_AUTH_TOKEN` credential. Subscription mode clears that managed
 override and uses the saved native OAuth login.
 This does not change Codex configuration or other Claude permission dialogs.
@@ -58,6 +58,7 @@ The adapter exposes these settings through `--set`:
 | `beads-version` | [Beads](https://github.com/gastownhall/beads) (Gas Town's Git-backed work-tracking unit) version override | Selected from the compatibility matrix |
 | `claude-code-version` | Claude Code CLI release used by Gas Town agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed through LiteLLM | `claude-opus-5-5` |
+| `auth-mode` | How the agent logs in: `subscription` or `api-key` | `subscription` |
 | `tool-search` | Load MCP tool definitions on demand: `true`, `false`, `auto`, or `auto:N` | `true` |
 | `claudeai-mcp-servers` | Import Claude.ai connectors: `true` or `false` | `false` |
 

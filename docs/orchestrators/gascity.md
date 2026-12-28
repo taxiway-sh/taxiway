@@ -65,7 +65,7 @@ for where it does appear). Rewriting the whole fragment keeps restarts
 idempotent and applies to every session Gas City creates later, including
 restarts (`gc session reset`) and new sessions (`gc session new`).
 
-In `auth_mode=api-key`, the upstream also renders the gateway key as the native
+In `auth-mode=api-key`, the upstream also renders the gateway key as the native
 `ANTHROPIC_AUTH_TOKEN` credential. Subscription mode omits it, clears any
 inherited token before the supervisor starts, and uses the saved native OAuth
 login, as with the other Claude Code adapters.
@@ -104,7 +104,7 @@ the enabled user unit `~/.local/share/systemd/user/gascity-supervisor.service`
 (mode `0600`). The unit stores `TAXIWAY_LITELLM_API_KEY`,
 `TAXIWAY_LITELLM_BASE_URL` and every `ANTHROPIC_*` variable of the start
 environment, including `ANTHROPIC_AUTH_TOKEN` (the gateway key) in
-`auth_mode=api-key` and the `ANTHROPIC_DEFAULT_*_MODEL` aliases. The unit
+`auth-mode=api-key` and the `ANTHROPIC_DEFAULT_*_MODEL` aliases. The unit
 persists across `taxiway reset` until the lab is removed. Docker labs have no
 such unit.
 
@@ -143,6 +143,7 @@ The adapter exposes these settings through `--set`:
 | `template` | Template for a new city: `gastown` or `minimal` (both define always-on sessions, which start waits for) | `gastown` |
 | `claude-code-version` | Claude Code CLI release used by Gas City agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed with `--model` to every agent through LiteLLM | `claude-opus-5-5` |
+| `auth-mode` | How the agent logs in: `subscription` or `api-key` | `subscription` |
 | `effort` | Claude Code effort passed with `--effort` to every agent: `low`, `medium`, `high`, `xhigh`, or `max` | `max` (Gas City's default) |
 | `tool-search` | Load MCP tool definitions on demand: `true`, `false`, `auto`, or `auto:N` | `true` |
 | `claudeai-mcp-servers` | Import Claude.ai connectors: `true` or `false` | `false` |

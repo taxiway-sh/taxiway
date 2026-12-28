@@ -1,8 +1,12 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"os"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -16,7 +20,13 @@ import (
 type settingsSelection struct {
 	values map[string]string
 	clears []string
+
+	runsAuth   bool     // the command also runs the auth phase
+	authAgents []string // the agents it is limited to, if any
 }
+
+// authModeSetting is declared by the agents' manifests, not by the orchestrators'.
+const authModeSetting = "auth-mode"
 
 func addSetFlags(cmd *cobra.Command, setValues *[]string, clearSet *[]string) {
 	cmd.Flags().StringArrayVar(setValues, "set", nil, "orchestrator setting key=value; list supported keys with: taxiway describe <orch>")
@@ -47,6 +57,92 @@ func settingsSelectionFromFlags(setValues, clearSet []string) (settingsSelection
 		return settingsSelection{}, err
 	}
 	return sel, nil
+}
+
+// labSettings returns the settings that --set accepts for an orchestrator: those of
+// its manifest, and the auth mode of its agents.
+func labSettings(repoDir string, manifest *config.OrchManifest) ([]config.OrchSetting, error) {
+	if manifest == nil {
+		return nil, nil
+	}
+	settings := slices.Clone(manifest.Settings)
+	for _, agent := range manifest.Agents {
+		agentManifest, err := config.LoadAgentManifest(repoDir, agent)
+		if err != nil {
+			return nil, err
+		}
+		if agentManifest == nil || agentManifest.Auth == nil {
+			continue
+		}
+		setting := config.OrchSetting{
+			Name:        authModeSetting,
+			Description: "How " + agent + " logs in.",
+			Default:     agentManifest.Auth.DefaultMode,
+			Examples:    slices.Sorted(maps.Keys(agentManifest.Auth.Modes)),
+		}
+		for _, mode := range setting.Examples {
+			if description := agentManifest.Auth.Modes[mode].Description; description != "" {
+				setting.Description += " " + mode + ": " + description
+			}
+		}
+		// The agents of a lab all get the same mode.
+		return append(settings, setting), nil
+	}
+	return settings, nil
+}
+
+// checkSettings warns about each new setting that the orchestrator does not have.
+// It refuses a wrong auth mode only when the auth phase of the same command would,
+// and warns otherwise. No message holds a value, which may be a misplaced secret.
+func checkSettings(repoDir, orch string, sel settingsSelection) error {
+	if orch == "" || len(sel.values) == 0 {
+		return nil
+	}
+	manifest, err := config.LoadOrchManifest(repoDir, orch)
+	if err != nil {
+		return err
+	}
+	settings, err := labSettings(repoDir, manifest)
+	if err != nil {
+		return err
+	}
+	// Two spellings of a key can name the same variable.
+	known := map[string]bool{}
+	var names []string
+	for _, setting := range settings {
+		known[settingEnvName(setting.Name)] = true
+		names = append(names, setting.Name)
+	}
+	slices.Sort(names)
+	agents := sel.authAgents
+	if len(agents) == 0 {
+		agents = manifestAgents(manifest)
+	}
+	var warnings []string
+	for _, key := range slices.Sorted(maps.Keys(sel.values)) {
+		env := settingEnvName(key)
+		if !known[env] {
+			warnings = append(warnings, fmt.Sprintf("%s has no setting %q, so it has no effect. Supported settings: %s.\n  To remove it from the lab, use: --clear-set %s",
+				orch, key, cmp.Or(strings.Join(names, ", "), "none"), key))
+			continue
+		}
+		if env != settingEnvName(authModeSetting) {
+			continue
+		}
+		for _, agent := range agents {
+			_, err := injectAgentAuthEnv(repoDir, agent, map[string]string{env: sel.values[key]})
+			if err != nil && sel.runsAuth {
+				return err
+			}
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("%v\n  This command does not run the auth phase, which will refuse it", err))
+			}
+		}
+	}
+	for _, warning := range warnings {
+		fmt.Fprintf(os.Stderr, "Warning: %s\n", warning)
+	}
+	return nil
 }
 
 func validateSettingKey(key string) error {
@@ -124,6 +220,9 @@ func agentVersionChanged(before, after map[string]string) bool {
 func applySettingsSelection(ctx context.Context, state *RootState, id string, ref *config.LabRef, sel settingsSelection) (bool, error) {
 	if len(sel.values) == 0 && len(sel.clears) == 0 {
 		return false, nil
+	}
+	if err := checkSettings(state.RepoDir, ref.Orch, sel); err != nil {
+		return false, err
 	}
 	next, err := mergeSettings(ref.Settings, sel)
 	if err != nil {
