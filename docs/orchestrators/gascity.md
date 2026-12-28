@@ -157,7 +157,8 @@ the default Dolt archive against a pinned digest.
 Settings persist with the lab; `--clear-set` restores the default, except for
 the installed releases of a [lab that holds data](#dolt-and-existing-data).
 Gateway, model, effort and MCP settings apply at the next `taxiway start`,
-which restarts the city.
+which restarts the city. A changed model also needs `taxiway gateway <lab>`
+first: see [when a running gateway restarts](../how-to/gateway.md#models-and-lifecycle).
 
 The install phase also disables Beads anonymous usage metrics
 (`bd metrics off`, stored in `~/.config/bd`) in Gas City labs.

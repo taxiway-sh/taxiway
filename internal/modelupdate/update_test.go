@@ -248,3 +248,83 @@ func TestPrepareRetiresOnlyTheChatGPTRouteFromEffectiveNotice(t *testing.T) {
 		t.Fatal(report)
 	}
 }
+
+// withReplacement returns fixtureSources naming id as the replacement of
+// claude-sonnet-4-5-20250929, which it retires on 2026-11-30.
+func withReplacement(t *testing.T, id string) Sources {
+	t.Helper()
+	s := fixtureSources()
+	s.Deprecations = replaceOnce(t, s.Deprecations, "| `claude-sonnet-5-5` |", "| `"+id+"` |")
+	return s
+}
+
+// Taxiway refuses a model that the catalog does not have, so the updater never
+// advises one.
+func TestPrepareKeepsReplacementWhenTheCatalogLacksTheNewOne(t *testing.T) {
+	const present = "    replacement: claude-sonnet-5-5\n"
+	const lifecycle = "    status: deprecated\n    retirement_date: '2026-11-30'\n"
+	const note = "- Replacement of claude-sonnet-4-5-20250929 not updated: the source names `claude-sonnet-5-6`, which the catalog does not have.\n"
+	s := withReplacement(t, "claude-sonnet-5-6")
+	for name, original := range map[string][]byte{
+		"replacement recorded": readCatalog(t, fixtureCatalog),
+		"none recorded":        replaceOnce(t, readCatalog(t, fixtureCatalog), present, ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, report, changed, err := Prepare(original, s, time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC))
+			if err != nil || changed || !bytes.Equal(out, original) {
+				t.Fatalf("unknown replacement changed the catalog: changed=%v err=%v\n%s", changed, err, out)
+			}
+			if !strings.Contains(report, note) {
+				t.Fatalf("report lacks %q:\n%s", note, report)
+			}
+
+			// The retirement itself is still recorded.
+			out, report, changed, err = Prepare(original, s, time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC))
+			expected := replaceOnce(t, original, lifecycle, strings.Replace(lifecycle, "deprecated", "retired", 1))
+			expected = replaceOnce(t, expected, "    status: deprecated\n    retirement_date: '2026-10-14'\n", "    status: retired\n    retirement_date: '2026-10-14'\n")
+			if err != nil || !changed || !bytes.Equal(out, expected) {
+				t.Fatalf("want only the retirements: changed=%v err=%v\n%s", changed, err, out)
+			}
+			if !strings.Contains(report, note) {
+				t.Fatalf("report lacks %q:\n%s", note, report)
+			}
+		})
+	}
+}
+
+func TestPrepareRecordsNewRetirementWithoutAReplacementTheCatalogLacks(t *testing.T) {
+	const source = "    source: https://platform.claude.com/docs/en/about-claude/model-deprecations\n"
+	const recorded = "    status: deprecated\n    retirement_date: '2026-11-30'\n    replacement: claude-sonnet-5-5\n" + source
+	original := replaceOnce(t, readCatalog(t, fixtureCatalog), recorded, "    status: active\n"+source)
+	out, report, changed, err := Prepare(original, withReplacement(t, "claude-sonnet-5-6"), time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC))
+	expected := replaceOnce(t, readCatalog(t, fixtureCatalog), recorded, "    status: deprecated\n"+source+"    retirement_date: \"2026-11-30\"\n")
+	if err != nil || !changed || !bytes.Equal(out, expected) {
+		t.Fatalf("want the new retirement and no replacement: changed=%v err=%v\n%s", changed, err, out)
+	}
+	if !strings.Contains(report, "- Replacement of claude-sonnet-4-5-20250929 not updated: the source names `claude-sonnet-5-6`, which the catalog does not have.\n") {
+		t.Fatal(report)
+	}
+}
+
+func TestPrepareRecordsReplacementThatTheCatalogHas(t *testing.T) {
+	const present = "    replacement: claude-sonnet-5-5\n"
+	const added = "  - name: claude-opus-5-5\n    provider: anthropic\n    upstream: claude-opus-5-5\n    forward_client_headers: true\n    status: active\n    source: https://platform.claude.com/docs/en/about-claude/model-deprecations\n\n"
+	original := readCatalog(t, fixtureCatalog)
+	for name, catalog := range map[string][]byte{
+		"already there":            original,
+		"added by the same update": replaceOnce(t, original, added, ""),
+	} {
+		t.Run(name, func(t *testing.T) {
+			out, report, changed, err := Prepare(catalog, withReplacement(t, "claude-opus-5-5"), time.Date(2026, 10, 3, 0, 0, 0, 0, time.UTC))
+			if err != nil || !changed {
+				t.Fatalf("replacement not updated: changed=%v err=%v", changed, err)
+			}
+			if !bytes.Contains(out, []byte("name: claude-opus-5-5\n")) || !bytes.Contains(out, []byte("    replacement: claude-opus-5-5\n")) || bytes.Contains(out, []byte(present)) {
+				t.Fatalf("want replacement claude-opus-5-5:\n%s", out)
+			}
+			if strings.Contains(report, "Replacement of claude-sonnet-4-5-20250929 not updated") {
+				t.Fatal(report)
+			}
+		})
+	}
+}

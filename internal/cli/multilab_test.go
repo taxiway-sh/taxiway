@@ -143,6 +143,7 @@ func TestRmPurgesSidecar(t *testing.T) {
 	values[labLangfuseProjectSecretKeyEnv] = "sk-lf-lab"
 	require.NoError(t, writeLabGatewayEnv(stateDir, ref, values))
 	observabilityDir := observabilityStateDir(state)
+	writeGatewayCallbacks(t, state)
 	files, err := prepareLabLiteLLMSidecarFiles(state, stateDir, observabilityDir, ref)
 	require.NoError(t, err)
 	proxyDir := state.proxyRuntime().StateDir

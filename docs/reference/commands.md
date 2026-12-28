@@ -18,7 +18,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway bootstrap <lab>` | Install system dependencies |
 | `taxiway install <lab>` | Install the orchestrator and agents |
 | `taxiway verify <lab>` | Verify the orchestrator and agents |
-| `taxiway gateway <lab>` | Reconcile generated lab gateway access |
+| `taxiway gateway <lab>` | Reconcile generated lab gateway access; [restarts the gateway](../how-to/gateway.md#models-and-lifecycle) when its configuration changed |
 | `taxiway workspace <lab>` | Prepare the lab workspace |
 | `taxiway auth <lab> [agent...]` | Run lab agent authentication interactively |
 | `taxiway start <lab>` | Start lab runtime sessions |
