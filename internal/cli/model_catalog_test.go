@@ -231,6 +231,32 @@ func TestGatewayModelAvailabilityFollowsAgentProvider(t *testing.T) {
 	}
 }
 
+func TestAgentModelNeedsNoOrchestratorOfThatName(t *testing.T) {
+	// Only a selected deprecated model is available, so an active one cannot hide a fault.
+	for _, tc := range []struct{ name, settings, want string }{
+		{"no model setting", "", "agent-model"},
+		{"model setting", "settings: [{name: model, default: orch-model}]\n", "orch-model"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := modelCatalogState(t, `models:
+  - {name: agent-model, provider: anthropic, upstream: agent-model, status: deprecated}
+  - {name: orch-model, provider: anthropic, upstream: orch-model, status: deprecated}
+`)
+			for name, data := range map[string]string{
+				"orchestrators/other/manifest.yaml": "name: other\nagents: [helper]\n" + tc.settings,
+				"agents/helper/manifest.yaml":       "name: helper\nmodel: agent-model\nlitellm: {providers: [anthropic]}\n",
+			} {
+				path := filepath.Join(state.RepoDir, name)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte(data), 0o644))
+			}
+			models, err := labLiteLLMModelNames(state, config.LabRef{Orch: "other"})
+			require.NoError(t, err)
+			require.Equal(t, []string{tc.want}, models)
+		})
+	}
+}
+
 func TestGatewayModelSelectionRejectsUnrelatedProvider(t *testing.T) {
 	state := providerModelCatalogState(t)
 	_, err := labLiteLLMModelNames(state, config.LabRef{
