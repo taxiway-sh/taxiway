@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,6 +51,19 @@ func TestCreate_PassesStateMountDirs(t *testing.T) {
 
 	// RepoDir should match state.RepoDir
 	require.Equal(t, state.RepoDir, mock.LastCreateOptions.RepoDir)
+}
+
+func TestCreate_FailsWhenItsContextIsNotKnown(t *testing.T) {
+	_, state, mock, _, _ := buildUpTestRoot(t)
+	state.Proxy = proxyRuntime{Context: "e2e"}
+	t.Setenv("TAXIWAY_CONTEXT_ID", "")
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+
+	err := labUp(context.Background(), state, config.LabRef{Lab: "gastown", Orch: "gastown"}, io.Discard)
+
+	require.ErrorContains(t, err, "TAXIWAY_CONTEXT_ID")
+	require.Empty(t, mock.LastCreateOptions.Lab, "no lab without an owner in its labels")
+	require.NoDirExists(t, filepath.Join(stateDir, "gastown"))
 }
 
 func TestStart_RecreatesMissingStateMountDirs(t *testing.T) {

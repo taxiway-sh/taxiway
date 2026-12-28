@@ -113,6 +113,10 @@ resource it is, the command says so, keeps the run's files and exits with an err
   the same one as the interrupted tests. With another Docker daemon than theirs, it
   leaves them and fails. If that daemon no longer exists, or if the run did not record
   it, delete by hand the folder that the command names.
+- On native Linux, files that a lab's user wrote in the lab's shared folders can need a
+  short-lived container to be deleted. It uses the image of the labs, which is never
+  pulled for this: without it, the command keeps the run and names the folder.
+- The list does not name the anonymous volumes that go with the run's containers.
 - The proxy's own container is not covered yet. When one is left, the command prints
   how to remove it, once only since the run's files then go; this is not an error.
 - A killed run stays in progress until the last command that it started has ended, such

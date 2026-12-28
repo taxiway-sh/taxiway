@@ -691,6 +691,12 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		return d.Start(ctx, id)
 	}
 
+	owner, err := state.resolveProxyRuntime()
+	if err != nil {
+		rollback()
+		return fmt.Errorf("labUp: find the context of %s: %w", id, err)
+	}
+
 	fmt.Fprintf(logW, "Creating lab %q\n", ref.Lab)
 	// The markers may belong to a container or VM removed outside Taxiway.
 	if err := clearStoppedLabMarkers(state, stateDir, id); err != nil {
@@ -716,7 +722,7 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		Lab:           ref.Lab,
 		GitDir:        gitDir,
 		RecordingsDir: recordingsDir,
-		Labels:        contextLabels(state.proxyRuntime()),
+		Labels:        contextLabels(owner),
 	}); err != nil {
 		return err
 	}

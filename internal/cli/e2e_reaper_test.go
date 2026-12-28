@@ -76,10 +76,14 @@ func e2eDockerDaemon() string {
 	return strings.TrimSpace(string(out))
 }
 
-// takeDeadE2ERun locks a run that has ended. Otherwise it tells why the run is left. The
-// commands of the cleanup do not inherit this lock.
+// takeDeadE2ERun locks a run that has ended. Otherwise it tells why the run is left, or
+// gives no reason when another cleanup has just removed the run. The commands of the
+// cleanup do not inherit this lock.
 func takeDeadE2ERun(root string) (*os.File, string) {
 	info, err := os.Lstat(root)
+	if os.IsNotExist(err) {
+		return nil, ""
+	}
 	if err != nil || !info.IsDir() {
 		return nil, "it is not a folder that can be read"
 	}
@@ -88,6 +92,9 @@ func takeDeadE2ERun(root string) (*os.File, string) {
 	}
 	file, err := os.Open(filepath.Join(root, e2eRunLock))
 	if os.IsNotExist(err) {
+		if _, err := os.Lstat(root); os.IsNotExist(err) {
+			return nil, ""
+		}
 		return nil, "it has no " + e2eRunLock + ", so nothing tells whether it has ended"
 	}
 	if err != nil {
@@ -111,7 +118,7 @@ type e2eReaper struct {
 // reap looks at the runs in tmpDir. It fails when something of a run that has ended is
 // left, other than its proxy. Runs that may not have ended are only named.
 func (r e2eReaper) reap(tmpDir string) error {
-	roots, err := filepath.Glob(filepath.Join(tmpDir, e2eRunRootPrefix+"*"))
+	entries, err := os.ReadDir(tmpDir)
 	if err != nil {
 		return err
 	}
@@ -119,10 +126,16 @@ func (r e2eReaper) reap(tmpDir string) error {
 	defer cancel()
 	daemon := ""
 	var failures []error
-	for _, root := range roots {
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), e2eRunRootPrefix) {
+			continue
+		}
+		root := filepath.Join(tmpDir, entry.Name())
 		lock, reason := takeDeadE2ERun(root)
 		if lock == nil {
-			fmt.Fprintf(r.w, "Left the E2E run %s: %s\n", root, reason)
+			if reason != "" {
+				fmt.Fprintf(r.w, "Left the E2E run %s: %s\n", root, reason)
+			}
 			continue
 		}
 		if daemon == "" {
@@ -175,7 +188,10 @@ func (r e2eReaper) reapRun(ctx context.Context, root string) error {
 	}
 	for _, id := range ids {
 		var commands []string
-		container, network := e2eProxyLeft(ctx, id)
+		container, network, err := e2eProxyLeft(ctx, id)
+		if err != nil {
+			return err
+		}
 		if container {
 			commands = append(commands, "docker rm -f "+e2eProxyName(id))
 		}
@@ -197,8 +213,7 @@ func (r e2eReaper) reapRun(ctx context.Context, root string) error {
 	return nil
 }
 
-// removeE2ERunFolder deletes the files of a run once Docker holds nothing of it: the
-// driver also removes a lab's container and volume, by name. A deletion that fails or
+// removeE2ERunFolder deletes the files of a run once Docker holds nothing of it. A deletion that fails or
 // is cut can be tried again. The scenarios are first renamed as a whole, since a folder
 // left without its context id would look like one that may still own resources. The
 // mark of the run goes last.
@@ -230,10 +245,13 @@ func removeE2ERunFolder(ctx context.Context, root string, ids map[string]string)
 	return os.RemoveAll(root)
 }
 
-// deleteE2ELabs lets the driver delete the files of the scenario's labs: some belong to
-// the lab's user. The state directory of a lab does not name its context, so the ids
-// must be computed in the context of the scenario: outside it, they are those of the
-// user's own labs.
+// deleteE2ELabs deletes the state of the scenario's labs. On native Linux, some files in
+// the folders that a lab shares belong to the lab's user, and the host user may not
+// delete them. The driver then does, as for any lab: it mounts these folders alone, and
+// follows no symbolic link. It knows a lab by its short name, while the folders are under
+// the full one. The state directory of a lab does not name its context, so the ids must be
+// computed in the context of the scenario: outside it, they are those of the user's own
+// labs.
 func deleteE2ELabs(ctx context.Context, stateDir, id string) error {
 	entries, err := os.ReadDir(stateDir)
 	if os.IsNotExist(err) {
@@ -263,8 +281,26 @@ func deleteE2ELabs(ctx context.Context, stateDir, id string) error {
 		if !strings.HasPrefix(lab, "taxiway-e2e-"+id+"-") {
 			return fmt.Errorf("left, lab %s is not one of E2E scenario %s", lab, id)
 		}
-		if err := driver.NewDockerDriver(stateDir).Delete(ctx, lab); err != nil {
+		dir, driverDir := filepath.Join(stateDir, entry.Name()), filepath.Join(stateDir, config.LabDirOf(lab))
+		if err := os.RemoveAll(dir); err == nil {
+			continue
+		} else if !errors.Is(err, os.ErrPermission) {
 			return err
+		}
+		// The cleanup pulls no image.
+		if err := exec.CommandContext(ctx, "docker", "image", "inspect", driver.DefaultDockerImage).Run(); err != nil {
+			return fmt.Errorf("left, only a container can delete the files of the lab's user in %s, and the image %s is not available: %w", dir, driver.DefaultDockerImage, err)
+		}
+		if dir != driverDir {
+			if err := os.RemoveAll(driverDir); err != nil {
+				return err
+			}
+			if err := os.Rename(dir, driverDir); err != nil {
+				return err
+			}
+		}
+		if err := driver.NewDockerDriver(stateDir).Delete(ctx, lab); err != nil {
+			return fmt.Errorf("left, the files of the lab's user in %s: %w", driverDir, err)
 		}
 	}
 	return nil
@@ -323,9 +359,20 @@ func e2eLeftResources(ctx context.Context, id string) ([]string, error) {
 
 // e2eScenarioIDs gives the context id of every scenario folder of a run.
 func e2eScenarioIDs(root string) (map[string]string, error) {
-	scenarios, err := filepath.Glob(filepath.Join(root, "scenarios", "*", "*"))
-	if err != nil {
+	var scenarios []string
+	tests, err := os.ReadDir(filepath.Join(root, "scenarios"))
+	if err != nil && !os.IsNotExist(err) {
 		return nil, err
+	}
+	for _, test := range tests {
+		dir := filepath.Join(root, "scenarios", test.Name())
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			scenarios = append(scenarios, filepath.Join(dir, entry.Name()))
+		}
 	}
 	ids := map[string]string{}
 	for _, scenario := range scenarios {
@@ -347,6 +394,9 @@ func e2eScenarioIDs(root string) (map[string]string, error) {
 // is still at work or Docker still holds something of the run.
 func endE2ERun(root, daemon string) error {
 	lock, reason := takeDeadE2ERun(root)
+	if lock == nil && reason == "" {
+		return nil
+	}
 	if lock == nil {
 		return errors.New(reason)
 	}
@@ -368,7 +418,11 @@ func endE2ERun(root, daemon string) error {
 		if err != nil {
 			return err
 		}
-		if container, network := e2eProxyLeft(ctx, id); container || network {
+		container, network, err := e2eProxyLeft(ctx, id)
+		if err != nil {
+			return err
+		}
+		if container || network {
 			left = append(left, "proxy "+e2eProxyName(id))
 		}
 		if len(left) > 0 {
@@ -378,10 +432,22 @@ func endE2ERun(root, daemon string) error {
 	return removeE2ERunFolder(ctx, root, ids)
 }
 
-func e2eProxyLeft(ctx context.Context, id string) (container, network bool) {
-	container = exec.CommandContext(ctx, "docker", "container", "inspect", e2eProxyName(id)).Run() == nil
-	network = exec.CommandContext(ctx, "docker", "network", "inspect", e2eProxyName(id)+"_default").Run() == nil
-	return container, network
+func e2eProxyLeft(ctx context.Context, id string) (container, network bool, err error) {
+	containers, err := e2eListed(ctx, "container", id)
+	if err != nil {
+		return false, false, err
+	}
+	networks, err := e2eListed(ctx, "network", id)
+	if err != nil {
+		return false, false, err
+	}
+	for _, fields := range containers {
+		container = container || fields[0] == e2eProxyName(id)
+	}
+	for _, fields := range networks {
+		network = network || fields[0] == e2eProxyName(id)+"_default"
+	}
+	return container, network, nil
 }
 
 func e2eProxyName(id string) string { return "taxiway-e2e-" + id + "-proxy" }
@@ -391,27 +457,12 @@ func e2eProxyName(id string) string { return "taxiway-e2e-" + id + "-proxy" }
 // has the id of the scenario without such a label, or with labels that disagree, is
 // unclear. The proxy and its network have no label yet and are in neither list.
 func e2eResources(ctx context.Context, kind, id string) (owned, unclear []string, err error) {
-	args, name := []string{kind, "ls"}, "{{.Name}}"
-	if kind == "container" {
-		args, name = []string{"ps", "-a"}, "{{.Names}}"
-	}
-	format := name
-	for _, label := range []string{contextLabel, contextIDLabel, "com.docker.compose.project"} {
-		format += "\t{{.Label \"" + label + "\"}}"
-	}
-	out, err := exec.CommandContext(ctx, "docker", append(args, "--format", format)...).Output()
+	resources, err := e2eListed(ctx, kind, id)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list the %ss of E2E scenario %s: %w", kind, id, err)
+		return nil, nil, err
 	}
 	prefix := "taxiway-e2e-" + id + "-"
-	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
-		if line == "" {
-			continue
-		}
-		fields := strings.Split(line, "\t")
-		if len(fields) != 4 {
-			return nil, nil, fmt.Errorf("list the %ss of E2E scenario %s: unexpected line %q", kind, id, line)
-		}
+	for _, fields := range resources {
 		name, runtime, runtimeID, project := fields[0], fields[1], fields[2], fields[3]
 		labelled := runtime == "e2e" && runtimeID == id
 		composed := strings.HasPrefix(project, prefix)
@@ -424,6 +475,35 @@ func e2eResources(ctx context.Context, kind, id string) (owned, unclear []string
 		}
 	}
 	return owned, unclear, nil
+}
+
+// e2eListed gives the name, the two Taxiway labels and the Compose project of every
+// resource of a kind. The id of the scenario only appears in errors.
+func e2eListed(ctx context.Context, kind, id string) ([][]string, error) {
+	args, name := []string{kind, "ls"}, "{{.Name}}"
+	if kind == "container" {
+		args, name = []string{"ps", "-a"}, "{{.Names}}"
+	}
+	format := name
+	for _, label := range []string{contextLabel, contextIDLabel, "com.docker.compose.project"} {
+		format += "\t{{.Label \"" + label + "\"}}"
+	}
+	out, err := exec.CommandContext(ctx, "docker", append(args, "--format", format)...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("list the %ss of E2E scenario %s: %w", kind, id, err)
+	}
+	var resources [][]string
+	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Split(line, "\t")
+		if len(fields) != 4 {
+			return nil, fmt.Errorf("list the %ss of E2E scenario %s: unexpected line %q", kind, id, line)
+		}
+		resources = append(resources, fields)
+	}
+	return resources, nil
 }
 
 // fakeReaperDocker lists resources from files, one line each, and removes the named line.
@@ -453,8 +533,18 @@ case "$1 $2" in
     ;;
 "volume rm") drop volumes "$3" ;;
 "network rm") drop networks "$3" ;;
-"container inspect") grep -q "^$3	" "$FAKE_REAPER/containers" ;;
-"network inspect") grep -q "^$3	" "$FAKE_REAPER/networks" ;;
+"image inspect") [ ! -e "$FAKE_REAPER/no-image" ] ;;
+"run --rm")
+    # As find does in the container: a symbolic link goes, not what it points to.
+    for arg in "$@"; do
+        case "$arg" in
+        *:/shared/*)
+            find "${arg%%:/shared/*}" -type d -exec chmod u+w {} +
+            find "${arg%%:/shared/*}" -mindepth 1 -delete
+            ;;
+        esac
+    done
+    ;;
 esac
 `)
 	return dir
@@ -508,6 +598,7 @@ func TestReapE2ERunsRemovesOnlyDeadRuns(t *testing.T) {
 	unmarkedRoot := e2eTestRun(t, tmp, "unmarked", "feedf00d")
 	labState := filepath.Join(deadRoot, "scenarios", "test", "codex", ".lab-state", "codex-up")
 	require.NoError(t, os.MkdirAll(labState, 0o700))
+	before := os.Getenv("TAXIWAY_CONTEXT") + "/" + os.Getenv("TAXIWAY_CONTEXT_ID")
 	endE2ETestRun(t, deadRoot)
 	live, err := lockE2ERun(liveRoot, "this-daemon")
 	require.NoError(t, err)
@@ -536,10 +627,10 @@ func TestReapE2ERunsRemovesOnlyDeadRuns(t *testing.T) {
 	require.Contains(t, out.String(), unmarkedRoot+": it has no run.lock")
 	require.Contains(t, out.String(), "docker rm -f taxiway-e2e-deadbeef-proxy && docker network rm taxiway-e2e-deadbeef-proxy_default")
 	calls := read("calls")
-	require.Contains(t, calls, "rm -f taxiway-e2e-deadbeef-codex-up\n", "the driver deletes the lab's files")
+	require.Equal(t, before, os.Getenv("TAXIWAY_CONTEXT")+"/"+os.Getenv("TAXIWAY_CONTEXT_ID"))
 	require.NotContains(t, calls, "taxiway-codex-up", "a user's own lab can have the same name")
 	require.Equal(t, 2, strings.Count(calls, "network disconnect "), "only the networks of the dead run")
-	require.Equal(t, 2, strings.Count(calls, " taxiway-e2e-deadbeef-proxy\n")-strings.Count(calls, "container inspect "), "only its own proxy")
+	require.Equal(t, 2, strings.Count(calls, " taxiway-e2e-deadbeef-proxy\n"), "only its own proxy")
 	require.Contains(t, calls, "network disconnect -f dead taxiway-e2e-deadbeef-proxy\n")
 	require.Less(t, strings.Index(calls, "network disconnect -f dead taxiway-e2e-deadbeef-proxy\n"), strings.Index(calls, "network rm dead\n"))
 
@@ -577,6 +668,45 @@ func TestReapE2ERunsKeepsTheFilesUntilNothingIsLeft(t *testing.T) {
 
 	require.NoError(t, e2eReaper{w: io.Discard}.reap(tmp))
 	require.NoDirExists(t, root)
+}
+
+func TestReapE2ERunsDeletesTheFilesOfTheLabUser(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can delete everything")
+	}
+	docker, tmp := fakeReaperDocker(t), filepath.Join(t.TempDir(), "with [brackets")
+	require.NoError(t, os.Mkdir(tmp, 0o700))
+	root := e2eTestRun(t, tmp, "dead", "deadbeef")
+	mark := filepath.Join(root, "scenarios", "test", "codex", ".context-id")
+	labState := filepath.Join(root, "scenarios", "test", "codex", ".lab-state")
+	outside := filepath.Join(t.TempDir(), "kept")
+	require.NoError(t, os.WriteFile(outside, []byte("kept"), 0o600))
+	// The two folders of a lab: the driver's own files, then what the lab shares. For the
+	// host user, a folder of the lab's user is one that cannot be changed.
+	require.NoError(t, os.MkdirAll(filepath.Join(labState, "codex-up"), 0o700))
+	shared := filepath.Join(labState, "e2e-deadbeef-codex-up", "git")
+	require.NoError(t, os.MkdirAll(filepath.Join(shared, "objects"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(shared, "objects", "file"), nil, 0o400))
+	require.NoError(t, os.Symlink(outside, filepath.Join(shared, "objects", "link")))
+	require.NoError(t, os.Symlink(filepath.Dir(outside), filepath.Join(shared, "objects", "folder-link")))
+	require.NoError(t, os.Chmod(filepath.Join(shared, "objects"), 0o500))
+	endE2ETestRun(t, root)
+
+	require.NoError(t, os.WriteFile(filepath.Join(docker, "no-image"), nil, 0o600))
+	require.ErrorContains(t, e2eReaper{w: io.Discard}.reap(tmp), "the image "+driver.DefaultDockerImage+" is not available")
+	require.FileExists(t, mark)
+	require.FileExists(t, filepath.Join(shared, "objects", "file"))
+	require.NoError(t, os.Remove(filepath.Join(docker, "no-image")))
+
+	require.NoError(t, e2eReaper{w: io.Discard}.reap(tmp))
+	require.NoDirExists(t, root)
+	data, err := os.ReadFile(outside)
+	require.NoError(t, err)
+	require.Equal(t, "kept", string(data))
+	calls, err := os.ReadFile(filepath.Join(docker, "calls"))
+	require.NoError(t, err)
+	require.Contains(t, string(calls), "run --rm --network none -v "+filepath.Join(labState, "codex-up", "git")+":/shared/git "+driver.DefaultDockerImage+" find /shared/git -mindepth 1 -delete\n")
+	require.NotContains(t, string(calls), " taxiway-codex-up", "a user's own lab can have the same name")
 }
 
 func TestReapE2ERunsLeavesWhatItCannotAttribute(t *testing.T) {
@@ -691,6 +821,7 @@ func TestE2ERunThatEndsKeepsItsFolderWhileResourcesAreLeft(t *testing.T) {
 	}
 	require.NoError(t, endE2ERun(root, "this-daemon"))
 	require.NoDirExists(t, root)
+	require.NoError(t, endE2ERun(root, "this-daemon"), "another cleanup was faster")
 	require.NoError(t, removeE2ERunFolder(context.Background(), root, nil), "another cleanup was faster")
 }
 
