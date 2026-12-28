@@ -247,8 +247,11 @@ func Prepare(original []byte, s Sources, now time.Time) ([]byte, string, bool, e
 		if r.Date != "" {
 			local = set(m, "retirement_date", r.Date) || local
 		}
-		if r.Replacement != "" {
+		// The gateway refuses a model that the catalog does not have: never advise one.
+		if r.Replacement != "" && byName[r.Replacement] != nil {
 			local = set(m, "replacement", r.Replacement) || local
+		} else if r.Replacement != "" {
+			d.Notes = append(d.Notes, "Replacement of "+value(m, "name")+" not updated: the source names `"+r.Replacement+"`, which the catalog does not have.")
 		}
 		if local {
 			set(m, "source", r.Source)
