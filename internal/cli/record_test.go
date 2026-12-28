@@ -725,21 +725,67 @@ func TestRecordCommandsRejectOutsideRecordingMetadata(t *testing.T) {
 		})
 	}
 }
-func TestRecordRmCastDeleteFailureWarnsAfterSave(t *testing.T) {
+func TestRecordRmCastDeleteFailureKeepsEntryForRetry(t *testing.T) {
 	root, state, _, out, errs := buildRecordTestRoot(t)
 	store := recording.NewStore(state.Flags.StateDir, "demo")
 	cast := filepath.Join(store.Dir(), "nonempty.cast")
-	require.NoError(t, store.Save(recording.Index{Sessions: []recording.Session{{ID: "one", Name: "safe", State: recording.StateStopped, CastPathHost: cast}}}))
+	session := recording.Session{ID: "one", Name: "safe", State: recording.StateStopped, CastPathHost: cast}
+	require.NoError(t, store.Save(recording.Index{Sessions: []recording.Session{session}}))
 	require.NoError(t, os.Mkdir(cast, 0700))
 	require.NoError(t, os.WriteFile(filepath.Join(cast, "child"), []byte("evidence"), 0600))
-	_, warning, err := execRoot(t, root, out, errs, "record", "rm", "demo", "--name", "safe")
+	output, _, err := execRoot(t, root, out, errs, "record", "rm", "demo", "--name", "safe")
+	require.ErrorContains(t, err, "cast "+cast+" could not be deleted")
+	require.ErrorContains(t, err, "taxiway --state-dir "+shellQuote(state.Flags.StateDir)+" record rm --id one -- 'demo'")
+	require.NotContains(t, output, "Recording removed")
+	idx, err := store.Load()
 	require.NoError(t, err)
-	require.Contains(t, warning, "Warning:")
+	require.Equal(t, []recording.Session{session}, idx.Sessions)
+	require.DirExists(t, cast)
+
+	require.NoError(t, os.Remove(filepath.Join(cast, "child")))
+	output, _, err = execRoot(t, root, out, errs, "record", "rm", "--name", "", "--id", "one", "--", "demo")
+	require.NoError(t, err)
+	require.Contains(t, output, "Recording removed: safe")
+	require.NoDirExists(t, cast)
+	idx, err = store.Load()
+	require.NoError(t, err)
+	require.Empty(t, idx.Sessions)
+}
+
+func TestRecordRmForceCastDeleteFailureLeavesAStoppedEntry(t *testing.T) {
+	root, state, mock, out, errs := buildRecordTestRoot(t)
+	createRecordLab(t, state, mock, "demo", "sampleorch")
+	mock.ExecResponder = func(_ string, _ driver.ExecRequest) driver.MockExecResponse {
+		return driver.MockExecResponse{ExitCode: 1, Stderr: "can't find session: recorder"}
+	}
+	store := recording.NewStore(state.Flags.StateDir, "demo")
+	cast := filepath.Join(store.Dir(), "nonempty.cast")
+	require.NoError(t, store.Save(recording.Index{Sessions: []recording.Session{{ID: "one", Name: "live", State: recording.StateRecording, RecorderSession: "recorder", CastPathHost: cast}}}))
+	require.NoError(t, os.Mkdir(cast, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(cast, "child"), nil, 0o600))
+
+	_, _, err := execRoot(t, root, out, errs, "record", "rm", "demo", "--name", "live", "--force")
+	require.ErrorContains(t, err, "record rm --id one -- 'demo'")
+	idx, err := store.Load()
+	require.NoError(t, err)
+	require.Len(t, idx.Sessions, 1)
+	// The recorder is gone: the retry must not need --force.
+	require.Equal(t, recording.StateStopped, idx.Sessions[0].State)
+	require.NotNil(t, idx.Sessions[0].StoppedAt)
+}
+
+func TestRecordRmWithoutCastFileRemovesEntry(t *testing.T) {
+	root, state, _, out, errs := buildRecordTestRoot(t)
+	store := recording.NewStore(state.Flags.StateDir, "demo")
+	require.NoError(t, store.Save(recording.Index{Sessions: []recording.Session{{ID: "one", Name: "gone", State: recording.StateStopped, CastPathHost: filepath.Join(store.Dir(), "gone.cast")}}}))
+	output, _, err := execRoot(t, root, out, errs, "record", "rm", "demo", "--name", "gone")
+	require.NoError(t, err)
+	require.Contains(t, output, "Recording removed: gone")
 	idx, err := store.Load()
 	require.NoError(t, err)
 	require.Empty(t, idx.Sessions)
-	require.DirExists(t, cast)
 }
+
 func TestRecordingsStayUsableAfterStateDirectoryMoves(t *testing.T) {
 	root, state, _, out, errs := buildRecordTestRoot(t)
 	from := t.TempDir()

@@ -84,8 +84,10 @@ List recordings across all labs:
 taxiway record list
 ```
 
-The output shows the recording name, state, start time, stop time, cast file,
-and ID. The state `ended` means that the recorder is gone although nobody ran
+The columns are, in order, `NAME`, `STATE`, `STARTED`, `STOPPED`, `CAST` and
+`ID`. The global list adds `LAB` first. An ID is unique; a name is not, so scripts
+should use the ID with `record rm --id`. Times are in UTC, and `-` means that there
+is no value. The state `ended` means that the recorder is gone although nobody ran
 `record stop`: it ends with the session it records, for example when
 `taxiway start` or `taxiway up --from start --force` restarts the agent, or when
 the lab stops. What followed is not in the cast. Run `record stop` to close the
@@ -217,7 +219,9 @@ taxiway record rm mylab --id '<ID-from-record-list>'
 ```
 
 Taxiway saves the index before deleting the cast. A failed index save preserves
-the cast; a failed cast deletion prints a warning with the remaining path.
+the cast. If the cast cannot be deleted, the command exits 1 and names the file,
+and the recording stays listed. Solve the cause, then run the command that the
+message gives. A cast that no longer exists is not an error.
 
 Active recordings are protected by default. Use `--force` only when you want
 Taxiway to stop the active recorder process and remove the recording in one

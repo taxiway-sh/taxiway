@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -135,7 +136,7 @@ func newRecordRmCmd(state *RootState) *cobra.Command {
 		Use:               "rm <lab> (--name <name> | --id <id>)",
 		Aliases:           []string{"remove", "delete"},
 		Short:             "Remove a lab recording",
-		Long:              "Remove a lab recording.\n\nRemoval is explicit: pass --name for a unique name or --id for a specific recording. Use --force to stop an active recording before removing it.",
+		Long:              "Remove a lab recording.\n\nRemoval is explicit: pass --name for a unique name or --id for a specific recording. Use --force to stop an active recording before removing it.\n\nWhen the cast file cannot be deleted, the command fails and the recording stays listed.",
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeActiveLabs(state),
 		PreRunE: func(cmd *cobra.Command, args []string) error {
@@ -638,14 +639,22 @@ func removeRecording(cmd *cobra.Command, state *RootState, lab, name, recordingI
 			idx.Upsert(session)
 			return err
 		}
+		now := time.Now().UTC()
+		session.State = recording.StateStopped
+		session.StoppedAt = &now
 	}
+	// Save first: a failed save must not lose the cast.
 	if err := store.Save(idx); err != nil {
 		return err
 	}
-	if session.CastPathHost != "" {
-		if err := store.RemoveCast(session); err != nil && !os.IsNotExist(err) {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recording removed from index, but cast %s could not be deleted: %v\n", session.CastPathHost, err)
+	if err := store.RemoveCast(session); err != nil && !errors.Is(err, os.ErrNotExist) {
+		err = fmt.Errorf("cast %s could not be deleted: %w", session.CastPathHost, err)
+		idx.Upsert(session)
+		if saveErr := store.Save(idx); saveErr != nil {
+			return errors.Join(err, fmt.Errorf("recording %q is no longer listed, delete its cast by hand: %w", session.Name, saveErr))
 		}
+		return fmt.Errorf("%w\nRecording %q is still listed. Solve the cause, then run: %s record rm --id %s -- %s",
+			err, session.Name, taxiwayCommand(state), session.ID, shellQuote(lab))
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Recording removed: %s\n", session.Name)
 	return nil
