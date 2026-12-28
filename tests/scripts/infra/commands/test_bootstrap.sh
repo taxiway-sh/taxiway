@@ -32,7 +32,7 @@ if name == 'sudo':
         sys.exit(0 if state.get('repo', True) else 1)
     elif args[0] == 'install':
         assert args[1:3] == ['-m', '0755'] and args[4] == '/usr/local/bin/asciinema', args
-        assert pathlib.Path(args[3]).read_text() == 'release for ' + state.get('machine', 'x86_64')
+        assert 'release for ' + state.get('machine', 'x86_64') + '\n' in pathlib.Path(args[3]).read_text()
         (root / 'install-asciinema').touch()
         state['asciinema'] = state.get('installed_asciinema', '3.2.1')
         (root / 'state.json').write_text(json.dumps(state))
@@ -66,7 +66,7 @@ elif name == 'curl' and '-o' in args:
     machine = state.get('machine', 'x86_64')
     assert ('https://github.com/asciinema/asciinema/releases/download/v3.2.1/asciinema-'
             + machine + '-unknown-linux-gnu') in args, args
-    pathlib.Path(args[-1]).write_text('release for ' + machine)
+    pathlib.Path(args[-1]).write_text('#!/bin/sh\n# release for ' + machine + '\nexit ' + ('1' if state.get('asciinema_does_not_run') else '0') + '\n')
 elif name == 'sha256sum':
     # The fixture's file cannot have the real digest: check that the pinned one is asked for.
     digest = {'x86_64': '1b405bbda565b33c3c4718de67fedc3535580603c0694b1ff3fb04f363430a20',
@@ -108,7 +108,7 @@ def run_bootstrap(directory, state):
     tool = bin_dir / 'fixture-tool'
     tool.write_text('#!' + sys.executable + '\n' + dispatch)
     tool.chmod(0o700)
-    for command in ('bash', 'dirname', 'awk', 'grep', 'head', 'cat', 'mktemp', 'rm'):
+    for command in ('bash', 'dirname', 'awk', 'grep', 'head', 'cat', 'mktemp', 'rm', 'chmod'):
         (bin_dir / command).symlink_to(shutil.which(command))
     for command in ('sudo', 'curl', 'apt-cache', 'docker', 'python3', 'java', 'git', 'tmux', 'uname', 'sha256sum'):
         if command != state.get('missing'):
@@ -167,7 +167,9 @@ asciinema_cases = [
     ('asciinema-wrong-digest-older', {'asciinema': '2.4.0', 'asciinema_wrong_digest': True}, True, False, 'does not match its pinned digest', 'keeping asciinema 2.4.0'),
     ('asciinema-other-architecture', {'machine': 'riscv64'}, True, False, 'no asciinema 3.2.1 release for riscv64', 'installed asciinema 2.4.0 from the distribution'),
     ('asciinema-other-architecture-older', {'asciinema': '2.4.0', 'machine': 'riscv64'}, True, False, 'keeping asciinema 2.4.0'),
-    ('asciinema-hidden-by-another', {'installed_asciinema': '2.4.0'}, False, True, 'but the lab runs asciinema 2.4.0'),
+    ('asciinema-does-not-run', {'asciinema_does_not_run': True}, True, False, 'asciinema 3.2.1 does not run in this lab', 'installed asciinema 2.4.0 from the distribution'),
+    ('asciinema-does-not-run-older', {'asciinema': '2.4.0', 'asciinema_does_not_run': True}, True, False, 'asciinema 3.2.1 does not run in this lab', 'keeping asciinema 2.4.0'),
+    ('asciinema-hidden-by-another', {'asciinema': '2.4.0', 'installed_asciinema': '2.4.0'}, True, True, 'but the lab uses ', '/bin/asciinema (asciinema 2.4.0), which comes first in PATH'),
 ]
 for name, state, success, installs, *texts in asciinema_cases:
     with tempfile.TemporaryDirectory(prefix='taxiway-bootstrap-') as directory:

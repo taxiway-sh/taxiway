@@ -59,6 +59,11 @@ download_asciinema() {
     log "WARN: the downloaded asciinema $ASCIINEMA_VERSION does not match its pinned digest; nothing from it was installed."
     return 1
   fi
+  chmod 0755 "$file"
+  if ! "$file" --version >/dev/null 2>&1; then
+    log "WARN: asciinema $ASCIINEMA_VERSION does not run in this lab."
+    return 1
+  fi
 }
 
 install_asciinema() {
@@ -68,8 +73,7 @@ install_asciinema() {
     sudo install -m 0755 "$tmp/asciinema" /usr/local/bin/asciinema || exit 1
     hash -r
     if [[ "$(asciinema_version)" != "$ASCIINEMA_VERSION" ]]; then
-      log "asciinema $ASCIINEMA_VERSION was installed, but the lab runs $(asciinema --version 2>&1 | head -n1)."
-      exit 1
+      log "WARN: asciinema $ASCIINEMA_VERSION is in /usr/local/bin, but the lab uses $(command -v asciinema) ($(asciinema --version 2>&1 | head -n1)), which comes first in PATH; recordings use that one."
     fi
   elif asciinema --version >/dev/null 2>&1; then
     log "WARN: keeping $(asciinema --version), which still records; the next bootstrap tries asciinema $ASCIINEMA_VERSION again."

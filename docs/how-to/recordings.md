@@ -20,9 +20,9 @@ If recording dependencies are missing, run `taxiway bootstrap <lab>`.
 Bootstrap installs asciinema 3.2.1, on `x86_64` and `aarch64`. When it cannot
 download that version, when the file does not match its pinned digest, or on
 another architecture, it warns and keeps the installed asciinema, or installs the
-one of the distribution. A lab that has
-asciinema 2.x keeps recording with it, and gets the new version at its next
-`taxiway bootstrap <lab>`.
+one of the distribution. A lab that has asciinema 2.x keeps recording with it, and
+gets the new version at its next `taxiway bootstrap <lab>`. If another asciinema
+comes first in `PATH`, bootstrap warns and recordings use that one.
 
 ## Start A Recording
 
