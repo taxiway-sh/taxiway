@@ -64,4 +64,6 @@ containerd until it is recreated.
 ## Commands
 
 The driver shells out to `limactl` for lifecycle, copy, shell, and exec
-operations.
+operations. A command starts in `/lab` when Taxiway gives no other directory.
+`limactl` does not forward the environment of a command to the guest. The phase
+scripts receive theirs as arguments, on Lima and on Docker.

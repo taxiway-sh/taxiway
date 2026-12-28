@@ -124,15 +124,10 @@ func (m *MockDriver) Running(ctx context.Context, id string) (bool, error) {
 
 func (m *MockDriver) Create(_ context.Context, id string, opts CreateOptions) error {
 	m.LastCreateOptions = opts
-	dir := m.idDir(id)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
+	if err := config.EnsureCreatedAt(m.stateDir, id); err != nil {
+		return fmt.Errorf("mock: write created_at: %w", err)
 	}
-	if err := os.WriteFile(m.stateFile(id), []byte("running"), 0644); err != nil {
-		return err
-	}
-	_ = config.EnsureCreatedAt(m.stateDir, id)
-	return nil
+	return os.WriteFile(m.stateFile(id), []byte("running"), 0644)
 }
 
 func (m *MockDriver) Start(ctx context.Context, id string) error {
@@ -182,7 +177,7 @@ func (m *MockDriver) Status(ctx context.Context, id string) (Status, error) {
 	}
 	st := Status{Name: id, State: string(data), Driver: "mock"}
 	if raw, err := os.ReadFile(filepath.Join(m.idDir(id), "created_at")); err == nil {
-		st.Created, _ = time.Parse(time.RFC3339, string(raw))
+		st.Created, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(raw)))
 	}
 	return st, nil
 }
@@ -209,7 +204,7 @@ func (m *MockDriver) List(_ context.Context) ([]Status, error) {
 		}
 		st := Status{Name: config.RuntimeIDOf(lab), State: state, Driver: "mock"}
 		if raw, err := os.ReadFile(filepath.Join(idsDir, lab, "created_at")); err == nil {
-			st.Created, _ = time.Parse(time.RFC3339, string(raw))
+			st.Created, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(raw)))
 		}
 		out = append(out, st)
 	}
@@ -285,13 +280,28 @@ func (m *MockDriver) ReadLabRef(_ context.Context, id string) (config.LabRef, bo
 	return config.ReadLabRef(m.stateDir, id)
 }
 
+// mockDaemonError answers as "docker exec" does when it cannot reach the lab: a
+// message on stderr and exit code 1.
+func mockDaemonError(req ExecRequest, message string) (ExecResult, error) {
+	if req.Stderr != nil {
+		if _, err := io.WriteString(req.Stderr, "Error response from daemon: "+message+"\n"); err != nil {
+			return ExecResult{}, err
+		}
+	}
+	return ExecResult{ExitCode: 1}, nil
+}
+
 func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
+	if len(req.Argv) == 0 {
+		return ExecResult{}, fmt.Errorf("mock: Exec called with empty argv")
+	}
+
 	exists, err := m.Exists(ctx, id)
 	if err != nil {
 		return ExecResult{}, err
 	}
 	if !exists {
-		return ExecResult{}, fmt.Errorf("lab %q does not exist — run: taxiway up", id)
+		return mockDaemonError(req, "No such container: "+id)
 	}
 
 	running, err := m.Running(ctx, id)
@@ -299,7 +309,7 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 		return ExecResult{}, err
 	}
 	if !running {
-		return ExecResult{}, fmt.Errorf("lab %q is not running — run: taxiway up", id)
+		return mockDaemonError(req, "container "+id+" is not running")
 	}
 
 	// If a responder is registered, delegate entirely to it.
@@ -344,7 +354,6 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 	argv := make([]string, len(req.Argv))
 	copy(argv, req.Argv)
 	if m.RepoDir != "" {
-		const labRoot = "/lab"
 		for i, arg := range argv {
 			if strings.HasPrefix(arg, labRoot+"/") || arg == labRoot {
 				rel := strings.TrimPrefix(arg, labRoot)
@@ -357,17 +366,18 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 	}
 
 	// Use real workdir for execution (not /lab which doesn't exist locally).
-	workdir := req.Workdir
-	if (workdir == "" || workdir == "/lab") && m.RepoDir != "" {
+	// Without a RepoDir, the current directory stands for it.
+	workdir := guestWorkdir(req.Workdir)
+	if workdir == labRoot {
 		workdir = m.RepoDir
 	}
 
 	// Build command with translated argv.
 	//nolint:gosec
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	if workdir != "" {
-		cmd.Dir = workdir
-	}
+	limitOutputWait(ctx, cmd)
+	cmd.Dir = workdir
+	cmd.Stdin = req.Stdin
 	cmd.Env = append(os.Environ(), "LAB_MOCK=1")
 	for k, v := range req.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
@@ -392,31 +402,12 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 		pw.Close()
 		<-errCh
 
-		dur := time.Since(start)
-		code := 0
-		if runErr != nil {
-			if exitErr, ok := runErr.(*exec.ExitError); ok {
-				code = exitErr.ExitCode()
-			} else {
-				return ExecResult{}, runErr
-			}
-		}
-		return ExecResult{ExitCode: code, Duration: dur}, nil
+		return execResult(ctx, "mock exec", runErr, time.Since(start))
 	}
 
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 
 	runErr := cmd.Run()
-	dur := time.Since(start)
-
-	code := 0
-	if runErr != nil {
-		if exitErr, ok := runErr.(*exec.ExitError); ok {
-			code = exitErr.ExitCode()
-		} else {
-			return ExecResult{}, runErr
-		}
-	}
-	return ExecResult{ExitCode: code, Duration: dur}, nil
+	return execResult(ctx, "mock exec", runErr, time.Since(start))
 }
