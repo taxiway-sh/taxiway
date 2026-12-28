@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/taxiway-sh/taxiway/internal/event"
 )
 
 // The fake clients run the guest command as the real ones do: docker applies its
@@ -57,6 +58,13 @@ func TestDriverContract(t *testing.T) {
 		},
 	}
 	for name, newDriver := range drivers {
+		// Lima prepares the guest before the first command: do it outside the time limit.
+		newReadyDriver := func(t *testing.T) Driver {
+			d := newDriver(t)
+			_, err := d.Exec(context.Background(), id, ExecRequest{Argv: []string{"/bin/sh", "-c", ":"}})
+			require.NoError(t, err)
+			return d
+		}
 		t.Run(name+"/environment", func(t *testing.T) {
 			if name == "lima" {
 				t.Skip("limactl does not forward ExecRequest.Env; scripts receive their environment as arguments")
@@ -91,7 +99,7 @@ func TestDriverContract(t *testing.T) {
 		// The child of the shell outlives it and keeps the output open.
 		outliving := []string{"/bin/sh", "-c", "/bin/sleep 8; true"}
 		t.Run(name+"/deadline", func(t *testing.T) {
-			d := newDriver(t)
+			d := newReadyDriver(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 			defer cancel()
 			started := time.Now()
@@ -100,8 +108,37 @@ func TestDriverContract(t *testing.T) {
 			require.Equal(t, -1, res.ExitCode)
 			require.Less(t, time.Since(started), 6*time.Second)
 		})
+		t.Run(name+"/success with a child that holds the output", func(t *testing.T) {
+			for _, sink := range []event.Sink{nil, &event.CollectorSink{}} {
+				d := newReadyDriver(t)
+				// With events, the child holds only stderr: their reader waits for the end of stdout.
+				script := "/bin/sleep 8 & echo done"
+				if sink != nil {
+					script = "/bin/sleep 8 >/dev/null & echo done"
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				var out bytes.Buffer
+				started := time.Now()
+				res, err := d.Exec(ctx, id, ExecRequest{Argv: []string{"/bin/sh", "-c", script}, Stdout: &out, Stderr: &bytes.Buffer{}, Events: sink})
+				cancel()
+				require.NoError(t, err)
+				require.Zero(t, res.ExitCode)
+				require.Equal(t, "done\n", out.String())
+				require.Less(t, time.Since(started), 6*time.Second, "the child does not delay the answer")
+			}
+		})
+		t.Run(name+"/events", func(t *testing.T) {
+			sink := &event.CollectorSink{}
+			res, err := newDriver(t).Exec(context.Background(), id, ExecRequest{
+				Argv:   []string{"/bin/sh", "-c", `echo 'LAB_AGENT_EVENT {"type":"phase","name":"test","status":"ok"}'; exit 3`},
+				Events: sink,
+			})
+			require.NoError(t, err)
+			require.Equal(t, 3, res.ExitCode)
+			require.Len(t, sink.Events, 1)
+		})
 		t.Run(name+"/cancellation", func(t *testing.T) {
-			d := newDriver(t)
+			d := newReadyDriver(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			time.AfterFunc(300*time.Millisecond, cancel)
@@ -174,6 +211,17 @@ func TestMockExecOnAnUnreachableLabFailsLikeDocker(t *testing.T) {
 	require.NoError(t, m.Create(ctx, "taxiway-demo", CreateOptions{}))
 	require.NoError(t, m.Stop(ctx, "taxiway-demo"))
 	require.Contains(t, run(), "container taxiway-demo is not running")
+}
+
+// A copy into such a lab fails, as with the Docker driver.
+func TestMockCopyToAnUnreachableLabFails(t *testing.T) {
+	ctx := context.Background()
+	m := newMock(t)
+	require.ErrorContains(t, m.Copy(ctx, "taxiway-demo", "/tmp/a", "/tmp/b"), "No such container: taxiway-demo")
+	require.NoError(t, m.Create(ctx, "taxiway-demo", CreateOptions{}))
+	require.NoError(t, m.Copy(ctx, "taxiway-demo", "/tmp/a", "/tmp/b"))
+	require.NoError(t, m.Stop(ctx, "taxiway-demo"))
+	require.ErrorContains(t, m.Copy(ctx, "taxiway-demo", "/tmp/a", "/tmp/b"), "container taxiway-demo is not running")
 }
 
 func TestLimaPreparesTheGuestOncePerProcess(t *testing.T) {

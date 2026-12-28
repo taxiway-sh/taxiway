@@ -49,9 +49,10 @@ func execResult(ctx context.Context, tool string, runErr error, dur time.Duratio
 	return ExecResult{}, runErr
 }
 
-// limitOutputWait keeps a child process that outlives a stopped command, and holds
-// its output open, from delaying the answer. A command without a time limit still
-// waits for all of its output.
+// limitOutputWait keeps a child process that outlives a command, and holds its
+// output open, from delaying the answer, whether the command ended or was stopped.
+// It applies when the context can end, by a deadline or a cancellation; without
+// that, a command still waits for all of its output.
 func limitOutputWait(ctx context.Context, cmd *exec.Cmd) {
 	if ctx.Done() != nil {
 		cmd.WaitDelay = time.Second

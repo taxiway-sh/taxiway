@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -212,12 +213,10 @@ func (m *MockDriver) List(_ context.Context) ([]Status, error) {
 }
 
 func (m *MockDriver) Shell(ctx context.Context, id, workdir string) error {
-	exists, err := m.Exists(ctx, id)
-	if err != nil {
+	if reason, err := m.unreachable(ctx, id); err != nil {
 		return err
-	}
-	if !exists {
-		return fmt.Errorf("lab %q does not exist — run: taxiway up", id)
+	} else if reason != "" {
+		return errors.New(reason)
 	}
 	cmd := exec.Command("bash", "-l")
 	cmd.Dir = workdir
@@ -257,9 +256,15 @@ func (m *MockDriver) InteractiveExec(_ context.Context, id string, req Interacti
 	return nil
 }
 
-// Copy records the copy operation in the CopyLog.
-func (m *MockDriver) Copy(_ context.Context, id, srcHost, dstlab string) error {
+// Copy records the copy operation in the CopyLog. As with the Docker driver, it
+// fails when the lab is missing or stopped.
+func (m *MockDriver) Copy(ctx context.Context, id, srcHost, dstlab string) error {
 	m.CopyLog = append(m.CopyLog, MockCopyCall{ID: id, Src: srcHost, Dst: dstlab})
+	if reason, err := m.unreachable(ctx, id); err != nil {
+		return err
+	} else if reason != "" {
+		return errors.New(reason)
+	}
 	if m.CopyResponder != nil {
 		return m.CopyResponder(id, srcHost, dstlab)
 	}
@@ -280,15 +285,21 @@ func (m *MockDriver) ReadLabRef(_ context.Context, id string) (config.LabRef, bo
 	return config.ReadLabRef(m.stateDir, id)
 }
 
-// mockDaemonError answers as "docker exec" does when it cannot reach the lab: a
-// message on stderr and exit code 1.
-func mockDaemonError(req ExecRequest, message string) (ExecResult, error) {
-	if req.Stderr != nil {
-		if _, err := io.WriteString(req.Stderr, "Error response from daemon: "+message+"\n"); err != nil {
-			return ExecResult{}, err
-		}
+// unreachable returns Docker's message for a lab that is missing or stopped, or
+// an empty string when a command can run in it.
+func (m *MockDriver) unreachable(ctx context.Context, id string) (string, error) {
+	exists, err := m.Exists(ctx, id)
+	if err != nil {
+		return "", err
 	}
-	return ExecResult{ExitCode: 1}, nil
+	if !exists {
+		return "Error response from daemon: No such container: " + id, nil
+	}
+	running, err := m.Running(ctx, id)
+	if err != nil || running {
+		return "", err
+	}
+	return "Error response from daemon: container " + id + " is not running", nil
 }
 
 func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
@@ -296,20 +307,17 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 		return ExecResult{}, fmt.Errorf("mock: Exec called with empty argv")
 	}
 
-	exists, err := m.Exists(ctx, id)
+	reason, err := m.unreachable(ctx, id)
 	if err != nil {
 		return ExecResult{}, err
 	}
-	if !exists {
-		return mockDaemonError(req, "No such container: "+id)
-	}
-
-	running, err := m.Running(ctx, id)
-	if err != nil {
-		return ExecResult{}, err
-	}
-	if !running {
-		return mockDaemonError(req, "container "+id+" is not running")
+	if reason != "" { // as "docker exec": a message on stderr and exit code 1
+		if req.Stderr != nil {
+			if _, err := io.WriteString(req.Stderr, reason+"\n"); err != nil {
+				return ExecResult{}, err
+			}
+		}
+		return ExecResult{ExitCode: 1}, nil
 	}
 
 	// If a responder is registered, delegate entirely to it.
