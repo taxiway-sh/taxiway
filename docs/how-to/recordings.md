@@ -18,9 +18,9 @@ Before starting a recording:
 If recording dependencies are missing, run `taxiway bootstrap <lab>`.
 
 Bootstrap installs asciinema 3.2.1, on `x86_64` and `aarch64`. When it cannot
-download that version, when the file does not match its pinned digest, or on
-another architecture, it warns and keeps the installed asciinema, or installs the
-one of the distribution. A lab that has asciinema 2.x keeps recording with it, and
+download that version, when the file does not match its pinned digest, when the
+program does not run in the lab, or on another architecture, it warns and keeps
+the installed asciinema, or installs the one of the distribution. A lab that has asciinema 2.x keeps recording with it, and
 gets the new version at its next `taxiway bootstrap <lab>`. If another asciinema
 comes first in `PATH`, bootstrap warns and recordings use that one.
 
@@ -47,8 +47,8 @@ recording depends on the asciinema version of the lab and on who uses the sessio
 | At the start | Size of the recording | Lab session |
 |---|---|---|
 | No terminal attached | 160x48 | Resized to 160x48 |
-| Terminal attached, asciinema 3.x | Size of the session | Unchanged |
-| Terminal attached, asciinema 2.x | 160x48 | Resized to 160x48 |
+| Terminal attached, asciinema 3.x | Size of the session, plus its status line | Unchanged |
+| Terminal attached, asciinema 2.x | Set by tmux from the attached terminals | Resized to 160x48 |
 
 When you later open the lab shell, Taxiway resizes the live shell and active
 recordings to match your terminal. Recordings use the asciicast v2 format.

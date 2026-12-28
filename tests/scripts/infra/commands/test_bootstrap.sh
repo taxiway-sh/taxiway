@@ -102,6 +102,7 @@ def run_bootstrap(directory, state):
     bin_dir.mkdir()
     home = root / 'home'
     home.mkdir()
+    (root / 'tmp').mkdir()
     if state.get('node') == 'v24.24.0':
         state['package_version'] = '24.24.0-1nodesource1'
     (root / 'state.json').write_text(json.dumps(state))
@@ -116,7 +117,7 @@ def run_bootstrap(directory, state):
     for command in ('node', 'npm', 'asciinema'):
         if state.get(command): (bin_dir / command).symlink_to('fixture-tool')
     result = subprocess.run(['bash', 'infra/commands/bootstrap.sh'],
-        env=dict(os.environ, PATH=str(bin_dir), HOME=str(home), BOOTSTRAP_FIXTURE=str(root)),
+        env=dict(os.environ, PATH=str(bin_dir), HOME=str(home), TMPDIR=str(root / 'tmp'), BOOTSTRAP_FIXTURE=str(root)),
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     return root, result
 
@@ -177,6 +178,7 @@ for name, state, success, installs, *texts in asciinema_cases:
         assert (result.returncode == 0) == success, (name, result.returncode, result.stdout)
         assert (root / 'install-asciinema').exists() == installs, (name, result.stdout)
         for text in texts: assert text in result.stdout, (name, result.stdout)
+        assert not list((root / 'tmp').iterdir()), (name, result.stdout)
         assert (root / 'package-asciinema').exists() == ('from the distribution' in texts[-1]), (name, result.stdout)
         print('PASS: bootstrap ' + name)
 PY

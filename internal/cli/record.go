@@ -345,7 +345,7 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 	}
 	options, err := inspectRecorder(ctx, d, driverID, target)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w\nIf asciinema is broken in the lab, run: %s bootstrap -- %s", err, taxiwayCommand(state), shellQuote(lab))
 	}
 	session := recording.Session{
 		ID:              recordingID,
@@ -1538,13 +1538,14 @@ type recorderOptions struct {
 	formatArgs   string
 	cols, rows   int
 	resizeTarget bool
+	fitRecorder  bool
 }
 
 // inspectRecorder chooses how to record. asciinema 3 writes asciicast v3 unless
 // told otherwise, while analysis reads v2. It follows the size of the recorder's
 // tmux session: --window-size would fix the size and cut what a larger terminal,
 // attached later, shows. With asciinema 3, a session that somebody watches keeps
-// its size.
+// its size, and the recorder has room for all of it and for its status line.
 func inspectRecorder(ctx context.Context, d driver.Driver, id string, target shellTarget) (recorderOptions, error) {
 	options := recorderOptions{cols: recordingDefaultCols, rows: recordingDefaultRows, resizeTarget: true}
 	help := labOutput{limit: 1 << 20}
@@ -1559,12 +1560,13 @@ func inspectRecorder(ctx context.Context, d driver.Driver, id string, target she
 		return options, nil
 	}
 	options.formatArgs = " --output-format asciicast-v2"
+	options.fitRecorder = true
 	if !target.RequiresTmux || target.SessionName == "" {
 		return options, nil
 	}
 	size := labOutput{limit: 1 << 10}
 	res, err = d.Exec(ctx, id, driver.ExecRequest{
-		Argv:   []string{"tmux", "display-message", "-p", "-t", target.SessionName, "#{session_attached} #{window_width} #{window_height}"},
+		Argv:   []string{"tmux", "display-message", "-p", "-t", target.SessionName, "#{session_attached} #{window_width} #{window_height} #{status}"},
 		Stdout: &size,
 	})
 	if err != nil || res.ExitCode != 0 {
@@ -1576,23 +1578,28 @@ func inspectRecorder(ctx context.Context, d driver.Driver, id string, target she
 	return options, nil
 }
 
-// watchedSessionSize reads "<attached clients> <columns> <rows>". ok is false when
-// nobody is attached or when the answer is not a size that tmux can have.
+// watchedSessionSize reads "<attached clients> <columns> <rows> <status line>" and
+// returns the size of a terminal that shows the whole session. ok is false when
+// nobody is attached or when the answer is not one that tmux can give.
 func watchedSessionSize(answer string) (cols, rows int, ok bool) {
 	const tmuxMaximum = 10000
 	fields := strings.Fields(answer)
-	if len(fields) != 3 {
+	if len(fields) != 4 {
+		return 0, 0, false
+	}
+	statusRows := slices.Index([]string{"off", "on", "2", "3", "4", "5"}, fields[3])
+	if statusRows < 0 {
 		return 0, 0, false
 	}
 	var values [3]int
-	for i, field := range fields {
+	for i, field := range fields[:3] {
 		value, err := strconv.Atoi(field)
 		if err != nil || value < 1 || value > tmuxMaximum {
 			return 0, 0, false
 		}
 		values[i] = value
 	}
-	return values[1], values[2], true
+	return values[1], values[2] + statusRows, true
 }
 
 func startRecordingProcess(ctx context.Context, d driver.Driver, id string, target shellTarget, recorderSession, castPath string, options recorderOptions) error {
@@ -1610,10 +1617,20 @@ func startRecordingProcess(ctx context.Context, d driver.Driver, id string, targ
 			options.rows,
 		)
 	}
+	paneCmd := "asciinema rec --overwrite" + options.formatArgs + " -c " + shellQuote(attachCommand) + " " + shellQuotePath(castPath)
+	if options.fitRecorder {
+		// tmux 3.4 gives a new session the size of an attached terminal, whatever -x
+		// and -y say. The recorder takes its own size first, and waits up to a second
+		// for tmux to apply it, so that the cast starts with it.
+		paneCmd = fmt.Sprintf(
+			"tmux resize-window -t %[1]s -x %[2]d -y %[3]d 2>/dev/null || true; i=0; until test \"$(stty size)\" = \"%[3]d %[2]d\" || test $i -ge 20; do i=$((i+1)); sleep 0.05; done; exec ",
+			shellQuote(recorderSession), options.cols, options.rows,
+		) + paneCmd
+	}
 	recordCmd := resizeTargetCmd + fmt.Sprintf("tmux new-session -d -x %d -y %d", options.cols, options.rows) +
 		" -s " + shellQuote(recorderSession) +
 		" -c " + shellQuotePath(target.Workdir) +
-		" " + shellQuote("asciinema rec --overwrite"+options.formatArgs+" -c "+shellQuote(attachCommand)+" "+shellQuotePath(castPath))
+		" " + shellQuote(paneCmd)
 	res, err := d.Exec(ctx, id, driver.ExecRequest{
 		Argv: []string{"/bin/sh", "-c", recordCmd},
 	})

@@ -67,10 +67,10 @@ download_asciinema() {
 }
 
 install_asciinema() {
-  local tmp
-  tmp="$(mktemp -d)"
-  if download_asciinema "$tmp/asciinema"; then
-    sudo install -m 0755 "$tmp/asciinema" /usr/local/bin/asciinema || exit 1
+  asciinema_tmp="$(mktemp -d)"
+  trap 'rm -rf "$asciinema_tmp"' EXIT
+  if download_asciinema "$asciinema_tmp/asciinema"; then
+    sudo install -m 0755 "$asciinema_tmp/asciinema" /usr/local/bin/asciinema || exit 1
     hash -r
     if [[ "$(asciinema_version)" != "$ASCIINEMA_VERSION" ]]; then
       log "WARN: asciinema $ASCIINEMA_VERSION is in /usr/local/bin, but the lab uses $(command -v asciinema) ($(asciinema --version 2>&1 | head -n1)), which comes first in PATH; recordings use that one."
@@ -83,7 +83,6 @@ install_asciinema() {
     log "Recordings need asciinema; rerun bootstrap to install it."
     exit 1
   fi
-  rm -rf "$tmp"
 }
 
 if ! taxiway_can_inspect || [[ "$(asciinema_version)" != "$ASCIINEMA_VERSION" ]]; then

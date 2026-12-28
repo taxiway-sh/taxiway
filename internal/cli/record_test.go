@@ -157,18 +157,22 @@ func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
 	for name, test := range map[string]struct {
 		help, session string
 		sessionExit   int
-		command, size string
+		command       string
+		cols, rows    int
 		resizes       bool
 	}{
-		"asciinema 2":                   {help: asciinema2, session: "1 220 60", command: oldCommand, size: "-x 160 -y 48", resizes: true},
-		"asciinema 3, nobody attached":  {help: asciinema3, session: "0 220 60\n", command: v2Format, size: "-x 160 -y 48", resizes: true},
-		"asciinema 3, terminal":         {help: asciinema3, session: "1 220 60\n", command: v2Format, size: "-x 220 -y 60"},
-		"asciinema 3, small terminal":   {help: asciinema3, session: "2 80 24\n", command: v2Format, size: "-x 80 -y 24"},
-		"asciinema 3, no size":          {help: asciinema3, command: v2Format, size: "-x 160 -y 48", resizes: true},
-		"asciinema 3, tmux fails":       {help: asciinema3, session: "1 220 60\n", sessionExit: 1, command: v2Format, size: "-x 160 -y 48", resizes: true},
-		"asciinema 3, not a size":       {help: asciinema3, session: "1 220 $(id)", command: v2Format, size: "-x 160 -y 48", resizes: true},
-		"asciinema 3, size of no tmux":  {help: asciinema3, session: "1 0 99999", command: v2Format, size: "-x 160 -y 48", resizes: true},
-		"asciinema 3, too many answers": {help: asciinema3, session: "1 220 60 1", command: v2Format, size: "-x 160 -y 48", resizes: true},
+		"asciinema 2":                   {help: asciinema2, session: "1 220 60 on", command: oldCommand, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, nobody attached":  {help: asciinema3, session: "0 220 60 on\n", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, terminal":         {help: asciinema3, session: "1 220 60 on\n", command: v2Format, cols: 220, rows: 61},
+		"asciinema 3, small terminal":   {help: asciinema3, session: "2 80 24 on\n", command: v2Format, cols: 80, rows: 25},
+		"asciinema 3, no status line":   {help: asciinema3, session: "1 220 60 off\n", command: v2Format, cols: 220, rows: 60},
+		"asciinema 3, two status lines": {help: asciinema3, session: "1 220 60 2\n", command: v2Format, cols: 220, rows: 62},
+		"asciinema 3, no size":          {help: asciinema3, command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, tmux fails":       {help: asciinema3, session: "1 220 60 on\n", sessionExit: 1, command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, not a size":       {help: asciinema3, session: "1 220 $(id) on", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, not a status":     {help: asciinema3, session: "1 220 60 $(id)", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, size of no tmux":  {help: asciinema3, session: "1 0 99999 on", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, too many answers": {help: asciinema3, session: "1 220 60 on 1", command: v2Format, cols: 160, rows: 48, resizes: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, state, mock, stdout, stderr := buildRecordTestRoot(t)
@@ -187,14 +191,23 @@ func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
 			_, _, err := execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "size")
 			require.NoError(t, err)
 			joined := joinedCommands(commands)
+			size := fmt.Sprintf("-x %d -y %d", test.cols, test.rows)
 			require.Contains(t, joined, test.command)
-			require.Contains(t, joined, "tmux new-session -d "+test.size+" -s")
+			require.Contains(t, joined, "tmux new-session -d "+size+" -s")
+			// tmux may ignore the size of a new session: the recorder sets it itself.
+			fit := fmt.Sprintf(`%s 2>/dev/null || true; i=0; until test "$(stty size)" = "%d %d"`, size, test.rows, test.cols)
+			if test.help == asciinema3 {
+				require.Contains(t, joined, fit)
+				require.Less(t, strings.Index(joined, fit), strings.Index(joined, test.command))
+			} else {
+				require.NotContains(t, joined, "stty size")
+			}
 			require.Contains(t, joined, "tmux attach-session -f read-only,ignore-size -t sampleorch")
 			require.NotContains(t, joined, "--window-size")
 			if test.resizes {
-				require.Contains(t, joined, "tmux resize-window -t sampleorch "+test.size)
+				require.Contains(t, joined, "tmux resize-window -t sampleorch "+size)
 			} else {
-				require.NotContains(t, joined, "tmux resize-window")
+				require.NotContains(t, joined, "tmux resize-window -t sampleorch")
 			}
 		})
 	}
