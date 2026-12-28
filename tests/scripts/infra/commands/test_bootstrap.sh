@@ -30,6 +30,14 @@ if name == 'sudo':
         if 'deb.nodesource.com' in args[2]:
             assert args[2] == 'https://deb.nodesource.com/node_24.x'
         sys.exit(0 if state.get('repo', True) else 1)
+    elif args[0] == 'install':
+        assert args[1:3] == ['-m', '0755'] and args[4] == '/usr/local/bin/asciinema', args
+        assert pathlib.Path(args[3]).read_text() == 'release for ' + state.get('machine', 'x86_64')
+        (root / 'install-asciinema').touch()
+        state['asciinema'] = state.get('installed_asciinema', '3.2.1')
+        (root / 'state.json').write_text(json.dumps(state))
+        path = root / 'bin' / 'asciinema'
+        if not path.exists(): path.symlink_to('fixture-tool')
     elif args[0] == 'apt-get' and args[-1].startswith('nodejs='):
         assert '--allow-downgrades' in args
         assert args[-1] == 'nodejs=' + state.get('candidate', '24.24.0-1nodesource1')
@@ -45,6 +53,24 @@ if name == 'sudo':
         state['npm'] = True
         state['npm_broken'] = state.get('installed_npm_broken', False)
         (root / 'state.json').write_text(json.dumps(state))
+elif name == 'uname':
+    print(state.get('machine', 'x86_64'))
+elif name == 'curl' and '-o' in args:
+    if state.get('asciinema_download_failure'): sys.exit(22)
+    machine = state.get('machine', 'x86_64')
+    assert ('https://github.com/asciinema/asciinema/releases/download/v3.2.1/asciinema-'
+            + machine + '-unknown-linux-gnu') in args, args
+    pathlib.Path(args[-1]).write_text('release for ' + machine)
+elif name == 'sha256sum':
+    # The fixture's file cannot have the real digest: check that the pinned one is asked for.
+    digest = {'x86_64': '1b405bbda565b33c3c4718de67fedc3535580603c0694b1ff3fb04f363430a20',
+              'aarch64': 'b516a6d896844c0ffbc96e0a55afe4cbcc79216abde0fc64fdda4e39bee421ea'}[state.get('machine', 'x86_64')]
+    wanted, file = sys.stdin.read().split()
+    assert wanted == digest and pathlib.Path(file).exists() and '--check' in args
+    sys.exit(1 if state.get('asciinema_wrong_digest') else 0)
+elif name == 'asciinema':
+    if name == state.get('broken_tool'): sys.exit(1)
+    print('asciinema ' + state['asciinema'])
 elif name == 'curl':
     if state.get('setup_download_failure'): sys.exit(22)
     assert args[-1] == 'https://deb.nodesource.com/setup_24.x'
@@ -63,6 +89,30 @@ else:
     if name == state.get('broken_tool'): sys.exit(1)
     print(name + ' fixture version')
 '''
+
+def run_bootstrap(directory, state):
+    root = Path(directory)
+    bin_dir = root / 'bin'
+    bin_dir.mkdir()
+    home = root / 'home'
+    home.mkdir()
+    if state.get('node') == 'v24.24.0':
+        state['package_version'] = '24.24.0-1nodesource1'
+    (root / 'state.json').write_text(json.dumps(state))
+    tool = bin_dir / 'fixture-tool'
+    tool.write_text('#!' + sys.executable + '\n' + dispatch)
+    tool.chmod(0o700)
+    for command in ('bash', 'dirname', 'awk', 'grep', 'head', 'cat', 'mktemp', 'rm'):
+        (bin_dir / command).symlink_to(shutil.which(command))
+    for command in ('sudo', 'curl', 'apt-cache', 'docker', 'python3', 'java', 'git', 'tmux', 'uname', 'sha256sum'):
+        if command != state.get('missing'):
+            (bin_dir / command).symlink_to('fixture-tool')
+    for command in ('node', 'npm', 'asciinema'):
+        if state.get(command): (bin_dir / command).symlink_to('fixture-tool')
+    result = subprocess.run(['bash', 'infra/commands/bootstrap.sh'],
+        env=dict(os.environ, PATH=str(bin_dir), HOME=str(home), BOOTSTRAP_FIXTURE=str(root)),
+        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    return root, result
 
 cases = [
     ('fresh', {}, True, True),
@@ -85,27 +135,8 @@ cases = [
 ]
 for name, state, success, installs in cases:
     with tempfile.TemporaryDirectory(prefix='taxiway-bootstrap-') as directory:
-        root = Path(directory)
-        bin_dir = root / 'bin'
-        bin_dir.mkdir()
+        root, result = run_bootstrap(directory, state)
         home = root / 'home'
-        home.mkdir()
-        if state.get('node') == 'v24.24.0':
-            state['package_version'] = '24.24.0-1nodesource1'
-        (root / 'state.json').write_text(json.dumps(state))
-        tool = bin_dir / 'fixture-tool'
-        tool.write_text('#!' + sys.executable + '\n' + dispatch)
-        tool.chmod(0o700)
-        for command in ('bash', 'dirname', 'awk', 'grep', 'head', 'cat'):
-            (bin_dir / command).symlink_to(shutil.which(command))
-        for command in ('sudo', 'curl', 'apt-cache', 'docker', 'python3', 'java', 'git', 'tmux', 'asciinema'):
-            if command != state.get('missing'):
-                (bin_dir / command).symlink_to('fixture-tool')
-        for command in ('node', 'npm'):
-            if state.get(command): (bin_dir / command).symlink_to('fixture-tool')
-        result = subprocess.run(['bash', 'infra/commands/bootstrap.sh'],
-            env=dict(os.environ, PATH=str(bin_dir), HOME=str(home), BOOTSTRAP_FIXTURE=str(root)),
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         assert (result.returncode == 0) == success, (name, result.returncode, result.stdout)
         assert (root / 'install-node').exists() == installs, (name, result.stdout)
         if success:
@@ -114,5 +145,28 @@ for name, state, success, installs in cases:
         else:
             assert not (home / '.profile').exists(), (name, result.stdout)
         if name == 'healthy': assert not (root / 'setup').exists()
+        print('PASS: bootstrap ' + name)
+
+healthy = {'node': 'v24.24.0', 'npm': True}
+asciinema_cases = [
+    # name, state, success, installs asciinema, expected text
+    ('asciinema-missing', {}, True, True, 'Installing asciinema 3.2.1'),
+    ('asciinema-older', {'asciinema': '2.4.0'}, True, True, 'Installing asciinema 3.2.1'),
+    ('asciinema-current', {'asciinema': '3.2.1'}, True, False, 'asciinema already installed'),
+    ('asciinema-aarch64', {'machine': 'aarch64'}, True, True, 'Installing asciinema 3.2.1'),
+    ('asciinema-download-fails', {'asciinema_download_failure': True}, False, False, 'Recordings need asciinema'),
+    ('asciinema-download-fails-older', {'asciinema': '2.4.0', 'asciinema_download_failure': True}, True, False, 'keeping asciinema 2.4.0'),
+    ('asciinema-wrong-digest', {'asciinema_wrong_digest': True}, False, False, 'does not match its pinned digest'),
+    ('asciinema-wrong-digest-older', {'asciinema': '2.4.0', 'asciinema_wrong_digest': True}, False, False, 'does not match its pinned digest'),
+    ('asciinema-other-architecture', {'machine': 'riscv64'}, False, False, 'No asciinema 3.2.1 release for riscv64'),
+    ('asciinema-other-architecture-older', {'asciinema': '2.4.0', 'machine': 'riscv64'}, True, False, 'keeping asciinema 2.4.0'),
+    ('asciinema-hidden-by-another', {'installed_asciinema': '2.4.0'}, False, True, 'but the lab runs asciinema 2.4.0'),
+]
+for name, state, success, installs, text in asciinema_cases:
+    with tempfile.TemporaryDirectory(prefix='taxiway-bootstrap-') as directory:
+        root, result = run_bootstrap(directory, {**healthy, **state})
+        assert (result.returncode == 0) == success, (name, result.returncode, result.stdout)
+        assert (root / 'install-asciinema').exists() == installs, (name, result.stdout)
+        assert text in result.stdout, (name, result.stdout)
         print('PASS: bootstrap ' + name)
 PY

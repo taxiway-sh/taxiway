@@ -21,7 +21,7 @@ log "Guest environment: ${TAXIWAY_GUEST_KIND:-unknown}"
 taxiway_step "Updating apt cache" sudo apt-get update || log "apt-get update had errors (continuing)"
 
 base_packages=(
-  ca-certificates curl git make tmux asciinema jq unzip \
+  ca-certificates curl git make tmux jq unzip \
   bash-completion \
   build-essential pkg-config \
   ripgrep fd-find \
@@ -32,6 +32,59 @@ base_packages=(
 log "Installing base packages"
 taxiway_plan_detail "${base_packages[*]}"
 taxiway_apply sudo apt-get install -y --no-install-recommends "${base_packages[@]}"
+
+ASCIINEMA_VERSION=3.2.1
+
+asciinema_version() {
+  asciinema --version 2>/dev/null | awk 'NR == 1 { print $2 }' || true
+}
+
+# download_asciinema <file> returns 1 when the release cannot be used here, and
+# ends the bootstrap when the file is not the one that was pinned.
+download_asciinema() {
+  local file="$1" arch digest
+  arch="$(uname -m)"
+  case "$arch" in
+    x86_64) digest=1b405bbda565b33c3c4718de67fedc3535580603c0694b1ff3fb04f363430a20 ;;
+    aarch64|arm64) arch=aarch64 digest=b516a6d896844c0ffbc96e0a55afe4cbcc79216abde0fc64fdda4e39bee421ea ;;
+    *) log "No asciinema $ASCIINEMA_VERSION release for $arch."; return 1 ;;
+  esac
+  if ! curl --fail --silent --show-error --location \
+      --retry 5 --retry-all-errors --retry-delay 3 --connect-timeout 20 \
+      "https://github.com/asciinema/asciinema/releases/download/v${ASCIINEMA_VERSION}/asciinema-${arch}-unknown-linux-gnu" -o "$file"; then
+    log "Could not download asciinema $ASCIINEMA_VERSION."
+    return 1
+  fi
+  if ! printf '%s  %s\n' "$digest" "$file" | sha256sum --check --status; then
+    log "The downloaded asciinema $ASCIINEMA_VERSION does not match its pinned digest; nothing was installed."
+    exit 1
+  fi
+}
+
+install_asciinema() {
+  local tmp
+  tmp="$(mktemp -d)"
+  if download_asciinema "$tmp/asciinema"; then
+    sudo install -m 0755 "$tmp/asciinema" /usr/local/bin/asciinema || exit 1
+    hash -r
+    if [[ "$(asciinema_version)" != "$ASCIINEMA_VERSION" ]]; then
+      log "asciinema $ASCIINEMA_VERSION was installed, but the lab runs $(asciinema --version 2>&1 | head -n1)."
+      exit 1
+    fi
+  elif asciinema --version >/dev/null 2>&1; then
+    log "WARN: keeping $(asciinema --version), which still records; rerun bootstrap to install asciinema $ASCIINEMA_VERSION."
+  else
+    log "Recordings need asciinema; rerun bootstrap to install it."
+    exit 1
+  fi
+  rm -rf "$tmp"
+}
+
+if ! taxiway_can_inspect || [[ "$(asciinema_version)" != "$ASCIINEMA_VERSION" ]]; then
+  taxiway_step "Installing asciinema $ASCIINEMA_VERSION" install_asciinema
+else
+  log "asciinema already installed ($(asciinema --version))"
+fi
 
 install_docker() {
   curl -fsSL https://get.docker.com | sh

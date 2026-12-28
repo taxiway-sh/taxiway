@@ -18,6 +18,10 @@ Before starting a recording:
 If recording dependencies are missing, recreate or update the lab with the
 current adapter so its bootstrap phase installs them.
 
+Bootstrap installs asciinema 3.2.1, on `x86_64` and `aarch64`. A lab that has
+asciinema 2.x keeps recording with it, and gets the new version at its next
+`taxiway bootstrap <lab>`.
+
 ## Start A Recording
 
 Start a recording for a lab:
