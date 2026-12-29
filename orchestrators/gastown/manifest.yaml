@@ -3,6 +3,9 @@ description: Gas Town HQ + workspace shell
 docs_url: https://github.com/gastownhall/gastown
 agents:
   - claude-code
+ports:
+  - name: dashboard
+    guest_port: 8080
 settings:
   - name: version
     description: Gastown release version/tag to install; latest stops at the newest release in the compatibility matrix unless beads-version is set

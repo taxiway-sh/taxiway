@@ -430,3 +430,22 @@ func TestShippedSettingsDeclareTheirDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadOrchManifest_RejectsUnusablePorts(t *testing.T) {
+	for ports, want := range map[string]string{
+		"[{name: dashboard, guest_port: 0}]":                   "between 1 and 65535",
+		"[{name: dashboard, guest_port: 65536}]":               "between 1 and 65535",
+		"[{name: Dash_board, guest_port: 9100}]":               "invalid port name",
+		"[{guest_port: 9100}]":                                 "invalid port name",
+		"[{name: a, guest_port: 1}, {name: b, guest_port: 2}]": "only one entry",
+	} {
+		dir := t.TempDir()
+		orchDir := filepath.Join(dir, "orchestrators", "demo")
+		require.NoError(t, os.MkdirAll(orchDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(orchDir, "manifest.yaml"), []byte("name: demo\nports: "+ports+"\n"), 0o644))
+
+		_, err := LoadOrchManifest(dir, "demo")
+
+		require.ErrorContains(t, err, want, ports)
+	}
+}
