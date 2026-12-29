@@ -413,6 +413,7 @@ else
   _fail "a suspension missed by the first check does not fail the start" "status $status" "$out"
 fi
 _assert_contains "names the suspension after the wait" "$out" "The city is suspended: no agent runs"
+_assert_not_contains "prints no error before it" "$out" "ERROR: timed out"
 
 echo ""
 echo "=== gascity start fails when sessions never become active ==="
@@ -505,6 +506,19 @@ wait_case "a start without any active agent fails" fails \
 _assert_line "names all its permanent agents" "$out" \
   "These permanent agents are not active: gastown.mayor (asleep), deacon (no session), demo/witness (no session)"
 
+later="$(date -u -v+5M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '+5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+wait_case "agents that were active and are now all held fail the start" fails GC_CONFIG="$gastown_config" \
+  GC_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=creating demo/gastown.witness=creating)" \
+  GC_LATER_SESSIONS="$(sessions gastown.mayor=asleep gastown.deacon=asleep demo/gastown.witness=asleep)" \
+  GC_RECORD="{\"sleep_reason\":\"context-churn\",\"quarantined_until\":\"$later\"}"
+_assert_not_contains "does not claim that agents are active" "$out" "Gas City agent sessions are active"
+wait_case "an agent that was active and is now held does not fail the start" passes GC_CONFIG="$gastown_config" \
+  GC_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=creating demo/gastown.witness=creating)" \
+  GC_LATER_SESSIONS="$(sessions gastown.mayor=asleep gastown.deacon=active demo/gastown.witness=active)" \
+  GC_RECORD="{\"sleep_reason\":\"context-churn\",\"quarantined_until\":\"$later\"}"
+_assert_line "names it" "$out" \
+  "WARN: Gas City holds these agents asleep for a time, then starts them again: gastown.mayor (context-churn, until $later)"
+
 wait_case "an agent that wakes up late does not fail a city that was ready" passes GC_CONFIG="$gastown_config" \
   GC_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=asleep demo/gastown.witness=active)" \
   GC_LATER_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=start-pending demo/gastown.witness=active)"
@@ -523,11 +537,75 @@ name = "worker"
 min_active_sessions = 2'
 wait_case "a user's own pool is waited for" fails GC_CONFIG="$pool_config" GC_SESSIONS="$(sessions worker=active worker=creating)"
 _assert_line "names the missing session of the pool" "$out" "These permanent agents are not active: worker (creating)"
+wait_case "of two agents with the same name, the highest minimum counts" fails GC_SESSIONS="$(sessions gastown.dog=creating)" \
+  GC_CONFIG=$'[[agent]]\nname = "dog"\nmin_active_sessions = 1\n[[agent]]\nname = "dog"\nmin_active_sessions = 0'
+_assert_line "waits for that agent" "$out" "These permanent agents are not active: gastown.dog (creating)"
 wait_case "a full pool lets the start pass" passes GC_CONFIG="$pool_config" GC_SESSIONS="$(sessions worker=active worker=active)"
 
 wait_case "a city without permanent agents starts" passes \
   GC_CONFIG=$'[[agent]]\nname = "worker"' GC_SESSIONS='{"ok":true,"sessions":null}'
-_assert_line "says that there is none" "$out" "The city has no permanent agent to wait for"
+_assert_line "says that there is none" "$out" "There is no permanent agent to wait for"
+
+echo ""
+echo "=== gascity start reads what real labs printed ==="
+# Recorded from new gastown and minimal labs with Gas City 1.5.0, reduced to names, states and modes.
+real_config='[[named_session]]
+template = "mayor"
+mode = "always"
+[[named_session]]
+template = "deacon"
+mode = "always"
+[[named_session]]
+template = "boot"
+mode = "always"
+[[named_session]]
+template = "witness"
+dir = "e2e-fixture"
+mode = "always"
+[[named_session]]
+template = "refinery"
+dir = "e2e-fixture"
+mode = "on_demand"
+[[agent]]
+name = "dog"
+min_active_sessions = 0
+[[agent]]
+name = "control-dispatcher"
+[[agent]]
+name = "mayor"
+[[agent]]
+name = "polecat"
+dir = "e2e-fixture"
+min_active_sessions = 0
+[[agent]]
+name = "witness"
+dir = "e2e-fixture"'
+real_up=(gastown.boot=active gastown.deacon=active gastown.mayor=active e2e-fixture/gastown.witness=active)
+wait_case "a new gastown lab" passes GC_CONFIG="$real_config" GC_SESSIONS="$(sessions bd.dog=creating "${real_up[@]}")"
+_assert_line "names only the temporary agent" "$out" "Still being created, not waited for: bd.dog (creating)"
+_assert_not_contains "takes no agent for a missing one" "$out" "WARN:"
+wait_case "a new minimal lab" passes GC_SESSIONS="$(sessions bd.dog=creating mayor=active)"
+_assert_not_contains "finds its only permanent agent" "$out" "WARN:"
+wait_case "a gastown lab with a suspended rig" passes GC_CONFIG="$real_config" \
+  GC_SESSIONS="$(sessions gastown.dog=active bd.dog=active gastown.deacon=active e2e-fixture/gastown.witness=asleep gastown.mayor=active gastown.boot=active)" \
+  GC_STATUS='{"suspended":false,"rigs":[{"name":"e2e-fixture","suspended":true}],"agents":[{"qualified_name":"gastown.mayor","suspended":false},{"qualified_name":"e2e-fixture/gastown.witness","suspended":true}]}'
+_assert_not_contains "does not name the agent of that rig" "$out" "WARN:"
+wait_case "a restarted gastown lab whose temporary agent is active first" passes GC_CONFIG="$real_config" \
+  GC_SESSIONS="$(sessions bd.dog=active)" GC_LATER_SESSIONS="$(sessions bd.dog=active "${real_up[@]}")"
+_assert_not_contains "waits for its permanent agents" "$out" "WARN:"
+wait_case "a minimal lab whose permanent agent comes after a temporary one" passes \
+  GC_SESSIONS="$(sessions mayor=creating bd.dog=active)" GC_LATER_SESSIONS="$(sessions mayor=active bd.dog=active)"
+_assert_not_contains "waits for that agent" "$out" "WARN:"
+wait_case "a restarted minimal lab whose permanent agent does not come" passes TAXIWAY_GASCITY_READY_TIMEOUT_SECONDS=8 \
+  GC_SESSIONS="$(sessions bd.dog=active)" GC_LATER_SESSIONS="$(sessions mayor=creating bd.dog=active)"
+_assert_line "names the agent that is still being created at the limit" "$out" \
+  "WARN: these permanent agents are not active: mayor (creating)"
+if [[ "$(printf '%s\n' "$out" | grep -c '^Still waiting, for up to 8s in all, for these permanent agents: mayor (creating)$')" == 1 ]]; then
+  _pass "says once what it waits for"
+else
+  _fail "says once what it waits for" "$out"
+fi
+_assert_line "says that no permanent agent is active" "$out" "WARN: no permanent agent of the city is active"
 
 echo ""
 echo "=== gascity start does not wait for suspended agents ==="
@@ -541,7 +619,6 @@ wait_case "a suspended session does not fail the start" passes GC_CONFIG="$gasto
 
 echo ""
 echo "=== gascity start names the agents that Gas City holds asleep ==="
-later="$(date -u -v+5M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '+5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
 wait_case "a held agent does not fail the start while another one is active" passes \
   GC_CONFIG="$gastown_config" GC_SESSIONS="$two_up" \
   GC_RECORD="{\"sleep_reason\":\"context-churn\",\"quarantined_until\":\"$later\"}"
@@ -554,6 +631,7 @@ wait_case "a held agent does not fail the start while a temporary one is active"
 _assert_line "names the held agent" "$out" \
   "WARN: Gas City holds these agents asleep for a time, then starts them again: gastown.mayor (rate_limit, until $later)"
 _assert_line "says that no permanent agent is active" "$out" "WARN: no permanent agent of the city is active"
+_assert_not_contains "does not wait for it" "$out" "Still waiting"
 
 wait_case "a start whose only agent is held fails" fails GC_SESSIONS="$(sessions gastown.mayor=asleep)" \
   GC_RECORD="{\"sleep_reason\":\"rate_limit\",\"quarantined_until\":\"$later\"}"
@@ -577,13 +655,6 @@ _assert_not_contains "does not show the former list as the last one" "$out" "the
 wait_case "a session list that fails later fails a city that was not ready" fails \
   GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions gastown.mayor=creating)" GC_LATER_SESSIONS='not json'
 
-for unexpected in $'[[named_session]]\nmode = "always"' $'[[named_session]]\ntemplate = 1\nmode = "always"' \
-  $'[[agent]]\nmin_active_sessions = 1' $'[[agent]]\nname = "worker"\nmin_active_sessions = "two"' \
-  $'[agent]\nname = "worker"' 'agent = 1' 'not = toml = at all'; do
-  wait_case "an unexpected configuration does not fail a city that is ready: ${unexpected//$'\n'/, }" passes GC_CONFIG="$unexpected"
-  _assert_line "takes it for an unknown one" "$out" \
-    "WARN: Gas City did not report its configuration: its permanent agents are not known"
-done
 wait_case "an unexpected status does not fail a city that is ready" passes GC_CONFIG="$gastown_config" GC_SESSIONS="$two_up" \
   GC_STATUS='{"suspended":false,"rigs":["demo"],"agents":[null]}'
 wait_case "nor does an unexpected record" passes GC_CONFIG="$gastown_config" GC_SESSIONS="$two_up" GC_RECORD='"text"'
@@ -598,51 +669,80 @@ echo ""
 echo "=== gascity start fails only where some agent must still start ==="
 sed -n "/<<'PY'\$/,/^PY\$/p" "$SCRIPT_DIR/../../../../orchestrators/gascity/wait_for_agents.sh" | sed '1d;$d' > "$tmp/wait_for_agents.py"
 if python3 - "$tmp/wait_for_agents.py" <<'PY'
-import itertools, runpy, sys
-Wait = runpy.run_path(sys.argv[1])["Wait"]
+import itertools, pathlib, sys
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
+import wait_for_agents
+from wait_for_agents import Wait
 # Two permanent agents and a temporary one, in every combination of states. A city where
 # one session is active and none is being created must always start.
 STATES = ("active", "creating", "start-pending", "asleep", "held", "suspended", "drained", "quarantined", "none")
 PERMANENT = {("", "mayor"): 1, ("demo", "witness"): 1}
 NAMES = ("gastown.mayor", "demo/gastown.witness", "gastown.dog")
+RIG_SUSPENDED = {"rigs": [{"name": "demo", "suspended": True}]}
 
 def sessions(states):
     return [{"id": name, "template": name, "state": "asleep" if state == "held" else state, "held": state == "held"}
             for name, state in zip(NAMES, states) if state != "none"]
 
-def new_wait(suspended=()):
-    return Wait(hold=lambda s: "until later" if s["held"] else None, is_suspended=lambda agent: agent in suspended)
+def new_wait(status=None):
+    return Wait(hold=lambda s: "until later" if s["held"] else None, read_status=lambda: status)
 
 def ready(states):
     return "active" in states and not {"creating", "start-pending"} & set(states)
 
 checked = 0
 for states in itertools.product(STATES, repeat=3):
-    for permanent, suspended in ((PERMANENT, ()), (PERMANENT, [("demo", "witness")]), ({}, ()), (None, ())):
-        wait = new_wait(suspended)
+    for permanent, status in ((PERMANENT, None), (PERMANENT, RIG_SUSPENDED), ({}, None), (None, None)):
+        wait = new_wait(status)
         wait.look(permanent, sessions(states))
         if ready(states):
-            assert wait.is_over(True), (states, permanent, suspended)
-        if permanent and not suspended and {"creating", "start-pending"} & set(states[:2]):
-            assert not wait.is_over(True), (states, "a permanent agent is being created")
-        if set(states) <= {"asleep", "held", "drained", "quarantined", "none"} and permanent and not suspended:
-            assert not wait.is_over(True), (states, "no agent is active")
+            assert wait.is_over(True, True), (states, permanent, status)
+        if permanent and not status and {"creating", "start-pending"} & set(states[:2]):
+            assert not wait.is_over(True, False), (states, "a permanent agent is being created")
+            if not ready(states):
+                assert not wait.is_over(True, True), (states, "a permanent agent is being created")
+        if permanent and not status and "active" not in states and set(states[:2]) != {"suspended"}:
+            assert not wait.is_over(True, True), (states, "no agent is active")
+        if permanent and not status and "active" not in states[:2] and set(states[:2]) - {"held", "suspended"}:
+            assert not wait.is_over(True, False), (states, "a permanent agent may still start")
+        if permanent and not status and states == ("held", "held", "active"):
+            assert wait.is_over(False, False), "all held: nothing to wait for"
         checked += 1
 # The same, when the states change before the start stops waiting.
 few = ("active", "start-pending", "asleep", "held", "none")
 for first, second in itertools.product(itertools.product(few, repeat=3), repeat=2):
-    if ready(first):
-        wait = new_wait()
-        wait.look(PERMANENT, sessions(first))
-        wait.look(PERMANENT, sessions(second))
-        assert wait.is_over(True), (first, second)
-        checked += 1
-assert checked > 3000, checked
+    wait = new_wait()
+    wait.look(PERMANENT, sessions(first))
+    wait.look(PERMANENT, sessions(second))
+    if ready(first) or ready(second):
+        assert wait.is_over(True, True), (first, second)
+        if "active" in second[:2]:
+            assert wait.is_over(True, False), (first, second, "a permanent agent is active")
+    elif "active" not in second:
+        assert not wait.is_over(True, True), (first, second, "no agent is active any more")
+    if "active" not in second[:2] and set(second[:2]) != {"held"}:
+        assert not wait.is_over(True, False), (first, second, "a permanent agent may still start")
+    held = [name for name, state in zip(NAMES[:2], second) if state == "held"]
+    assert wait.held == [f"{name} (until later)" for name in held], (first, second, wait.held)
+    checked += 1
+# A configuration of an unexpected shape is an unknown one.
+for text in ('[[named_session]]\nmode = "always"', '[[named_session]]\ntemplate = 1\nmode = "always"',
+             '[[agent]]\nmin_active_sessions = 1', '[[agent]]\nname = "worker"\nmin_active_sessions = "two"',
+             '[[agent]]\nname = "worker"\nmin_active_sessions = inf', '[agent]\nname = "worker"', "agent = 1",
+             "not = toml = at all", "", None):
+    wait_for_agents.gc = lambda *args: text
+    assert wait_for_agents.permanent_agents() is None, text
+# A status that cannot be read is asked for once in a look.
+asked = []
+wait = Wait(hold=lambda s: None, read_status=lambda: asked.append(1))
+wait.look(PERMANENT, [])
+assert len(asked) == 1, asked
+assert checked > 18000, checked
 PY
 then
-  _pass "a city with an active agent and none being created always starts"
+  _pass "the wait decides rightly for every combination of states"
 else
-  _fail "a city with an active agent and none being created always starts"
+  _fail "the wait decides rightly for every combination of states"
 fi
 
 echo ""
