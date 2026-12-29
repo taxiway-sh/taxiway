@@ -215,7 +215,7 @@ _assert_line "opts the gateway variables into the supervisor environment" "$gc_c
   "GC_SUPERVISOR_ENV=TAXIWAY_LITELLM_API_KEY TAXIWAY_LITELLM_BASE_URL"
 _assert_contains "api-key mode exports the native gateway credential" "$gc_calls" "ANTHROPIC_AUTH_TOKEN=set"
 _assert_contains "waits for agent sessions" "$out" "Gas City agent sessions are active"
-_assert_contains "lists the sessions" "$out" "gastown.deacon   active"
+_assert_contains "lists the sessions" "$out" "gastown.mayor    active"
 _assert_not_contains "reports no agent as held when none is" "$out" "holds them asleep"
 _assert_contains "opens the workspace shell session" "$(cat "$tmp/tmux.log")" "tmux new-session -d -s gascity -c $rig"
 _assert_order "closes the previous shell session before starting the city" "$gc_calls" "tmux kill-session" "gc start $city"
