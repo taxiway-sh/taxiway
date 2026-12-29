@@ -553,6 +553,7 @@ func TestBootstrapDryRunPrintsSemanticSteps(t *testing.T) {
 		"Guest environment: container",
 		"Updating apt cache",
 		"Installing base packages",
+		"Installing asciinema 3.2.1",
 		"Installing Docker",
 		"Installing Node.js 24",
 		"Enabling Corepack",
