@@ -3539,13 +3539,19 @@ func runE2ERecordWithTerminal(t *testing.T, root *cobra.Command, tb *dockerTestB
 }
 
 // writeE2ESessionRow shows text on a row of the lab session. It writes to the terminal
-// itself, with the cursor saved and restored, so that the agent gets no input. It fails
+// itself, with the cursor saved and restored, so that the agent gets no input, and again
+// while the text is not there, since the agent can redraw that row. It fails
 // if the session does not show the text: a cast that stays the same would prove nothing.
 func writeE2ESessionRow(t *testing.T, state *RootState, lab, orch string, row int, text string) {
 	t.Helper()
 	res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: []string{
-		"sh", "-c", `printf '\0337\033[%s;1H%s\0338' "$1" "$2" >"$(tmux display-message -p -t "$3" '#{pane_tty}')" || exit 1
-i=0; until tmux capture-pane -p -t "$3" | grep -qF -- "$2"; do i=$((i+1)); [ $i -lt 100 ] || exit 1; sleep 0.02; done`,
+		"sh", "-c", `pane="$(tmux display-message -p -t "$3" '#{pane_tty}')" || exit 1
+for i in $(seq 100); do
+	printf '\0337\033[%s;1H%s\0338' "$1" "$2" >"$pane" || exit 1
+	sleep 0.02
+	if tmux capture-pane -p -t "$3" | grep -qF -- "$2"; then exit 0; fi
+done
+exit 1`,
 		"sh", fmt.Sprint(row), text, orch,
 	}})
 	require.NoError(t, err)

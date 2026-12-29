@@ -346,8 +346,11 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 		return err
 	}
 	options, err := inspectRecorder(ctx, d, driverID, target)
-	if err != nil {
+	if errors.Is(err, errAsciinemaCheck) {
 		return fmt.Errorf("%w\nIf asciinema is broken in the lab, run: %s bootstrap -- %s", err, taxiwayCommand(state), shellQuote(lab))
+	}
+	if err != nil {
+		return err
 	}
 	session := recording.Session{
 		ID:              recordingID,
@@ -1535,6 +1538,9 @@ func openBrowserURL(url string) error {
 	return exec.Command(opener, args...).Run()
 }
 
+// errAsciinemaCheck is a failure that another bootstrap can repair.
+var errAsciinemaCheck = errors.New("cannot check asciinema")
+
 // recorderOptions depends on the asciinema of the lab and on who uses its session.
 type recorderOptions struct {
 	formatArgs   string
@@ -1554,10 +1560,10 @@ func inspectRecorder(ctx context.Context, d driver.Driver, id string, target she
 	help := labOutput{limit: 1 << 20}
 	res, err := d.Exec(ctx, id, driver.ExecRequest{Argv: []string{"asciinema", "rec", "--help"}, Stdout: &help})
 	if err != nil {
-		return options, fmt.Errorf("cannot check asciinema: %w", err)
+		return options, fmt.Errorf("%w: %w", errAsciinemaCheck, err)
 	}
 	if res.ExitCode != 0 {
-		return options, fmt.Errorf("cannot check asciinema: exit code %d", res.ExitCode)
+		return options, fmt.Errorf("%w: exit code %d", errAsciinemaCheck, res.ExitCode)
 	}
 	if !strings.Contains(help.String(), "--output-format") {
 		return options, nil
@@ -1578,8 +1584,11 @@ func inspectRecorder(ctx context.Context, d driver.Driver, id string, target she
 		return options, nil
 	}
 	size := labOutput{limit: 1 << 20}
+	// A login profile can print text without a final newline: the answer starts on a
+	// line of its own.
 	res, err = d.Exec(ctx, id, driver.ExecRequest{
-		Argv:   []string{"tmux", "list-clients", "-t", target.SessionName, "-F", "#{client_flags} #{window_width} #{window_height} #{status}"},
+		Argv: []string{"/bin/sh", "-c", "echo; exec tmux list-clients -t " + shellQuote(target.SessionName) +
+			" -F '#{client_flags} #{window_width} #{window_height} #{status}'"},
 		Stdout: &size,
 	})
 	if err != nil || res.ExitCode != 0 {
@@ -1642,9 +1651,11 @@ func startRecordingProcess(ctx context.Context, d driver.Driver, id string, targ
 		// https://github.com/tmux/tmux/issues/4268. #9 tracks the removal of
 		// this resize and wait.
 		//
-		// When its tmux session is killed, asciinema 3 can miss the hangup and go on
-		// recording until the lab session ends. So this shell stays its parent, which
-		// the last command ensures, and the kernel ends asciinema with the shell.
+		// When its tmux session is killed, asciinema 3.2.1 can go on recording until the
+		// lab session ends: if it sees the end of its terminal before the hangup, it does
+		// not end its command (Session::run in its src/session.rs). As a mitigation, this
+		// shell stays its parent, which the last command ensures, and the kernel ends
+		// asciinema with the shell. #9 also tracks the removal of setpriv.
 		paneCmd = fmt.Sprintf(
 			"tmux resize-window -t %[1]s -x %[2]d -y %[3]d 2>/dev/null || true; i=0; until test \"$(stty size)\" = \"%[3]d %[2]d\" || test $i -ge 20; do i=$((i+1)); sleep 0.05; done; setpriv --pdeathsig KILL ",
 			shellQuote(recorderSession), options.cols, options.rows,

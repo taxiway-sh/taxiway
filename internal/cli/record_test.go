@@ -157,11 +157,11 @@ func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
 		recorder   = "attached,focused,ignore-size,read-only,UTF-8 "
 	)
 	for name, test := range map[string]struct {
-		help, session string
-		sessionExit   int
-		command       string
-		cols, rows    int
-		resizes       bool
+		help, profile, session string
+		sessionExit            int
+		command                string
+		cols, rows             int
+		resizes                bool
 	}{
 		"asciinema 2":                       {help: asciinema2, session: person + "220 60 on", command: oldCommand, cols: 160, rows: 48, resizes: true},
 		"asciinema 3, nobody attached":      {help: asciinema3, command: v2Format, cols: 160, rows: 48, resizes: true},
@@ -170,6 +170,7 @@ func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
 		"asciinema 3, only a recorder left": {help: asciinema3, session: recorder + "160 48 on\n", command: v2Format, cols: 160, rows: 48, resizes: true},
 		"asciinema 3, recorder and person":  {help: asciinema3, session: recorder + "220 60 on\n" + person + "220 60 on\n", command: v2Format, cols: 220, rows: 61},
 		"asciinema 3, login profile":        {help: asciinema3, session: "Welcome to the lab\n1 2 3 on\n\n" + person + "220 60 on\n", command: v2Format, cols: 220, rows: 61},
+		"asciinema 3, profile, no newline":  {help: asciinema3, profile: "Welcome to the lab", session: person + "220 60 on\n", command: v2Format, cols: 220, rows: 61},
 		"asciinema 3, only a login profile": {help: asciinema3, session: "Welcome to the lab\n1 2 3 on\n", command: v2Format, cols: 160, rows: 48, resizes: true},
 		"asciinema 3, no status line":       {help: asciinema3, session: person + "220 60 off\n", command: v2Format, cols: 220, rows: 60},
 		"asciinema 3, two status lines":     {help: asciinema3, session: person + "220 60 2\n", command: v2Format, cols: 220, rows: 62},
@@ -188,8 +189,8 @@ func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
 				switch command := strings.Join(req.Argv, " "); {
 				case command == "asciinema rec --help":
 					return driver.MockExecResponse{Stdout: test.help}
-				case strings.HasPrefix(command, "tmux list-clients -t sampleorch -F "):
-					return driver.MockExecResponse{Stdout: test.session, ExitCode: test.sessionExit}
+				case strings.HasPrefix(command, "/bin/sh -c echo; exec tmux list-clients -t 'sampleorch' -F "):
+					return driver.MockExecResponse{Stdout: test.profile + "\n" + test.session, ExitCode: test.sessionExit}
 				}
 				return driver.MockExecResponse{}
 			}
@@ -232,7 +233,7 @@ func TestRecordStartSavesNothingWhenAsciinemaCannotBeChecked(t *testing.T) {
 		return driver.MockExecResponse{}
 	}
 	_, _, err := execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "size")
-	require.ErrorContains(t, err, "cannot check asciinema: exit code 126")
+	require.ErrorContains(t, err, "cannot check asciinema: exit code 126\nIf asciinema is broken in the lab, run: ")
 	idx, err := recording.NewStore(state.Flags.StateDir, "demo").Load()
 	require.NoError(t, err)
 	require.Empty(t, idx.Sessions)
@@ -252,6 +253,7 @@ func TestRecordStartSavesNothingWhenARecorderCouldOutliveItsSession(t *testing.T
 	}
 	_, _, err := execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "size")
 	require.ErrorContains(t, err, "requires setpriv --pdeathsig in the lab, from the util-linux package: exit code 127")
+	require.NotContains(t, err.Error(), "bootstrap", "another bootstrap does not install setpriv")
 	idx, err := recording.NewStore(state.Flags.StateDir, "demo").Load()
 	require.NoError(t, err)
 	require.Empty(t, idx.Sessions)
