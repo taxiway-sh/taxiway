@@ -135,6 +135,14 @@ case "$1 ${2:-}" in
     printf '{"ok":true,"sessions":[{"id":"gc-1","state":"%s","template":"gastown.mayor"}]}\n' "${GC_SESSION_STATE:-active}"
     ;;
   "status --json")
+    # start.sh asks once before the wait, then the first look asks: the third answer is a later one.
+    if [[ -n "${GC_LATER_STATUS:-}" ]]; then
+      printf 'asked\n' >> "$GC_LOOKED.status"
+      if [[ "$(wc -l < "$GC_LOOKED.status")" -ge 3 ]]; then
+        printf '%s\n' "$GC_LATER_STATUS"
+        exit 0
+      fi
+    fi
     if [[ -n "${GC_STATUS_FAILS_ONCE:-}" && ! -e "$GC_STATUS_FAILS_ONCE" ]]; then
       touch "$GC_STATUS_FAILS_ONCE"
       exit 1
@@ -483,7 +491,7 @@ wait_case() { # wait_case <name> <passes|fails> <env...>: sets out
   local name="$1" expected="$2" status=0 limit=4 result=passes
   shift 2
   [[ "$expected" == passes ]] || limit=1
-  rm -f "$tmp/looked"
+  rm -f "$tmp/looked" "$tmp/looked.status"
   out="$(run_start env GC_RIG_PATH="$rig" GC_LOOKED="$tmp/looked" TAXIWAY_GASCITY_READY_TIMEOUT_SECONDS="$limit" "$@")" || status=$?
   [[ "$status" == 0 ]] || result=fails
   if [[ "$result" == "$expected" ]]; then
@@ -650,6 +658,35 @@ wait_case "a suspended session does not fail the start" passes GC_CONFIG="$gasto
   GC_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=active demo/gastown.witness=suspended)"
 
 echo ""
+echo "=== gascity start does not wait for the sessions that the user suspended ==="
+# What Gas City 1.5.0 keeps of `gc session suspend` once the process has ended, from its source.
+by_user='{"sleep_intent":"user-hold","held_until":"2126-01-01T00:00:00Z"}'
+wait_case "a suspended session that is now asleep does not hold the start" passes GC_CONFIG="$gastown_config" \
+  GC_SESSIONS="$two_up" GC_RECORD="$by_user"
+_assert_line "says that the agents are active" "$out" "Gas City agent sessions are active"
+_assert_not_contains "does not name it as missing" "$out" "WARN:"
+wait_case "a city whose only agent is a suspended session, now asleep, starts" passes \
+  GC_SESSIONS="$(sessions gastown.mayor=asleep)" GC_RECORD="$by_user"
+_assert_line "says that it is suspended" "$out" "No permanent agent to wait for: all are suspended"
+wait_case "a suspension that has ended is not one" fails GC_SESSIONS="$(sessions gastown.mayor=asleep)" \
+  GC_RECORD='{"sleep_intent":"user-hold","held_until":"2026-01-01T00:00:00Z"}'
+_assert_line "waits for that agent too" "$out" "These permanent agents are not active: gastown.mayor (asleep)"
+wait_case "a suspended session of a pool must be replaced" passes GC_CONFIG="$pool_config" \
+  GC_SESSIONS="$(sessions worker=suspended worker=active)"
+_assert_line "names the missing one" "$out" "WARN: these permanent agents are not active: worker (no session)"
+wait_case "so must one that is now asleep" passes GC_CONFIG="$pool_config" \
+  GC_SESSIONS="$(sessions worker=asleep worker=active)" GC_RECORD="$by_user"
+_assert_line "names the missing one too" "$out" "WARN: these permanent agents are not active: worker (no session)"
+wait_case "an agent that the user suspends during the wait does not fail the start" passes \
+  GC_SESSIONS="$(sessions gastown.mayor=asleep)" GC_STATUS='{"suspended":false,"agents":[]}' \
+  GC_LATER_STATUS='{"suspended":false,"agents":[{"qualified_name":"gastown.mayor","suspended":true}]}'
+_assert_line "says that it is suspended too" "$out" "No permanent agent to wait for: all are suspended"
+wait_case "a session with the name of one that starts again is named" passes GC_CONFIG="$pool_config" \
+  GC_SESSIONS="$(sessions worker=active worker=creating)" \
+  GC_LATER_SESSIONS="$(sessions worker=start-pending worker=active worker=start-pending)"
+_assert_line "names the third session" "$out" "Still being created, not waited for: worker (start-pending)"
+
+echo ""
 echo "=== gascity start names the agents that Gas City holds asleep ==="
 wait_case "a held agent does not fail the start while another one is active" passes \
   GC_CONFIG="$gastown_config" GC_SESSIONS="$two_up" \
@@ -706,20 +743,22 @@ if python3 - "$tmp/wait_for_agents.py" <<'PY'
 import itertools, pathlib, sys
 sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
 import wait_for_agents
-from wait_for_agents import Wait
+from wait_for_agents import BY_USER, Wait
 # Two permanent agents and a temporary one, in every combination of states. A city where
 # one session is active and none is being created must always start.
-STATES = ("active", "creating", "start-pending", "asleep", "held", "suspended", "drained", "quarantined", "none")
-PERMANENT = {("", "mayor"): 1, ("demo", "witness"): 1}
+STATES = ("active", "creating", "start-pending", "asleep", "held", "suspended", "suspended, asleep", "drained", "quarantined", "none")
+PAUSED = {"suspended", "suspended, asleep"}
+PERMANENT = {("", "mayor"): (1, 0), ("demo", "witness"): (1, 0)}  # named sessions, not pools
 NAMES = ("gastown.mayor", "demo/gastown.witness", "gastown.dog")
 RIG_SUSPENDED = {"rigs": [{"name": "demo", "suspended": True}]}
 
 def sessions(states):
-    return [{"id": name, "template": name, "state": "asleep" if state == "held" else state, "held": state == "held"}
+    holds = {"held": "until later", "suspended, asleep": BY_USER}
+    return [{"id": name, "template": name, "state": "asleep" if state in holds else state, "hold": holds.get(state)}
             for name, state in zip(NAMES, states) if state != "none"]
 
 def new_wait(status=None):
-    return Wait(hold=lambda s: "until later" if s["held"] else None, read_status=lambda: status)
+    return Wait(hold=lambda s: s["hold"], read_status=lambda: status)
 
 def ready(states):
     return "active" in states and not {"creating", "start-pending"} & set(states)
@@ -735,10 +774,12 @@ for states in itertools.product(STATES, repeat=3):
             assert not wait.is_over(True, False), (states, "a permanent agent is being created")
             if not ready(states):
                 assert not wait.is_over(True, True), (states, "a permanent agent is being created")
-        if permanent and not status and "active" not in states and set(states[:2]) != {"suspended"}:
+        if permanent and not status and "active" not in states and set(states[:2]) - PAUSED:
             assert not wait.is_over(True, True), (states, "no agent is active")
-        if permanent and not status and "active" not in states[:2] and set(states[:2]) - {"held", "suspended"}:
+        if permanent and not status and "active" not in states[:2] and set(states[:2]) - PAUSED - {"held"}:
             assert not wait.is_over(True, False), (states, "a permanent agent may still start")
+        if permanent and not set(states[:2]) - PAUSED:
+            assert wait.is_over(False, False), (states, "all suspended: nothing to wait for")
         if permanent and not status and states == ("held", "held", "active"):
             assert wait.is_over(False, False), "all held: nothing to wait for"
         checked += 1
@@ -771,7 +812,19 @@ asked = []
 wait = Wait(hold=lambda s: None, read_status=lambda: asked.append(1))
 wait.look(PERMANENT, [])
 assert len(asked) == 1, asked
-assert checked > 18000, checked
+# Afterwards it is kept, until it is due again; a missing answer does not replace it.
+answers = [{"agents": []}, RIG_SUSPENDED, None]
+wait = Wait(hold=lambda s: None, read_status=lambda: answers.pop(0))
+for due, blocked in ((False, 2), (False, 2), (True, 1), (True, 1)):
+    wait.status_is_due = wait.status_is_due or due
+    wait.look(PERMANENT, [])
+    assert len(wait.blocking(False)) == blocked, (due, blocked, answers)
+assert not answers, answers
+# The city gets as long to say that it is suspended as in start.sh.
+limits = []
+wait_for_agents.gc = lambda *args, seconds=10: limits.append(seconds)
+assert not wait_for_agents.city_is_suspended() and limits == [60], limits
+assert checked > 19000, checked
 PY
 then
   _pass "the wait decides rightly for every combination of states"
