@@ -148,9 +148,9 @@ func (l *LimaDriver) startInstance(ctx context.Context, id string, args ...strin
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	// This context always ends, so output pipes that Lima subprocesses inherit cannot
-	// hold the command forever.
 	cmd := interruptible(ctx, "limactl", append([]string{"start", "--timeout=" + timeout.String()}, args...)...)
+	// Do not wait forever for output pipes inherited by Lima subprocesses.
+	cmd.WaitDelay = time.Second
 	output := limaStartupOutput{stage: "not reported"}
 	stream := io.MultiWriter(os.Stderr, &output)
 	cmd.Stdout, cmd.Stderr = stream, stream

@@ -712,6 +712,17 @@ fi
 	require.Less(t, time.Since(started), 3*time.Second)
 }
 
+func TestLimaStartDoesNotWaitForInheritedOutputPipes(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" != start ] || /bin/sleep 8 &
+`)
+	started := time.Now()
+	require.NoError(t, NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo"))
+	require.Less(t, time.Since(started), 6*time.Second)
+	require.Len(t, readCommandLog(t, logPath), 2, "the guest is checked after the start")
+}
+
 func TestLimaStartFailureRetainsStageWithBoundedOutput(t *testing.T) {
 	installFakeLimactl(t, `#!/bin/sh
 printf 'Waiting for the essential requirement: ssh\n' >&2

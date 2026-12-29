@@ -51,12 +51,26 @@ func execResult(ctx context.Context, tool string, runErr error, dur time.Duratio
 }
 
 // limitOutputWait keeps a child process that outlives a command, and holds its
-// output open, from delaying the answer, whether the command ended or was stopped.
-// It applies when the context can end, by a deadline or a cancellation; without
-// that, a command still waits for all of its output. runWithEvents has its own limit.
+// output open, from delaying the answer. With a deadline, this applies as soon as the
+// command ends. Without one, a command that ends by itself still waits for all of its
+// output, for example that of a daemon it leaves behind: only a cancellation limits the
+// wait. runWithEvents has its own limit.
 func limitOutputWait(ctx context.Context, cmd *exec.Cmd) {
-	if ctx.Done() != nil {
+	if _, ok := ctx.Deadline(); ok {
 		cmd.WaitDelay = time.Second
+		return
+	}
+	stopWith(cmd, os.Kill, time.Second)
+}
+
+// stopWith sends sig to the command when its context ends, and gives it delay to end
+// and close its output. Go starts WaitDelay when the command ends by itself too, and
+// then cuts the output that a child still holds, so it is set only once the context is
+// over: Wait reads it after Cancel.
+func stopWith(cmd *exec.Cmd, sig os.Signal, delay time.Duration) {
+	cmd.Cancel = func() error {
+		cmd.WaitDelay = delay
+		return cmd.Process.Signal(sig)
 	}
 }
 
@@ -98,10 +112,7 @@ var interruptWait = 10 * time.Second
 // lab, or the user's terminal, in order.
 func interruptible(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec
-	if ctx.Done() != nil {
-		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
-		cmd.WaitDelay = interruptWait
-	}
+	stopWith(cmd, os.Interrupt, interruptWait)
 	return cmd
 }
 
