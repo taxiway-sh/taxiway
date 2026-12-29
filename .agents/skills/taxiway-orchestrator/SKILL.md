@@ -56,7 +56,9 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
   or a `default_note` that says what an omitted setting does). `auth-mode` comes
   from the agent's manifest. Without a `model` setting, the lab's gateway gets
   the `model` of `agents/<agent>/manifest.yaml`, but the scripts get no
-  `TAXIWAY_SET_MODEL`.
+  `TAXIWAY_SET_MODEL`. `stop_before_down: true` makes `taxiway down` run
+  `stop.sh` first: set it only when the orchestrator treats agents cut off with
+  their lab as failed.
 - `orchestrators/<name>/install.sh`, `verify.sh`, `workspace.sh`, `start.sh`,
   `doctor.sh`, and `stop.sh` when the adapter starts services; shared helpers
   in `orchestrators/<name>/lib.sh`.

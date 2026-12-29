@@ -261,7 +261,8 @@ func StartScript(repoDir, orch string) (string, error) {
 }
 
 // StopScript returns the path to the optional orchestrators/<orch>/stop.sh,
-// which stops the orchestrator's services before a reset, and whether it exists.
+// which stops the orchestrator's services before a reset, and before `taxiway down`
+// when the manifest sets stop_before_down, and whether it exists.
 func StopScript(repoDir, orch string) (string, bool) {
 	p := filepath.Join(repoDir, "orchestrators", orch, "stop.sh")
 	if _, err := os.Stat(p); err != nil {
@@ -295,6 +296,9 @@ type OrchManifest struct {
 	Agents      []string       `yaml:"agents,omitempty"`
 	Shell       *ShellManifest `yaml:"shell,omitempty"`
 	Settings    []OrchSetting  `yaml:"settings,omitempty"`
+	// StopBeforeDown makes `taxiway down` run the adapter's stop.sh before it stops the
+	// lab, for an orchestrator that takes agents cut off with their lab for failed ones.
+	StopBeforeDown bool `yaml:"stop_before_down,omitempty"`
 }
 
 // AgentManifest represents agents/<agent>/manifest.yaml.
