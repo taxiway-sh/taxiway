@@ -453,6 +453,7 @@ func TestLoadOrchManifest_RejectsUnusablePorts(t *testing.T) {
 func TestLoadAgentManifest_RejectsAModelsVariableThatCouldReplaceAnother(t *testing.T) {
 	for name, wantErr := range map[string]bool{
 		"TAXIWAY_DEMO_AVAILABLE_MODELS": false, "TAXIWAY_LAB": true, "PATH": true, "bad-name": true,
+		"TAXIWAY_SET_AVAILABLE_MODELS": true,
 	} {
 		dir := t.TempDir()
 		agentDir := filepath.Join(dir, "agents", "demo")

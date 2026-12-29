@@ -510,8 +510,9 @@ func LoadAgentManifest(repoDir, agent string) (*AgentManifest, error) {
 				return nil, fmt.Errorf("config: agents/%s/manifest.yaml: invalid litellm provider %q: %w", agent, provider, err)
 			}
 		}
-		if name := m.LiteLLM.ModelsEnv; name != "" && !modelsEnvRe.MatchString(name) {
-			return nil, fmt.Errorf("config: agents/%s/manifest.yaml: litellm.models_env %q must match %s", agent, name, modelsEnvRe)
+		// TAXIWAY_SET_ is for the settings.
+		if name := m.LiteLLM.ModelsEnv; name != "" && (!modelsEnvRe.MatchString(name) || strings.HasPrefix(name, "TAXIWAY_SET_")) {
+			return nil, fmt.Errorf("config: agents/%s/manifest.yaml: litellm.models_env %q must match %s and not start with TAXIWAY_SET_", agent, name, modelsEnvRe)
 		}
 	}
 
