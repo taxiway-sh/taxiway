@@ -47,7 +47,7 @@ func newLabAuthCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			for _, agent := range args[1:] {
-				if err := config.ValidateOrchName(agent); err != nil {
+				if err := config.ValidateAgentName(agent); err != nil {
 					return err
 				}
 			}

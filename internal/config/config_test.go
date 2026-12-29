@@ -22,6 +22,12 @@ func TestValidateOrchName(t *testing.T) {
 	}
 }
 
+func TestValidateAgentName(t *testing.T) {
+	require.NoError(t, ValidateAgentName("claude-code"))
+	require.EqualError(t, ValidateAgentName(""), "agent name is required")
+	require.EqualError(t, ValidateAgentName("bad!"), `invalid agent name "bad!" — must match ^[a-zA-Z0-9_-]+$`)
+}
+
 func TestIDOf(t *testing.T) {
 	require.Equal(t, "taxiway-mon-lab", IDOf("mon-lab"))
 	require.Equal(t, "taxiway-gastown", IDOf("gastown"))
