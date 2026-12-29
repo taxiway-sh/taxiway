@@ -15,8 +15,17 @@ Before starting a recording:
 - the lab session target must be running;
 - `asciinema` and `tmux` must be available inside the lab runtime.
 
-If recording dependencies are missing, recreate or update the lab with the
-current adapter so its bootstrap phase installs them.
+If recording dependencies are missing, run `taxiway bootstrap <lab>`.
+
+Bootstrap installs asciinema 3.2.1, on `x86_64` and `aarch64`. When it cannot
+download that version, when the file does not match its pinned digest, when the
+program does not run in the lab, or on another architecture, it warns and keeps
+the installed asciinema, or installs the one of the distribution. A lab that has
+asciinema 2.x keeps recording with it, and gets the new version at its next
+`taxiway bootstrap <lab>`. If another asciinema comes first in `PATH`, bootstrap
+warns and recordings use that one. Without a network, bootstrap can wait about
+two minutes before it gives up on this download, each time that it runs. A very
+slow download can take up to 10 minutes.
 
 ## Start A Recording
 
@@ -35,11 +44,19 @@ taxiway record start mylab --name delivery-run
 Only one recording can be active for a lab at a time. Stop the active recording
 before starting another one.
 
-Taxiway starts recordings with a stable terminal size and aligns the target tmux
-session to that size before attaching in read-only mode, so your terminal size
-does not disrupt the recording. When you
-later open the lab shell, Taxiway resizes the live shell and active recordings
-to match your terminal.
+The recorder attaches to the lab session in read-only mode. The size of the
+recording depends on the asciinema version of the lab and on who uses the session:
+
+| At the start | Size of the recording | Lab session |
+|---|---|---|
+| No terminal attached | 160x48 with the status line: 47 of the 48 rows of the session | Resized to 160x48 |
+| Terminal attached, asciinema 3.x | Size of the session, plus its status line | Unchanged |
+| Terminal attached, asciinema 2.x | Set by tmux from the attached terminals | Resized to 160x48 |
+
+When you later open the lab shell, Taxiway resizes the live shell and active
+recordings to match your terminal. From then on, the status line takes one row of
+the recording: with a 220x60 terminal, it shows 59 of the 60 rows of the session.
+Recordings use the asciicast v2 format.
 
 ## Stop A Recording
 
@@ -60,7 +77,8 @@ taxiway record stop mylab --name delivery-run
 ```
 
 If the recorder session has disappeared or the lab is stopped, `record stop`
-reconciles the index and preserves the cast file. `record rm --force` can also
+reconciles the index, preserves the cast file and warns that the cast can miss what
+followed. `record rm --force` can also
 recover these entries, but removes the cast. Inspection or transport failures
 leave the entry active so they can be retried safely.
 
@@ -91,7 +109,9 @@ is no value. The state `ended` means that the recorder is gone although nobody r
 `record stop`: it ends with the session it records, for example when
 `taxiway start` or `taxiway up --from start --force` restarts the agent, or when
 the lab stops. What followed is not in the cast. Run `record stop` to close the
-entry, then start a new recording. Global listing warns by lab name when an index cannot be read and
+entry, then start a new recording. When something else kills the tmux session of
+the recorder, the last line of the cast can be cut: the browser player leaves out
+such a line, and still refuses a cast that is broken elsewhere. Global listing warns by lab name when an index cannot be read and
 continues with the healthy labs.
 
 An index entry is invalid when its ID is missing or malformed, when it names
@@ -129,10 +149,12 @@ the host, and on whether the lab was restarted:
 | Exits 1: the lab cannot write to its recordings folder | For example, Docker on Linux created the old folder again when the lab started, owned by root |
 | Starts without a warning, but no cast appears | The lab could not create the cast. Run `record stop` to close the entry |
 
-To record in this lab again, put the state directory back. These steps come from
-reading how Docker and Lima mount folders; they have not been tried on a lab. They
-cover recordings only, not the other uses of the state directory. Do not follow
-them if you created a lab since the move: that lab uses the new path.
+To record in this lab again, put the state directory back. These steps were tried
+on Linux, with one Docker lab (ARM) and one Lima lab that were stopped during the
+move and restarted with `taxiway create`. They have not been tried on macOS, or
+after a move while the lab runs. They cover recordings only, not the other uses of
+the state directory. Do not follow them if you created a lab since the move: that
+lab uses the new path.
 
 1. Stop every lab with `taxiway down <lab>`: the state directory holds them all.
 2. Look at the old path. If it exists again, look at what it holds: labs may have

@@ -113,7 +113,7 @@ func TestRecordStartUsesDefaultShellTarget(t *testing.T) {
 	require.Contains(t, out, "Recording started")
 	require.Contains(t, out, "walkthrough")
 	require.Contains(t, joinedCommands(commands), "tmux has-session -t sampleorch")
-	require.Contains(t, joinedCommands(commands), "asciinema rec")
+	require.Contains(t, joinedCommands(commands), "asciinema rec --overwrite")
 	require.NotContains(t, joinedCommands(commands), "=taxiway-record-")
 	require.Contains(t, joinedCommands(commands), "tmux attach-session -f read-only,ignore-size -t sampleorch")
 	require.Contains(t, joinedCommands(commands), "/lab/recordings/")
@@ -145,6 +145,116 @@ func TestRecordStartUsesStableRecordingSizeAndResizesTargetTmux(t *testing.T) {
 	require.Contains(t, joined, startCommand)
 	require.Less(t, strings.Index(joined, resizeCommand), strings.Index(joined, startCommand), "target tmux must be resized before recorder starts")
 	require.Contains(t, joined, "tmux attach-session -f read-only,ignore-size -t sampleorch")
+}
+
+func TestRecordStartAdaptsToAsciinemaAndToTheSession(t *testing.T) {
+	const (
+		asciinema2 = "usage: asciinema rec [-h] [--stdin] [--append] [--raw] [--overwrite]"
+		asciinema3 = "Usage: asciinema record [OPTIONS] <PATH>\n  -f, --output-format <FORMAT>\n  --window-size <COLSxROWS>"
+		v2Format   = "asciinema rec --overwrite --output-format asciicast-v2 -c"
+		oldCommand = "asciinema rec --overwrite -c"
+		person     = "attached,focused,UTF-8 "
+		recorder   = "attached,focused,ignore-size,read-only,UTF-8 "
+	)
+	for name, test := range map[string]struct {
+		help, session string
+		sessionExit   int
+		command       string
+		cols, rows    int
+		resizes       bool
+	}{
+		"asciinema 2":                       {help: asciinema2, session: person + "220 60 on", command: oldCommand, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, nobody attached":      {help: asciinema3, command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, terminal":             {help: asciinema3, session: person + "220 60 on\n", command: v2Format, cols: 220, rows: 61},
+		"asciinema 3, two small terminals":  {help: asciinema3, session: person + "80 24 on\n" + person + "80 24 on\n", command: v2Format, cols: 80, rows: 25},
+		"asciinema 3, only a recorder left": {help: asciinema3, session: recorder + "160 48 on\n", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, recorder and person":  {help: asciinema3, session: recorder + "220 60 on\n" + person + "220 60 on\n", command: v2Format, cols: 220, rows: 61},
+		"asciinema 3, login profile":        {help: asciinema3, session: "Welcome to the lab\n1 2 3 on\n\n" + person + "220 60 on\n", command: v2Format, cols: 220, rows: 61},
+		"asciinema 3, only a login profile": {help: asciinema3, session: "Welcome to the lab\n1 2 3 on\n", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, no status line":       {help: asciinema3, session: person + "220 60 off\n", command: v2Format, cols: 220, rows: 60},
+		"asciinema 3, two status lines":     {help: asciinema3, session: person + "220 60 2\n", command: v2Format, cols: 220, rows: 62},
+		"asciinema 3, tmux fails":           {help: asciinema3, session: person + "220 60 on\n", sessionExit: 1, command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, not a size":           {help: asciinema3, session: person + "220 $(id) on", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, not a status":         {help: asciinema3, session: person + "220 60 $(id)", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, size of no tmux":      {help: asciinema3, session: person + "0 99999 on", command: v2Format, cols: 160, rows: 48, resizes: true},
+		"asciinema 3, too many answers":     {help: asciinema3, session: person + "220 60 on 1", command: v2Format, cols: 160, rows: 48, resizes: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildRecordTestRoot(t)
+			createRecordLab(t, state, mock, "demo", "sampleorch")
+			var commands [][]string
+			mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+				commands = append(commands, slices.Clone(req.Argv))
+				switch command := strings.Join(req.Argv, " "); {
+				case command == "asciinema rec --help":
+					return driver.MockExecResponse{Stdout: test.help}
+				case strings.HasPrefix(command, "tmux list-clients -t sampleorch -F "):
+					return driver.MockExecResponse{Stdout: test.session, ExitCode: test.sessionExit}
+				}
+				return driver.MockExecResponse{}
+			}
+			_, _, err := execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "size")
+			require.NoError(t, err)
+			joined := joinedCommands(commands)
+			size := fmt.Sprintf("-x %d -y %d", test.cols, test.rows)
+			require.Contains(t, joined, test.command)
+			require.Contains(t, joined, "tmux new-session -d "+size+" -s")
+			// tmux may ignore the size of a new session: the recorder sets it itself.
+			fit := fmt.Sprintf(`%s 2>/dev/null || true; i=0; until test "$(stty size)" = "%d %d"`, size, test.rows, test.cols)
+			if test.help == asciinema3 {
+				require.Contains(t, joined, fit)
+				require.Less(t, strings.Index(joined, fit), strings.Index(joined, test.command))
+				// The recorder ends with its shell, which has to stay its parent.
+				require.Contains(t, joined, "done; setpriv --pdeathsig KILL "+test.command)
+				require.Contains(t, joined, `.cast'\''; exit $?'`)
+			} else {
+				require.NotContains(t, joined, "setpriv")
+				require.NotContains(t, joined, "stty size")
+			}
+			require.Contains(t, joined, "tmux attach-session -f read-only,ignore-size -t sampleorch")
+			require.NotContains(t, joined, "--window-size")
+			if test.resizes {
+				require.Contains(t, joined, "tmux resize-window -t sampleorch "+size)
+			} else {
+				require.NotContains(t, joined, "tmux resize-window -t sampleorch")
+			}
+		})
+	}
+}
+
+func TestRecordStartSavesNothingWhenAsciinemaCannotBeChecked(t *testing.T) {
+	root, state, mock, stdout, stderr := buildRecordTestRoot(t)
+	createRecordLab(t, state, mock, "demo", "sampleorch")
+	mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+		if strings.Join(req.Argv, " ") == "asciinema rec --help" {
+			return driver.MockExecResponse{ExitCode: 126}
+		}
+		return driver.MockExecResponse{}
+	}
+	_, _, err := execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "size")
+	require.ErrorContains(t, err, "cannot check asciinema: exit code 126")
+	idx, err := recording.NewStore(state.Flags.StateDir, "demo").Load()
+	require.NoError(t, err)
+	require.Empty(t, idx.Sessions)
+}
+
+func TestRecordStartSavesNothingWhenARecorderCouldOutliveItsSession(t *testing.T) {
+	root, state, mock, stdout, stderr := buildRecordTestRoot(t)
+	createRecordLab(t, state, mock, "demo", "sampleorch")
+	mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
+		switch strings.Join(req.Argv, " ") {
+		case "asciinema rec --help":
+			return driver.MockExecResponse{Stdout: "  -f, --output-format <FORMAT>"}
+		case "setpriv --pdeathsig KILL true":
+			return driver.MockExecResponse{ExitCode: 127}
+		}
+		return driver.MockExecResponse{}
+	}
+	_, _, err := execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "size")
+	require.ErrorContains(t, err, "requires setpriv --pdeathsig in the lab, from the util-linux package: exit code 127")
+	idx, err := recording.NewStore(state.Flags.StateDir, "demo").Load()
+	require.NoError(t, err)
+	require.Empty(t, idx.Sessions)
 }
 
 func TestRecordStartUsesManifestShellCommand(t *testing.T) {
@@ -531,7 +641,7 @@ func TestRecordingWhoseRecorderIsGoneIsShownAsEnded(t *testing.T) {
 			}
 			_, warning, err := execRoot(t, root, stdout, stderr, "record", "stop", "demo")
 			require.NoError(t, err)
-			require.Contains(t, warning, `recording "evidence" had already ended`)
+			require.Contains(t, warning, `the tmux session of recording "evidence" was already closed`)
 		})
 	}
 }
@@ -541,7 +651,7 @@ func TestRecordStartPersistsBeforeLaunch(t *testing.T) {
 	createRecordLab(t, state, mock, "demo", "sampleorch")
 	launched := false
 	mock.ExecResponder = func(_ string, req driver.ExecRequest) driver.MockExecResponse {
-		if strings.Contains(strings.Join(req.Argv, " "), "asciinema rec") {
+		if strings.Contains(strings.Join(req.Argv, " "), "asciinema rec --overwrite") {
 			idx, err := recording.NewStore(config.StateDir(state.Flags.StateDir, state.RepoDir), "demo").Load()
 			require.NoError(t, err)
 			require.Len(t, idx.Sessions, 1)

@@ -345,6 +345,10 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 	if err := checkRecordingMount(ctx, d, driverID); err != nil {
 		return err
 	}
+	options, err := inspectRecorder(ctx, d, driverID, target)
+	if err != nil {
+		return fmt.Errorf("%w\nIf asciinema is broken in the lab, run: %s bootstrap -- %s", err, taxiwayCommand(state), shellQuote(lab))
+	}
 	session := recording.Session{
 		ID:              recordingID,
 		Name:            name,
@@ -364,7 +368,7 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 	}
 
 	// Save first: interrupted or ambiguous launches remain visible and recoverable.
-	if err := startRecordingProcess(ctx, d, driverID, target, recorderSession, castlab); err != nil {
+	if err := startRecordingProcess(ctx, d, driverID, target, recorderSession, castlab, options); err != nil {
 		return err
 	}
 	if castIsOnlyInLab(ctx, d, driverID, castlab, castHost) {
@@ -428,7 +432,7 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 		return err
 	}
 	if ended {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recording %q had already ended, with the session it recorded or with the lab; its cast stops there.\n", session.Name)
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: the tmux session of recording %q was already closed, for example because the agent restarted or the lab stopped. Its cast can miss what followed.\n", session.Name)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Recording stopped: %s\nCast: %s\n", session.Name, session.CastPathHost)
 	return nil
@@ -1531,25 +1535,123 @@ func openBrowserURL(url string) error {
 	return exec.Command(opener, args...).Run()
 }
 
-func startRecordingProcess(ctx context.Context, d driver.Driver, id string, target shellTarget, recorderSession, castPath string) error {
+// recorderOptions depends on the asciinema of the lab and on who uses its session.
+type recorderOptions struct {
+	formatArgs   string
+	cols, rows   int
+	resizeTarget bool
+	fitRecorder  bool
+}
+
+// inspectRecorder chooses how to record. asciinema 3 writes asciicast v3 unless
+// told otherwise, while analysis reads v2. It follows the size of the recorder's
+// tmux session: --window-size would fix the size and cut what a larger terminal,
+// attached later, shows. With asciinema 3, a session that somebody watches keeps
+// its size, and the recorder starts with room for all of it and for its status line;
+// a lab shell opened later resizes both to its terminal, which leaves out one row.
+func inspectRecorder(ctx context.Context, d driver.Driver, id string, target shellTarget) (recorderOptions, error) {
+	options := recorderOptions{cols: recordingDefaultCols, rows: recordingDefaultRows, resizeTarget: true}
+	help := labOutput{limit: 1 << 20}
+	res, err := d.Exec(ctx, id, driver.ExecRequest{Argv: []string{"asciinema", "rec", "--help"}, Stdout: &help})
+	if err != nil {
+		return options, fmt.Errorf("cannot check asciinema: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return options, fmt.Errorf("cannot check asciinema: exit code %d", res.ExitCode)
+	}
+	if !strings.Contains(help.String(), "--output-format") {
+		return options, nil
+	}
+	options.formatArgs = " --output-format asciicast-v2"
+	options.fitRecorder = true
+	// startRecordingProcess needs it. It is part of Ubuntu, in util-linux.
+	res, err = d.Exec(ctx, id, driver.ExecRequest{Argv: []string{"setpriv", "--pdeathsig", "KILL", "true"}})
+	if err != nil {
+		return options, fmt.Errorf("cannot check setpriv: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return options, fmt.Errorf("recording with asciinema 3 requires setpriv --pdeathsig in the lab, from the util-linux package: exit code %d", res.ExitCode)
+	}
+	if !target.RequiresTmux || target.SessionName == "" {
+		return options, nil
+	}
+	size := labOutput{limit: 1 << 20}
+	res, err = d.Exec(ctx, id, driver.ExecRequest{
+		Argv:   []string{"tmux", "list-clients", "-t", target.SessionName, "-F", "#{client_flags} #{window_width} #{window_height} #{status}"},
+		Stdout: &size,
+	})
+	if err != nil || res.ExitCode != 0 {
+		return options, nil
+	}
+	if cols, rows, ok := watchedSessionSize(size.String()); ok {
+		options.cols, options.rows, options.resizeTarget = cols, rows, false
+	}
+	return options, nil
+}
+
+// watchedSessionSize reads one line per attached client, "<client flags> <columns>
+// <rows> <status line>", and returns the size of a terminal that shows the whole
+// session. A client with ignore-size has no say in that size and does not count: a
+// recorder is one, and its client can still be there when its session is gone.
+// Other lines are left out, since a login profile can print some. ok is false when
+// nobody watches or when the answer is not one that tmux can give.
+func watchedSessionSize(answer string) (cols, rows int, ok bool) {
+	const tmuxMaximum = 10000
+	for _, line := range strings.Split(answer, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 4 {
+			continue
+		}
+		flags := strings.Split(fields[0], ",")
+		if !slices.Contains(flags, "attached") || slices.Contains(flags, "ignore-size") {
+			continue
+		}
+		cols, colsErr := strconv.Atoi(fields[1])
+		rows, rowsErr := strconv.Atoi(fields[2])
+		statusRows := slices.Index([]string{"off", "on", "2", "3", "4", "5"}, fields[3])
+		if colsErr != nil || rowsErr != nil || statusRows < 0 || min(cols, rows) < 1 || max(cols, rows) > tmuxMaximum {
+			continue
+		}
+		return cols, rows + statusRows, true
+	}
+	return 0, 0, false
+}
+
+func startRecordingProcess(ctx context.Context, d driver.Driver, id string, target shellTarget, recorderSession, castPath string, options recorderOptions) error {
 	attachCommand := target.AttachCommand
 	if target.RequiresTmux && target.SessionName != "" {
 		attachCommand = "tmux attach-session -f read-only,ignore-size -t " + target.SessionName
 	}
 	attachCommand = "tmux set-option -t " + shellQuote(recorderSession) + " @taxiway-recorder-client \"$(tty)\" && exec " + attachCommand
 	resizeTargetCmd := ""
-	if target.RequiresTmux && target.SessionName != "" {
+	if options.resizeTarget && target.RequiresTmux && target.SessionName != "" {
 		resizeTargetCmd = fmt.Sprintf(
 			"tmux resize-window -t %s -x %d -y %d 2>/dev/null || true; ",
 			target.SessionName,
-			recordingDefaultCols,
-			recordingDefaultRows,
+			options.cols,
+			options.rows,
 		)
 	}
-	recordCmd := resizeTargetCmd + fmt.Sprintf("tmux new-session -d -x %d -y %d", recordingDefaultCols, recordingDefaultRows) +
+	paneCmd := "asciinema rec --overwrite" + options.formatArgs + " -c " + shellQuote(attachCommand) + " " + shellQuotePath(castPath)
+	if options.fitRecorder {
+		// tmux 3.4 gives a new session the size of an attached terminal, whatever -x
+		// and -y say. The recorder takes its own size first, and waits up to a second
+		// for tmux to apply it, so that the cast starts with it. Fixed in tmux 3.6:
+		// https://github.com/tmux/tmux/issues/4268. #9 tracks the removal of
+		// this resize and wait.
+		//
+		// When its tmux session is killed, asciinema 3 can miss the hangup and go on
+		// recording until the lab session ends. So this shell stays its parent, which
+		// the last command ensures, and the kernel ends asciinema with the shell.
+		paneCmd = fmt.Sprintf(
+			"tmux resize-window -t %[1]s -x %[2]d -y %[3]d 2>/dev/null || true; i=0; until test \"$(stty size)\" = \"%[3]d %[2]d\" || test $i -ge 20; do i=$((i+1)); sleep 0.05; done; setpriv --pdeathsig KILL ",
+			shellQuote(recorderSession), options.cols, options.rows,
+		) + paneCmd + "; exit $?"
+	}
+	recordCmd := resizeTargetCmd + fmt.Sprintf("tmux new-session -d -x %d -y %d", options.cols, options.rows) +
 		" -s " + shellQuote(recorderSession) +
 		" -c " + shellQuotePath(target.Workdir) +
-		" " + shellQuote("asciinema rec --overwrite -c "+shellQuote(attachCommand)+" "+shellQuotePath(castPath))
+		" " + shellQuote(paneCmd)
 	res, err := d.Exec(ctx, id, driver.ExecRequest{
 		Argv: []string{"/bin/sh", "-c", recordCmd},
 	})
