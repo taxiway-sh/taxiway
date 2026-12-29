@@ -226,6 +226,17 @@ cd /lab/work/gc && gc resume
 phase keeps it suspended: it does not wait for agents, prints the command that
 resumes the city and opens the `gascity` session.
 
+## Stop the Lab
+
+`taxiway down` runs the adapter's `stop.sh`, which stops the city and the
+supervisor, before it stops the lab, for up to 30 seconds. Agents at work get
+Gas City's normal stop: it interrupts them, then ends their sessions after a few
+seconds. Without it, Gas City takes agents that were cut off with their lab for
+failed ones, and after three such restarts in a few minutes it holds them asleep
+for about five minutes. If the city does not stop in time, Taxiway prints a
+warning and stops the lab anyway. See
+[`taxiway down`](../reference/commands.md#labs) for what `Ctrl-C` does.
+
 ## Reset
 
 `taxiway reset` runs the adapter's `stop.sh`, which stops the city, the
