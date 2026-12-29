@@ -1,10 +1,13 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/spf13/cobra"
 
+	"github.com/taxiway-sh/taxiway/internal/config"
 	"github.com/taxiway-sh/taxiway/internal/discover"
 )
 
@@ -20,6 +23,49 @@ func completeOrchestrators(state *RootState) func(*cobra.Command, []string, stri
 		}
 		return names, cobra.ShellCompDirectiveNoFileComp
 	}
+}
+
+// completeProfiles completes from orchestrators/<type>/profiles. The type is the
+// one given with --type, else the lab's saved one, else the default of --type.
+func completeProfiles(state *RootState) cobra.CompletionFunc {
+	return func(cmd *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		// `run` has no --type: the type stays empty without a saved lab.
+		orch, _ := cmd.Flags().GetString("type")
+		if !cmd.Flags().Changed("type") && len(args) > 0 {
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			if saved, ok, err := config.ReadLabRef(stateDir, idName(args[0])); err == nil && ok && saved.Orch != "" {
+				orch = saved.Orch
+			}
+		}
+		if orch == "" {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		dir := profilesDir(state.RepoDir, orch)
+		entries, err := os.ReadDir(dir)
+		if os.IsNotExist(err) {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveError
+		}
+		var names []string
+		for _, entry := range entries {
+			name := entry.Name()
+			if config.ValidateOrchName(name) != nil {
+				continue // --profile refuses it
+			}
+			// A link to a folder is a profile too.
+			if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.IsDir() {
+				names = append(names, name)
+			}
+		}
+		return names, cobra.ShellCompDirectiveNoFileComp
+	}
+}
+
+// completeValues completes a flag from a closed list.
+func completeValues(cmd *cobra.Command, flag string, values ...string) {
+	_ = cmd.RegisterFlagCompletionFunc(flag, cobra.FixedCompletions(values, cobra.ShellCompDirectiveNoFileComp))
 }
 
 // completionHelp explains how to install the script of each supported shell. The
