@@ -11,7 +11,6 @@ package event
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -20,10 +19,9 @@ import (
 type Type string
 
 const (
-	TypePhase  Type = "phase"
-	TypeMetric Type = "metric"
-	TypeLog    Type = "log"
-	TypeExit   Type = "exit"
+	TypePhase Type = "phase"
+	TypeLog   Type = "log"
+	TypeExit  Type = "exit"
 )
 
 const prefix = "LAB_AGENT_EVENT"
@@ -85,32 +83,4 @@ func Parse(line string) (Event, bool) {
 	}
 
 	return ev, true
-}
-
-// Format returns a human-readable single-line representation of the event.
-func (e Event) Format() string {
-	switch e.Type {
-	case TypePhase:
-		name, _ := e.Fields["name"].(string)
-		status, _ := e.Fields["status"].(string)
-		if name != "" && status != "" {
-			return fmt.Sprintf("[phase] %s → %s", name, status)
-		}
-		// infra/trace/events.sh emits the compact "phase" field.
-		phase, _ := e.Fields["phase"].(string)
-		if phase != "" {
-			return fmt.Sprintf("[phase] %s", phase)
-		}
-	case TypeMetric:
-		name, _ := e.Fields["name"].(string)
-		value, _ := e.Fields["value"]
-		return fmt.Sprintf("[metric] %s = %v", name, value)
-	case TypeLog:
-		msg, _ := e.Fields["msg"].(string)
-		return fmt.Sprintf("[log] %s", msg)
-	case TypeExit:
-		code, _ := e.Fields["code"]
-		return fmt.Sprintf("[exit] code=%v", code)
-	}
-	return fmt.Sprintf("[%s] %s", e.Type, string(e.Raw))
 }
