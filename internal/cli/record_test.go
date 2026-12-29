@@ -245,7 +245,7 @@ func TestRecordStartSavesNothingWhenARecorderCouldOutliveItsSession(t *testing.T
 		switch strings.Join(req.Argv, " ") {
 		case "asciinema rec --help":
 			return driver.MockExecResponse{Stdout: "  -f, --output-format <FORMAT>"}
-		case "setpriv --pdeathsig KILL true":
+		case "/bin/sh -c setpriv --pdeathsig KILL true; exit $?": // The shell has to stay its parent.
 			return driver.MockExecResponse{ExitCode: 127}
 		}
 		return driver.MockExecResponse{}

@@ -1564,8 +1564,10 @@ func inspectRecorder(ctx context.Context, d driver.Driver, id string, target she
 	}
 	options.formatArgs = " --output-format asciicast-v2"
 	options.fitRecorder = true
-	// startRecordingProcess needs it. It is part of Ubuntu, in util-linux.
-	res, err = d.Exec(ctx, id, driver.ExecRequest{Argv: []string{"setpriv", "--pdeathsig", "KILL", "true"}})
+	// startRecordingProcess needs it. It is part of Ubuntu, in util-linux. As there, a
+	// shell stays its parent, which the last command ensures: the process that starts a
+	// command in a Docker lab ends at once, and the kernel could then kill this check.
+	res, err = d.Exec(ctx, id, driver.ExecRequest{Argv: []string{"/bin/sh", "-c", "setpriv --pdeathsig KILL true; exit $?"}})
 	if err != nil {
 		return options, fmt.Errorf("cannot check setpriv: %w", err)
 	}
