@@ -57,8 +57,9 @@ At startup, the adapter obtains the installed CLI's bundled model catalog with
 the native model capabilities and removes catalog upgrade suggestions so an
 interactive migration prompt cannot replace the model selected through
 Taxiway. Changing the model remains an explicit `--set model=...` operation.
-This requires the native catalog command and configuration supported by Codex
-`0.160.0`; an unsupported CLI fails startup instead of creating guessed metadata.
+This requires Codex `0.122.0` or later, the first release with this command. The
+verify phase runs it too: with an earlier release, `taxiway up` stops there and
+names this minimum.
 
 ### Agent Version
 
@@ -68,7 +69,7 @@ independent of `model`, which selects the LLM.
 | Value | Behavior |
 |---|---|
 | omitted or `latest` | Install the latest release in a fresh lab; keep whatever release is already installed afterwards. Not an immutable pin. |
-| exact release, e.g. `0.160.0` | Install exactly this release of `@openai/codex`, upgrading or downgrading an existing installation. Codex runs with `check_for_update_on_startup = false` so it does not offer to replace itself. |
+| exact release, e.g. `0.160.0` | Install exactly this release of `@openai/codex`, `0.122.0` or later, upgrading or downgrading an existing installation. Codex runs with `check_for_update_on_startup = false` so it does not offer to replace itself. |
 
 ```bash
 taxiway up mylab --type codex --set codex-version=0.160.0
@@ -92,10 +93,10 @@ The adapter uses the `codex` agent, which installs the npm package
 `@openai/codex`. The install phase also ensures the `bubblewrap` Linux sandboxing
 utility is available, which Codex uses for process isolation.
 
-The verify phase checks `codex --version`, `codex --help`, and whether the lab's
-LiteLLM gateway key is configured. A missing key prints guidance; this phase
-does not validate host OAuth, gateway readiness or provider access. Those need
-a successful request through the gateway.
+The verify phase checks `codex --version`, `codex --help`, that Codex lists its
+bundled models, and whether the lab's LiteLLM gateway key is configured. A
+missing key prints guidance; this phase does not validate host OAuth, gateway
+readiness or provider access. Those need a successful request through the gateway.
 
 ## Inspect the Adapter
 

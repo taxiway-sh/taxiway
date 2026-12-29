@@ -27,6 +27,8 @@ if taxiway_is_plan; then
   log "Verifying codex version and help"
   taxiway_plan_detail "codex --version"
   taxiway_plan_detail "codex --help"
+  log "Verifying that codex lists its bundled models"
+  taxiway_plan_detail "codex debug models --bundled"
   log "Checking Codex authentication configuration"
   taxiway_plan_detail "Taxiway LiteLLM gateway key"
   exit 0
@@ -51,6 +53,17 @@ rm -f "$version_out"
 log "codex --help"
 "$CODEX" --help >/dev/null 2>&1 || fail "codex --help failed"
 pass "help OK"
+
+# The start phase configures Codex from this list and cannot do without it.
+log "codex debug models --bundled"
+models_err="$(mktemp -t codex-models.XXXXXX)"
+if ! "$CODEX" debug models --bundled >/dev/null 2>"$models_err"; then
+  cat "$models_err" >&2
+  rm -f "$models_err"
+  fail "codex cannot list its bundled models; Taxiway needs Codex 0.122.0 or later - run: taxiway install ${TAXIWAY_LAB:-<lab>} --set codex-version=<version>"
+fi
+rm -f "$models_err"
+pass "bundled models OK"
 
 log "Auth status check"
 if [ -n "${TAXIWAY_LITELLM_API_KEY:-}" ]; then
