@@ -207,6 +207,7 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 	})
 
 	if orch != "codex" {
+		// Claude asks its first-run questions at the start that follows; they are answered here.
 		runE2EStep(t, "fixture:complete-native-onboarding", func(t *testing.T) {
 			configureE2ECompletedClaudeOnboarding(t, state, id, orch)
 		})
@@ -400,6 +401,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 	})
 
+	// Docker's own pause, which no Taxiway command does: Taxiway must report it as it is.
 	runE2EStep(t, "docker:pause[owned-lab-inspection-fixture]", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -518,6 +520,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			require.Equal(t, gatewayApplied, e2eGatewayGeneration(t, state, ref))
 		})
 	})
+	// The next commands use the catalog of the scenario. The gateway still serves the added model.
 	runE2EStep(t, "fixture:restore-catalog", func(t *testing.T) { restoreCatalog(t) })
 
 	// Exercise late observability startup with the real gateway created above.
@@ -586,6 +589,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			require.True(t, labMarker, "the lab's own Git must have run the hook")
 		})
 	})
+	// Stands for an agent that pushes its work: the lab's own Git pushes a branch.
 	runE2EStep(t, "fixture:push-a-branch-to-the-mirror", func(t *testing.T) {
 		pushE2EMirrorBranch(t, state, id, "taxiway-e2e-result")
 		runE2EAssert(t, "assert:host-can-fetch-what-the-lab-pushed", func(t *testing.T) {
@@ -602,6 +606,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	})
 
 	if orch != "codex" {
+		// Claude asks its first-run questions at the start that follows; they are answered here.
 		runE2EStep(t, "fixture:complete-native-onboarding", func(t *testing.T) {
 			configureE2ECompletedClaudeOnboarding(t, state, id, orch)
 		})
@@ -664,6 +669,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 		runE2EStep(t, "fixture:restore-catalog@after-start", func(t *testing.T) { restoreCatalog(t) })
 
+		// A gateway serves a deprecated model only when the lab selects it, so --set must add it.
 		runE2EStep(t, "fixture:add-deprecated-model-to-catalog", func(fixtureT *testing.T) {
 			addedModel, restoreCatalog = addE2ECatalogModel(fixtureT, state, orch, "deprecated")
 			restore := restoreCatalog
@@ -744,6 +750,8 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 	}
 
+	// A dry run must change no file, and a live agent writes its own at any time. Each
+	// preview below runs with the agent frozen; it goes on right after.
 	var downFrozen bool
 	var downResume func(*testing.T)
 	if expectations.readinessActions == nil {
@@ -774,6 +782,8 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2EStep(t, "fixture:resume-owned-agent-after-down-preview", func(t *testing.T) { downResume(t) })
 	}
 
+	// Prepares down's hardest case: the proxy still has the route of another lab whose
+	// network is gone, and has lost the observability network, which down must reconnect.
 	scenarioT := t
 	var restoreRemovedPeerRoute func()
 	runE2EStep(t, "fixture:remove-owned-peer-network-before-down", func(t *testing.T) {
@@ -820,6 +830,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			require.True(t, waitForLangfuseViaProxy(state.proxyRuntime(), 30*time.Second), "proxy must still serve the unaffected observability route")
 		})
 	})
+	// Removes the route that the fixture added, so that the next commands do not meet it.
 	runE2EStep(t, "fixture:restore-owned-peer-route", func(t *testing.T) { restoreRemovedPeerRoute() })
 
 	runE2EStep(t, e2eCommandStepAt("after-down", "up", "--type="+orch, "--skip-auth-check", "--dry-run"), func(t *testing.T) {
@@ -1058,7 +1069,7 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 		})
 	})
 
-	// Once per orchestrator is enough: `up` refuses the model before it uses the lab.
+	// Once per orchestrator is enough: `up` refuses the model before it creates or starts anything.
 	runE2EInvalidModelSelections(t, root, tb, state, id, lab, orch)
 
 	runE2EStep(t, fmt.Sprintf("taxiway:up[--type=%s,--repo=<fixture>,--skip-auth-check]", orch), func(t *testing.T) {
@@ -1126,7 +1137,9 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 		})
 	}
 	if orch != "codex" {
-		runE2EStep(t, "fixture:pause-before-native-onboarding", func(t *testing.T) {
+		// Up started the agents in their first-run dialog. Stop them, so that they read the
+		// completed onboarding when `taxiway start` starts them again.
+		runE2EStep(t, "fixture:stop-agents-before-native-onboarding", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			script := "tmux kill-session -t claude-code"
@@ -2041,6 +2054,9 @@ func assertE2EAgentVersions(t *testing.T, state *RootState, id, orch string) {
 	}
 }
 
+// Writes the state that a person leaves after answering Claude's first-run questions,
+// so that no test types into them. It proves nothing about Taxiway: the scenarios check
+// the start and the responses that follow.
 // Only these public flags came from a manually completed native first run.
 // No account, OAuth, gateway, preferences or workspace trust is copied.
 func configureE2ECompletedClaudeOnboarding(t *testing.T, state *RootState, id, orch string) {
@@ -3472,6 +3488,7 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 			require.FileExists(t, first.CastPathHost)
 		})
 	})
+	// The lab can write the index. Point it outside the recordings, as a lab must not be able to.
 	runE2EStep(t, "fixture:poison-recording-index[outside,symlink]", func(t *testing.T) {
 		store := recording.NewStore(config.StateDir(state.Flags.StateDir, state.RepoDir), lab)
 		indexPath := filepath.Join(store.Dir(), "recordings.json")
@@ -3523,6 +3540,7 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 			require.Contains(t, prompt, string(captured))
 		})
 	})
+	// Another lab's index is unreadable: the global list must still show this lab's recordings.
 	runE2EStep(t, "fixture:corrupt-index-and-record-list[global]", func(t *testing.T) {
 		bad := recording.NewStore(config.StateDir(state.Flags.StateDir, state.RepoDir), "e2e-corrupt-index")
 		require.NoError(t, bad.Save(recording.Index{}))
