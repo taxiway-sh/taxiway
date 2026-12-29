@@ -47,8 +47,8 @@ type e2eOrchestratorExpectations struct {
 	workspaceTrustedBeforeStart bool
 	assertSessions              func(*testing.T, *RootState, string)
 	checkHandoff                func(*testing.T, *RootState, string)
-	// readinessActions replaces the single-session readiness probe for
-	// orchestrators that run several native agent sessions.
+	// readinessActions replaces the single-session readiness probe and the
+	// interactive shell step for orchestrators that run several native agent sessions.
 	readinessActions func(*testing.T, *RootState, string, string)
 	// upSettings are explicit, non-default selections proven by the up scenario.
 	upSettings []string
@@ -736,8 +736,9 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 	}
 
-	// A dry run must change no file, and a live agent writes its own at any time. Each
-	// preview below runs with the agent frozen; it goes on right after.
+	// A dry run must change no file, and a live agent writes its own at any time. For
+	// Codex and Claude Code, each preview of a running lab below runs with the agent
+	// frozen; it goes on right after.
 	var downFrozen bool
 	var downResume func(*testing.T)
 	if expectations.readinessActions == nil {
@@ -1071,7 +1072,10 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 				exists, err := state.Driver.Exists(context.Background(), id)
 				require.NoError(t, err)
 				require.False(t, exists, "a missing login must not create a lab")
+				// The first folder holds the lab's Git copy and recordings; the second, ref.json,
+				// created_at and the phase markers.
 				require.NoDirExists(t, filepath.Join(stateDir, lab), "a missing login must not write lab state")
+				require.NoDirExists(t, filepath.Join(stateDir, config.LabDirOf(id)), "a missing login must not write lab state")
 			})
 		})
 	}
@@ -1747,7 +1751,11 @@ func runE2EInvalidModelSelections(t *testing.T, root *cobra.Command, tb *dockerT
 				exists, err := state.Driver.Exists(context.Background(), id)
 				require.NoError(t, err)
 				require.False(t, exists, "invalid selection must not create a lab")
-				require.NoDirExists(t, filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), lab), "invalid selection must not write lab state")
+				// The first folder holds the lab's Git copy and recordings; the second, ref.json,
+				// created_at and the phase markers.
+				stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+				require.NoDirExists(t, filepath.Join(stateDir, lab), "invalid selection must not write lab state")
+				require.NoDirExists(t, filepath.Join(stateDir, config.LabDirOf(id)), "invalid selection must not write lab state")
 			})
 		})
 	}
@@ -2277,7 +2285,8 @@ func assertE2EShellCheck(t *testing.T, root *cobra.Command, tb *dockerTestBuf, l
 
 // runE2EInteractiveShell uses the agent as a person does: taxiway shell in a terminal,
 // a prompt typed key by key, the answer read on that terminal, then a detach. The
-// terminal gives the proof; the lab is only asked when the agent can take the next key.
+// terminal shows the response. The lab's tmux says when the agent can take the next key,
+// when its turn has ended, and whether a terminal is attached.
 func runE2EInteractiveShell(t *testing.T, state *RootState, id, lab, orch string) {
 	t.Helper()
 	nonce := fmt.Sprintf("taxiway-readiness-%x", time.Now().UnixNano())
@@ -2337,19 +2346,19 @@ func runE2EInteractiveShell(t *testing.T, state *RootState, id, lab, orch string
 		time.Sleep(300 * time.Millisecond)
 		terminal.press(t, "\r")
 
-		runE2EAssert(t, "assert:response-shown-on-the-terminal", func(t *testing.T) {
-			redrawn := time.Now()
-			terminal.waitFor(t, 80*time.Second, "the terminal does not show the controlled response", func() bool {
-				if strings.Contains(terminal.text(), digest) {
-					return true
-				}
-				if time.Since(redrawn) > 2*time.Second {
-					// An agent may write only the cells that change. This tmux key draws
-					// the whole screen again, so that the response comes in one piece.
-					terminal.press(t, e2eTmuxPrefix+"r")
-					redrawn = time.Now()
-				}
-				return false
+		shown := func() bool { return strings.Contains(terminal.text(), digest) }
+		// An agent may write only the cells that change. This tmux key draws the whole
+		// screen again, so that the response comes in one piece.
+		for redraws := 0; redraws < 40 && !shown(); redraws++ {
+			terminal.press(t, e2eTmuxPrefix+"r")
+			time.Sleep(2 * time.Second)
+		}
+		runE2EAssert(t, "assert:completed-response-shown-on-the-terminal", func(t *testing.T) {
+			require.True(t, shown(), "the terminal does not show the controlled response\n%s", terminal.tail())
+			// The text can come before the end of the turn.
+			terminal.waitFor(t, 30*time.Second, "the agent shows the response but does not end its turn", func() bool {
+				_, ready := inputBox()
+				return ready
 			})
 		})
 
