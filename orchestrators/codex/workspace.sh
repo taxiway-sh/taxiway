@@ -6,7 +6,7 @@
 set -euo pipefail
 
 # shellcheck source=../../infra/trace/events.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || true
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 
@@ -40,8 +40,8 @@ fi
 
 # shellcheck source=../../infra/workspace/clone.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/workspace/clone.sh"
-lab_emit_event phase start
+lab_emit_phase start
 
 workspace_clone
 
-lab_emit_event phase done
+lab_emit_phase done

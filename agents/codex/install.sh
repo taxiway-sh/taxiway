@@ -7,7 +7,7 @@
 
 set -euo pipefail
 
-source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || true
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 # shellcheck source=../../infra/agents/npm-agent.sh
@@ -39,7 +39,7 @@ if taxiway_is_plan; then
   exit 0
 fi
 
-lab_emit_event phase start
+lab_emit_phase start
 
 command -v npm >/dev/null 2>&1 || { echo "npm missing - run taxiway bootstrap first" >&2; exit 1; }
 
@@ -53,4 +53,4 @@ fi
 npm_agent_install codex codex-version @openai/codex \
   "${TAXIWAY_SET_CODEX_VERSION:-latest}" codex_version
 
-lab_emit_event phase done
+lab_emit_phase done
