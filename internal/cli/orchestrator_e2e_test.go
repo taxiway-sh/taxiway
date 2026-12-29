@@ -1720,6 +1720,7 @@ func runE2EInvalidModelSelections(t *testing.T, root *cobra.Command, tb *dockerT
 				require.ErrorContains(t, err, tc.model)
 				if strings.Contains(tc.model, "retired") {
 					require.ErrorContains(t, err, "select ")
+					require.ErrorContains(t, err, "--set model=")
 				}
 			})
 			runE2EAssert(t, "assert:lab-and-state-absent", func(t *testing.T) {

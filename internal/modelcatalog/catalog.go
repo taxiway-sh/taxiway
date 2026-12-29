@@ -2,6 +2,7 @@
 package modelcatalog
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -79,14 +80,17 @@ func (model Model) StatusAt(now time.Time) string {
 	return model.Status
 }
 
+// ErrRetired is in every error about a model that is retired.
+var ErrRetired = errors.New("retired")
+
 func (model Model) SelectionError(now time.Time) error {
 	if model.StatusAt(now) != "retired" {
 		return nil
 	}
 	if model.Replacement != "" {
-		return fmt.Errorf("model %q is retired; select %q instead", model.Name, model.Replacement)
+		return fmt.Errorf("model %q is %w; select %q instead", model.Name, ErrRetired, model.Replacement)
 	}
-	return fmt.Errorf("model %q is retired", model.Name)
+	return fmt.Errorf("model %q is %w", model.Name, ErrRetired)
 }
 
 // LifecycleNote describes a deprecated choice without changing its identity.

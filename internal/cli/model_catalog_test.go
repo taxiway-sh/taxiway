@@ -343,9 +343,97 @@ models:
 	require.NoError(t, err)
 	_, err = buildBaseEnv(state.RepoDir, config.LabRef{Orch: "codex"})
 	require.NoError(t, err)
-	_, err = buildBaseEnv(state.RepoDir, config.LabRef{Orch: "claude-code"})
+	err = retiredModelError(state.RepoDir, config.LabRef{Orch: "claude-code"})
 	require.ErrorContains(t, err, "new-sonnet")
+	require.ErrorContains(t, err, "upgrade Taxiway")
 }
+
+func TestRetiredModelStopsOnlyTheCommandsThatUseIt(t *testing.T) {
+	const remedy = "taxiway up gastown --type gastown --set model=new"
+	for _, tc := range []struct {
+		args            []string
+		refused, warned bool
+	}{
+		{args: []string{"bootstrap", "gastown"}},
+		{args: []string{"install", "gastown"}},
+		{args: []string{"verify", "gastown"}},
+		{args: []string{"auth", "gastown"}},
+		{args: []string{"doctor", "gastown"}, warned: true},
+		{args: []string{"prepare", "gastown", "--type", "gastown"}, warned: true},
+		{args: []string{"up", "gastown", "--type", "gastown"}, refused: true},
+		{args: []string{"gateway", "gastown", "--dry-run"}, refused: true},
+		{args: []string{"start", "gastown"}, refused: true},
+		{args: []string{"start", "gastown", "--dry-run"}, refused: true},
+	} {
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+			root.AddCommand(newPrepareCmd(state))
+			createAliasLab(t, state, "gastown")
+			setClaudeModels(t, state, `models:
+  - {name: old, provider: anthropic, upstream: old, status: retired, replacement: new}
+  - {name: new, provider: anthropic, upstream: new}
+`)
+			require.NoError(t, state.Driver.WriteLabRef(context.Background(), idName("gastown"), config.LabRef{
+				Lab: "gastown", Orch: "gastown", Driver: "mock", Settings: map[string]string{"model": "old"},
+			}))
+
+			out, errOut, err := execAlias(t, root, stdout, stderr, tc.args...)
+
+			if tc.refused {
+				require.ErrorContains(t, err, `model "old" is retired`)
+				require.ErrorContains(t, err, remedy)
+				require.Empty(t, mock.ExecLog, "nothing must run before the refusal")
+				return
+			}
+			require.NoError(t, err)
+			if tc.warned {
+				require.Contains(t, out+errOut, "WARN this lab cannot start with its models")
+				require.Contains(t, out+errOut, remedy)
+			}
+		})
+	}
+}
+
+func TestUpRefusesAnExpiredAliasBeforeItCreatesTheLab(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	setClaudeModels(t, state, `defaults: {anthropic: {sonnet: old}}
+models:
+  - {name: old, provider: anthropic, upstream: old, status: deprecated, retirement_date: '2000-01-01', replacement: new}
+  - {name: new, provider: anthropic, upstream: new}
+`)
+
+	_, _, err := execAlias(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+
+	require.ErrorContains(t, err, "default anthropic.sonnet")
+	exists, err := state.Driver.Exists(context.Background(), idName("gastown"))
+	require.NoError(t, err)
+	require.False(t, exists)
+}
+
+func TestRetiredModelThatNobodyCanChangeAsksForAnUpgrade(t *testing.T) {
+	state, ref, _, _ := gatewaySelectionTestState(t, "models: [{name: old, provider: anthropic, upstream: old, status: retired}]", "anthropic", "")
+	manifest := filepath.Join(state.RepoDir, "agents/fixture-agent/manifest.yaml")
+	require.NoError(t, os.WriteFile(manifest, []byte("name: fixture-agent\nmodel: old\nlitellm:\n  providers: [anthropic]\n"), 0o644))
+
+	_, err := labLiteLLMModelNames(state, ref)
+
+	require.ErrorContains(t, err, "upgrade Taxiway")
+	require.NotContains(t, err.Error(), "--set model=")
+}
+
+// setClaudeModels gives the gastown fixture one Claude Code agent and this catalog.
+func setClaudeModels(t *testing.T, state *RootState, catalog string) {
+	t.Helper()
+	setManifest(t, state, "gastown", "name: gastown\nagents: [claude-code]\nsettings: [{name: model, default: new}]\n")
+	writeAgentManifest(t, state, "claude-code", "name: claude-code\nlitellm:\n  providers: [anthropic]\n")
+	for _, script := range []string{"install.sh", "verify.sh", "auth.sh", "doctor.sh"} {
+		addAgentScript(t, state, "claude-code", script)
+	}
+	path := liteLLMModelsAssetPath(state)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+	require.NoError(t, os.WriteFile(path, []byte(catalog), 0o644))
+}
+
 func TestAnthropicAPIKeyRouteIncludesProtocolShim(t *testing.T) {
 	state := modelCatalogState(t, "models: [{name: api-model, provider: anthropic, upstream: api-model, api_key: os.environ/ANTHROPIC_API_KEY}]")
 	data, err := renderLiteLLMConfig(state, false, false, nil)
@@ -395,8 +483,8 @@ models:
 }
 func TestShippedManifestModelsAreSelectableToday(t *testing.T) {
 	repo := filepath.Join("..", "..")
-	for _, orch := range []string{"codex", "claude-code", "gastown"} {
-		_, err := buildBaseEnv(repo, config.LabRef{Orch: orch})
+	for _, orch := range []string{"codex", "claude-code", "gastown", "gascity"} {
+		_, err := labModelEnv(repo, config.LabRef{Orch: orch})
 		require.NoError(t, err, "shipped %s defaults need explicit migration", orch)
 	}
 }
