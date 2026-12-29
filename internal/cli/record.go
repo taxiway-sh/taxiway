@@ -49,8 +49,13 @@ var recordPromptTemplates embed.FS
 
 func newRecordCmd(state *RootState) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "record",
-		Short: "Manage lab recordings",
+		Use:         "record",
+		Short:       "Manage lab recordings",
+		Args:        cobra.NoArgs,
+		Annotations: map[string]string{"skipDriver": "true"},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
 	}
 	cmd.AddCommand(
 		newRecordStartCmd(state),
@@ -70,10 +75,7 @@ func newRecordStartCmd(state *RootState) *cobra.Command {
 		Short:             "Start recording a lab shell",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -92,10 +94,7 @@ func newRecordStopCmd(state *RootState) *cobra.Command {
 		Long:              "Stop a running lab recording.\n\nWhen --name is omitted, Taxiway stops the latest active recording.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -113,10 +112,8 @@ func newRecordListCmd(state *RootState) *cobra.Command {
 		Short:             "List lab recordings",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) > 0 && args[0] == "help" {
-				return cmd.Help()
-			}
+		Annotations:       map[string]string{"skipDriver": "true"},
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return validateLabArg(args[0])
 			}
@@ -141,10 +138,7 @@ func newRecordRmCmd(state *RootState) *cobra.Command {
 		Long:              "Remove a lab recording.\n\nRemoval is explicit: pass --name for a unique name or --id for a specific recording. Use --force to stop an active recording before removing it.\n\nWhen the cast file cannot be deleted, the command fails and the recording stays listed.",
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			if err := validateLabArg(args[0]); err != nil {
 				return err
 			}
@@ -185,10 +179,7 @@ func newRecordPlayerCmd(state *RootState) *cobra.Command {
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		Annotations:       map[string]string{"skipDriver": "true"},
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -253,10 +244,7 @@ Supported runners:
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		Annotations:       map[string]string{"skipDriver": "true"},
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			if err := validateLabArg(args[0]); err != nil {
 				return err
 			}
@@ -455,8 +443,9 @@ func recordingStateNow(ctx context.Context, state *RootState, session recording.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	id := idName(session.Lab)
-	ref, err := loadLabRef(ctx, state, id)
-	if err != nil {
+	// `record list` selects no driver, so the reference is read from its file.
+	ref, ok, err := config.ReadLabRef(config.StateDir(state.Flags.StateDir, state.RepoDir), id)
+	if err != nil || !ok {
 		return saved
 	}
 	d, err := driverForRef(state, ref)
