@@ -100,24 +100,47 @@ case "$1 ${2:-}" in
     printf 'ANTHROPIC_AUTH_TOKEN=%s\n' "${ANTHROPIC_AUTH_TOKEN:+set}" >> "$GC_LOG"
     touch "$GC_RUNNING"
     ;;
+  "config show")
+    if [[ -n "${GC_CONFIG_FAILS:-}" ]]; then
+      echo "fake: no configuration" >&2
+      exit 1
+    fi
+    if [[ -n "${GC_CONFIG:-}" ]]; then
+      printf '%s\n' "$GC_CONFIG"
+      exit 0
+    fi
+    printf '[[named_session]]\ntemplate = "mayor"\nscope = "city"\nmode = "always"\n'
+    ;;
+  "bd show")
+    printf '[{"id":"%s","metadata":%s}]\n' "$3" "${GC_RECORD:-null}"
+    ;;
   "session list")
     if [[ "${3:-}" != --json ]]; then
       printf 'ID    TEMPLATE         STATE   REASON\n'
-      printf 'gc-1  gastown.mayor    asleep  %s\n' "${GC_MAYOR_REASON:-runtime-missing}"
-      printf 'gc-2  gastown.witness  asleep  %s\n' "${GC_WITNESS_REASON:-runtime-missing}"
-      printf 'gc-3  gastown.deacon   active  session,config\n'
+      printf 'gc-1  gastown.mayor    active  session,config\n'
       exit 0
+    fi
+    if [[ -n "${GC_LATER_SESSIONS:-}" ]]; then # the second look and later ones
+      if [[ -e "$GC_LOOKED" ]]; then
+        printf '%s\n' "$GC_LATER_SESSIONS"
+        exit 0
+      fi
+      touch "$GC_LOOKED"
     fi
     if [[ -n "${GC_SESSIONS:-}" ]]; then
       printf '%s\n' "$GC_SESSIONS"
       exit 0
     fi
-    printf '{"ok":true,"sessions":[{"state":"%s","session_name":"gastown__mayor"}]}\n' "${GC_SESSION_STATE:-active}"
+    printf '{"ok":true,"sessions":[{"id":"gc-1","state":"%s","template":"gastown.mayor"}]}\n' "${GC_SESSION_STATE:-active}"
     ;;
   "status --json")
     if [[ -n "${GC_STATUS_FAILS_ONCE:-}" && ! -e "$GC_STATUS_FAILS_ONCE" ]]; then
       touch "$GC_STATUS_FAILS_ONCE"
       exit 1
+    fi
+    if [[ -n "${GC_STATUS:-}" ]]; then
+      printf '%s\n' "$GC_STATUS"
+      exit 0
     fi
     printf '{"ok":true,"suspended":%s}\n' "${GC_CITY_SUSPENDED:-false}"
     ;;
@@ -403,55 +426,134 @@ else
   _fail "returns non-zero after the bounded readiness timeout"
 fi
 _assert_contains "reports the readiness timeout" "$out" "timed out after 4s waiting for Gas City agent sessions"
-_assert_line "names the session it waited for" "$out" "Still being created: gastown__mayor (creating)"
+_assert_line "names the agent it waited for" "$out" "These permanent agents are not active: gastown.mayor (creating)"
 
-set +e
-out="$(run_start env GC_RIG_PATH="$rig" GC_SESSIONS='{"sessions":[{"state":"active","template":"gastown.mayor"},{"state":"start-pending","template":"gastown.deacon"},{"state":"asleep","template":"gastown.boot"}]}')"
-set -e
-_assert_line "names only the session that is not created yet" "$out" "Still being created: gastown.deacon (start-pending)"
-_assert_not_contains "says nothing of missing active sessions when one is" "$out" "No agent session is active"
+echo ""
+echo "=== gascity start waits for the permanent agents of the city's configuration ==="
+# The names, states and shapes are those of real gastown labs with Gas City 1.5.0.
+gastown_config='[[named_session]]
+template = "mayor"
+scope = "city"
+mode = "always"
+[[named_session]]
+template = "deacon"
+scope = "city"
+mode = "always"
+[[named_session]]
+template = "witness"
+scope = "rig"
+dir = "demo"
+mode = "always"
+[[named_session]]
+template = "refinery"
+scope = "rig"
+dir = "demo"
+mode = "on_demand"
+[[agent]]
+name = "dog"
+min_active_sessions = 0'
+sessions() { # sessions <template=state...>
+  local row list="" number=0
+  for row in "$@"; do
+    number=$((number + 1))
+    list+="${list:+,}{\"id\":\"gc-$number\",\"template\":\"${row%=*}\",\"state\":\"${row##*=}\"}"
+  done
+  printf '{"ok":true,"sessions":[%s]}' "$list"
+}
+wait_case() { # wait_case <name> <passes|fails> <env...>: sets out
+  local name="$1" expected="$2" status=0 limit=4 result=passes
+  shift 2
+  [[ "$expected" == passes ]] || limit=1
+  rm -f "$tmp/looked"
+  out="$(run_start env GC_RIG_PATH="$rig" GC_LOOKED="$tmp/looked" TAXIWAY_GASCITY_READY_TIMEOUT_SECONDS="$limit" "$@")" || status=$?
+  [[ "$status" == 0 ]] || result=fails
+  if [[ "$result" == "$expected" ]]; then
+    _pass "$name"
+  else
+    _fail "$name" "status $status" "$out"
+  fi
+}
+up3=(gastown.mayor=active gastown.deacon=active demo/gastown.witness=active)
 
-set +e
-out="$(run_start env GC_RIG_PATH="$rig" GC_SESSIONS='{"sessions":[{"state":"asleep","template":"gastown.mayor"}]}')"
-set -e
-_assert_line "names the sessions when none is active" "$out" "No agent session is active: gastown.mayor (asleep)"
+wait_case "a temporary agent still being created does not fail the start" passes \
+  GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions "${up3[@]}" gastown.dog=start-pending)"
+_assert_line "names the temporary agent" "$out" "Still being created, not waited for: gastown.dog (start-pending)"
+_assert_line "says that the agents are active" "$out" "Gas City agent sessions are active"
 
-set +e
-out="$(run_start env GC_RIG_PATH="$rig" GC_SESSIONS='not json')"
-set -e
-_assert_line "says when the sessions are unknown" "$out" "Gas City did not report its agent sessions at the last check"
+wait_case "an on-demand agent is not waited for" passes \
+  GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions "${up3[@]}" demo/gastown.refinery=asleep)"
 
-set +e
-out="$(run_start env GC_RIG_PATH="$rig" GC_SESSIONS='{"ok":false,"error":{"code":"store_open_failed"}}')"
-set -e
-_assert_line "does not take an error for an empty city" "$out" "Gas City did not report its agent sessions at the last check"
-_assert_not_contains "claims nothing about the sessions after an error" "$out" "No agent session is active"
+wait_case "a permanent agent that never starts fails the start" fails \
+  GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=asleep demo/gastown.witness=start-pending gastown.dog=active)"
+_assert_line "names each missing agent with its state" "$out" \
+  "These permanent agents are not active: gastown.deacon (asleep), demo/gastown.witness (start-pending)"
+
+wait_case "a permanent agent without a session fails the start" fails \
+  GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions gastown.mayor=active demo/gastown.witness=active)"
+_assert_line "names the agent that has no session" "$out" "These permanent agents are not active: deacon (no session)"
+
+wait_case "an agent of another rig does not count" fails \
+  GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=active other/gastown.witness=active)"
+_assert_line "names the agent with its rig" "$out" "These permanent agents are not active: demo/witness (no session)"
+
+wait_case "the start waits for permanent agents that are being created" passes \
+  GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions gastown.mayor=creating gastown.deacon=creating demo/gastown.witness=creating)" \
+  GC_LATER_SESSIONS="$(sessions "${up3[@]}")"
+
+wait_case "an agent that was active and starts again does not hold the start" passes \
+  GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions gastown.mayor=creating gastown.deacon=active demo/gastown.witness=creating)" \
+  GC_LATER_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=start-pending demo/gastown.witness=active)"
+
+pool_config='[[agent]]
+name = "worker"
+min_active_sessions = 2'
+wait_case "a user's own pool is waited for" fails GC_CONFIG="$pool_config" GC_SESSIONS="$(sessions worker=active worker=creating)"
+_assert_line "names the missing session of the pool" "$out" "These permanent agents are not active: worker (creating)"
+wait_case "a full pool lets the start pass" passes GC_CONFIG="$pool_config" GC_SESSIONS="$(sessions worker=active worker=active)"
+
+wait_case "a city without permanent agents starts" passes \
+  GC_CONFIG=$'[[agent]]\nname = "worker"' GC_SESSIONS='{"ok":true,"sessions":null}'
+_assert_line "says that there is none" "$out" "The city has no permanent agent to wait for"
+
+echo ""
+echo "=== gascity start does not wait for suspended agents ==="
+two_up="$(sessions gastown.mayor=active gastown.deacon=active demo/gastown.witness=asleep)"
+wait_case "a suspended rig does not fail the start" passes GC_CONFIG="$gastown_config" GC_SESSIONS="$two_up" \
+  GC_STATUS='{"suspended":false,"rigs":[{"name":"demo","suspended":true}],"agents":[]}'
+wait_case "a suspended agent does not fail the start" passes GC_CONFIG="$gastown_config" GC_SESSIONS="$two_up" \
+  GC_STATUS='{"suspended":false,"rigs":[],"agents":[{"qualified_name":"demo/gastown.witness","suspended":true}]}'
+wait_case "a suspended session does not fail the start" passes GC_CONFIG="$gastown_config" \
+  GC_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=active demo/gastown.witness=suspended)"
 
 echo ""
 echo "=== gascity start names the agents that Gas City holds asleep ==="
-set +e
-out="$(run_start env GC_RIG_PATH="$rig" GC_MAYOR_REASON=context-churn GC_WITNESS_REASON=rate_limit)"
-status=$?
-set -e
-if [[ "$status" == 0 ]]; then
-  _pass "held agents do not fail the start"
-else
-  _fail "held agents do not fail the start" "status $status" "$out"
-fi
-_assert_line "names the held agents" "$out" \
-  "WARN: Gas City holds these agents asleep for a time, then starts them again: gastown.mayor (context-churn), gastown.witness (rate_limit)"
+later="$(date -u -v+5M +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d '+5 minutes' +%Y-%m-%dT%H:%M:%SZ)"
+wait_case "a held agent does not fail the start while another one is active" passes \
+  GC_CONFIG="$gastown_config" GC_SESSIONS="$two_up" \
+  GC_RECORD="{\"sleep_reason\":\"context-churn\",\"quarantined_until\":\"$later\"}"
+_assert_line "names the held agent, the reason and the time" "$out" \
+  "WARN: Gas City holds these agents asleep for a time, then starts them again: demo/gastown.witness (context-churn, until $later)"
 
-set +e
-out="$(run_start env GC_RIG_PATH="$rig" GC_MAYOR_REASON=quarantine GC_SESSIONS='{"sessions":[{"state":"asleep","template":"gastown.mayor"}]}')"
-status=$?
-set -e
-if [[ "$status" != 0 ]]; then
-  _pass "a start whose only agent is held fails"
-else
-  _fail "a start whose only agent is held fails" "$out"
-fi
+wait_case "a start whose only permanent agent is held fails" fails \
+  GC_SESSIONS="$(sessions gastown.mayor=asleep gastown.dog=active)" \
+  GC_RECORD="{\"sleep_reason\":\"rate_limit\",\"quarantined_until\":\"$later\"}"
 _assert_line "names the held agent after a failure too" "$out" \
-  "WARN: Gas City holds these agents asleep for a time, then starts them again: gastown.mayor (quarantine)"
+  "WARN: Gas City holds these agents asleep for a time, then starts them again: gastown.mayor (rate_limit, until $later)"
+_assert_line "says that none is active" "$out" "ERROR: no permanent agent of the city is active"
+_assert_not_contains "does not wait for the end of the hold" "$out" "timed out"
+
+wait_case "a hold that has ended is not a hold" fails GC_SESSIONS="$(sessions gastown.mayor=asleep)" \
+  GC_RECORD='{"sleep_reason":"context-churn","quarantined_until":"2026-01-01T00:00:00Z"}'
+_assert_line "waits for that agent" "$out" "These permanent agents are not active: gastown.mayor (asleep)"
+
+echo ""
+echo "=== gascity start fails when Gas City does not answer ==="
+wait_case "an unreadable session list fails the start" fails GC_SESSIONS='not json'
+_assert_line "says when the sessions are unknown" "$out" "Gas City did not report its agent sessions at the last check"
+wait_case "an error is not taken for an empty city" fails GC_SESSIONS='{"ok":false,"error":{"code":"store_open_failed"}}'
+_assert_line "says so after an error too" "$out" "Gas City did not report its agent sessions at the last check"
+wait_case "an unreadable configuration fails the start" fails GC_CONFIG_FAILS=1
+_assert_line "says when the configuration is unknown" "$out" "Gas City did not report its configuration"
 
 echo ""
 echo "=== gascity start rejects values Gas City would expand ==="

@@ -77,13 +77,18 @@ then starts them again with Gas City's official method for the lab's
 environment type (`TAXIWAY_GUEST_KIND`), so the supervisor carries the current
 lab environment and fragment. Unless the city is
 [suspended](#pause-the-city), it then waits (bounded, 240 seconds by default)
-until the city reports active agent sessions and none is still being created.
-If that takes too long, it names the sessions it waited for and their state.
+until every permanent agent of the city is active: the named sessions with
+`mode = "always"` in its configuration, and the agents with
+`min_active_sessions`. If one does not start in time, the start fails and names
+it. The start does not wait for suspended agents, or for temporary ones such as
+Gas Town's dogs; it names those still being created.
+
 Gas City can hold an agent asleep: for about 5 minutes after early ends, or about
-30 minutes after a usage limit. The start names such agents, with the reason. It
-does not wait for them while another agent is active; the `minimal` template has
-one permanent agent only, so the start fails while that one is held. Run
-`taxiway up` again after that time.
+30 minutes after a usage limit. The start names such agents, with the time when
+the hold ends, and does not wait for them. It fails only when no permanent agent
+is active, for example while the single one of the `minimal` template is held.
+Run `taxiway up` again after that time.
+
 It then opens the `gascity` tmux session used by `taxiway shell` and
 `taxiway record`.
 
