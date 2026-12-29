@@ -90,15 +90,17 @@ dogs; it names the temporary ones still being created.
 | Held asleep by Gas City | Names it, with the time when the hold ends, and succeeds if another agent is active |
 
 Gas City holds an agent for about 5 minutes after early ends, or about 30 minutes
-after a usage limit. When no agent of the city is active, the start fails after
-240 seconds, unless the city has no permanent agent to wait for: run `taxiway up`
-again after the hold. There is one exception: when
-an agent was active and none was being created at some point of the wait, the
-start succeeds in the end. It names the agents that are missing, or says that Gas
-City no longer lists its sessions. The start then ends after 60 seconds if a
-permanent agent is active, or after 240 seconds if none is and one can still
-start. After the first 60 seconds, a line names the agents that the start still
-waits for.
+after a usage limit. An agent can also ask for a hold with `gc runtime heartbeat`:
+if it is asleep, Gas City starts it again only after that time.
+
+When no agent of the city is active, the start fails after 240 seconds, unless
+the city has no permanent agent to wait for: run `taxiway up` again after the
+hold. There is one exception: when an agent was active and none was being created
+at one of the looks of the start, the start succeeds in the end. It names the
+agents that are missing, or says that Gas City no longer lists its sessions. The
+start then ends after 60 seconds if a permanent agent is active, or after 240
+seconds if none is and one can still start. After the first 60 seconds, a line
+names the agents that the start still waits for.
 
 A city with no permanent agent to wait for starts at once. The start then says
 why: the city's configuration has none, or all are suspended.
