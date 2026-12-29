@@ -45,57 +45,32 @@ the lab needs network access to GitHub when the city is created.
 ### The Commit in Your Repository
 
 Gas City keeps the task store of a rig in the repository itself, under `.beads/`.
-`gc rig add` therefore changes the lab's clone, `/lab/work/<repo>`:
+`gc rig add` therefore leaves one local commit in the lab's clone, `/lab/work/<repo>`:
+`bd init: initialize beads issue tracking`. Uncommitted changes to `.gitignore` and to
+files under `.beads/` follow. This is expected.
 
-- one local commit on the checked-out branch, `bd init: initialize beads issue
-  tracking`, with files under `.beads/` and lines in `.gitignore`;
-- then uncommitted changes to `.gitignore` and to files under `.beads/`.
-
-`git status` thus shows a branch that is ahead of `origin`, with changes that you did
-not make. This is expected, and nothing is pushed: `origin` is the
-[lab's own copy](../reference/concepts.md#workspace-repositories) of your repository.
-
-What this means for the work of the agents depends on the agent:
-
-- **Polecats and refinery** (`gastown` template) do not start from this checkout, but
-  from the repository's default branch on `origin`, or from the target set on the task,
-  even when `--repo-ref` checks out another branch. The commit is therefore not in their
-  work, unless someone pushes it there. What they deliver goes to that branch on
-  `origin`, and this checkout does not follow: run `git fetch`, then look at
-  `origin/HEAD`, which is the default branch, or at `origin/<target>`.
-- **`<repo>/claude` agents** (both templates; the only workers for the repository in a
-  new `minimal` city) work in this checkout. Their default instructions are to commit
-  there, and do not include a push: their commits stay on top of Gas City's. Take them
-  out with `git cherry-pick`, as below.
-- **The `gastown` Mayor** may edit code in this checkout, and its instructions tell it to
-  commit and push. It can then push Gas City's commit too. Ask it to give code changes to
-  a polecat, or to use a worktree as below.
-
-Do not push from this checkout yourself: the commit would go to `origin`, and from there
-it can get into the work of the polecats. To add a change of your own, use another
-worktree that starts from `origin`:
+A push from this checkout stays in the
+[lab's own copy](../reference/concepts.md#workspace-repositories) of your repository,
+but takes Gas City's commit with it, whether you or an agent runs it. To push a change
+of your own without that commit, start another worktree from the branch that the lab
+works on, the one of `--repo-ref` or the default one:
 
 ```bash
 cd /lab/work/<repo>
 git fetch origin
-git worktree add --no-track -b my-change /lab/work/my-change origin/HEAD
+git worktree add --no-track -b my-change /lab/work/my-change '@{upstream}'
 cd /lab/work/my-change
 # edit and commit, then:
 git push origin my-change
 ```
 
-For commits that are already in the rig checkout, yours or an agent's, run
-`git cherry-pick <commit>` in the new worktree before you push. Leave out Gas City's
-commit, and first check with `git show --stat <commit>` that the others do not touch
-`.beads/` or `.gitignore`: `git commit -a` in the rig checkout also takes Gas City's
-changes.
+If `--repo-ref` is a tag, there is no such branch: give the tag instead of
+`'@{upstream}'`. Polecats see your change once `git push origin HEAD:<branch>` has put it
+in the branch that they start from: the repository's default branch, or the target set
+on their task.
 
-Polecats and the refinery see your change only once it is in the branch that they start
-from; `<repo>/claude` agents see what is in the rig checkout. To take a change out of
-the lab, see [Read what a lab pushed](../reference/concepts.md#read-what-a-lab-pushed).
-
-Do not remove Gas City's commit from the rig checkout with `git reset --hard`: that also
-deletes files under `.beads/` that Gas City uses.
+Do not remove the commit with `git reset --hard`: that also deletes files under
+`.beads/` that Gas City uses.
 
 ## Gateway Routing
 
