@@ -39,15 +39,12 @@ func newLabAuthCmd(state *RootState) *cobra.Command {
 		Short:             "Run agent authentication interactively",
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			if err := validateLabArg(args[0]); err != nil {
 				return err
 			}
 			for _, agent := range args[1:] {
-				if err := config.ValidateOrchName(agent); err != nil {
+				if err := config.ValidateAgentName(agent); err != nil {
 					return err
 				}
 			}

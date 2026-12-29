@@ -47,6 +47,17 @@ func ValidateOrchName(name string) error {
 	return nil
 }
 
+// ValidateAgentName returns an error if name is empty or contains invalid chars.
+func ValidateAgentName(name string) error {
+	if name == "" {
+		return fmt.Errorf("agent name is required")
+	}
+	if !orchNameRe.MatchString(name) {
+		return fmt.Errorf("invalid agent name %q — must match ^[a-zA-Z0-9_-]+$", name)
+	}
+	return nil
+}
+
 // ValidateLabName returns an error if name is empty, contains invalid chars,
 // or is a reserved word ("help", "version").
 func ValidateLabName(name string) error {
@@ -262,7 +273,8 @@ func StartScript(repoDir, orch string) (string, error) {
 }
 
 // StopScript returns the path to the optional orchestrators/<orch>/stop.sh,
-// which stops the orchestrator's services before a reset, and whether it exists.
+// which stops the orchestrator's services before a reset, and before `taxiway down`
+// when the manifest sets stop_before_down, and whether it exists.
 func StopScript(repoDir, orch string) (string, bool) {
 	p := filepath.Join(repoDir, "orchestrators", orch, "stop.sh")
 	if _, err := os.Stat(p); err != nil {
@@ -297,6 +309,9 @@ type OrchManifest struct {
 	Shell       *ShellManifest `yaml:"shell,omitempty"`
 	Settings    []OrchSetting  `yaml:"settings,omitempty"`
 	Ports       []OrchPort     `yaml:"ports,omitempty"`
+	// StopBeforeDown makes `taxiway down` run the adapter's stop.sh before it stops the
+	// lab, for an orchestrator that takes agents cut off with their lab for failed ones.
+	StopBeforeDown bool `yaml:"stop_before_down,omitempty"`
 }
 
 // OrchPort is a port of the guest that Taxiway forwards to the host. The start script
@@ -419,7 +434,7 @@ func LoadOrchManifest(repoDir, orch string) (*OrchManifest, error) {
 		}
 	}
 	for _, agent := range m.Agents {
-		if err := ValidateOrchName(agent); err != nil {
+		if err := ValidateAgentName(agent); err != nil {
 			return nil, fmt.Errorf(
 				"config: orchestrators/%s/manifest.yaml: invalid agent %q: %w",
 				orch, agent, err,
@@ -447,7 +462,7 @@ func LoadAgentManifest(repoDir, agent string) (*AgentManifest, error) {
 		return nil, fmt.Errorf("config: cannot parse %s: %w", path, err)
 	}
 	if m.Name != "" {
-		if err := ValidateOrchName(m.Name); err != nil {
+		if err := ValidateAgentName(m.Name); err != nil {
 			return nil, fmt.Errorf("config: agents/%s/manifest.yaml: invalid name %q: %w", agent, m.Name, err)
 		}
 	}

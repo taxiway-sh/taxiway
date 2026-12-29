@@ -22,6 +22,28 @@ func TestValidateOrchName(t *testing.T) {
 	}
 }
 
+func TestValidateAgentName(t *testing.T) {
+	require.NoError(t, ValidateAgentName("claude-code"))
+	require.EqualError(t, ValidateAgentName(""), "agent name is required")
+	require.EqualError(t, ValidateAgentName("bad!"), `invalid agent name "bad!" — must match ^[a-zA-Z0-9_-]+$`)
+}
+
+func TestManifestsNameTheInvalidAgent(t *testing.T) {
+	repoDir := t.TempDir()
+	for path, content := range map[string]string{
+		"orchestrators/demo/manifest.yaml": "name: demo\nagents: [\"bad!\"]\n",
+		"agents/demo/manifest.yaml":        "name: \"bad!\"\n",
+	} {
+		path = filepath.Join(repoDir, filepath.FromSlash(path))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+	_, err := LoadOrchManifest(repoDir, "demo")
+	require.ErrorContains(t, err, `invalid agent name "bad!"`)
+	_, err = LoadAgentManifest(repoDir, "demo")
+	require.ErrorContains(t, err, `invalid agent name "bad!"`)
+}
+
 func TestIDOf(t *testing.T) {
 	require.Equal(t, "taxiway-mon-lab", IDOf("mon-lab"))
 	require.Equal(t, "taxiway-gastown", IDOf("gastown"))
@@ -367,6 +389,29 @@ settings:
 `), 0o644))
 	_, err := LoadOrchManifest(dir, "myorch")
 	require.ErrorContains(t, err, `setting "version" has both default and default_note`)
+}
+
+// Gas City holds agents asleep after a few restarts of a lab that was stopped under them.
+func TestGascityStopsBeforeDown(t *testing.T) {
+	root := filepath.Join("..", "..")
+	manifest, err := LoadOrchManifest(root, "gascity")
+	require.NoError(t, err)
+	require.True(t, manifest.StopBeforeDown)
+}
+
+func TestShippedAdaptersThatStopBeforeDownHaveAStopScript(t *testing.T) {
+	root := filepath.Join("..", "..")
+	manifests, err := filepath.Glob(filepath.Join(root, "orchestrators", "*", "manifest.yaml"))
+	require.NoError(t, err)
+	require.NotEmpty(t, manifests)
+	for _, path := range manifests {
+		orch := filepath.Base(filepath.Dir(path))
+		manifest, err := LoadOrchManifest(root, orch)
+		require.NoError(t, err)
+		if _, hasStop := StopScript(root, orch); manifest.StopBeforeDown {
+			require.True(t, hasStop, orch)
+		}
+	}
 }
 
 // Every shipped setting says what happens when it is omitted.
