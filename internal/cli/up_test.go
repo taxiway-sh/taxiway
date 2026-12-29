@@ -2509,6 +2509,24 @@ func TestAnotherRepositoryIsRefused(t *testing.T) {
 	}
 }
 
+func TestUpAcceptsARepositoryWhenNoneIsSaved(t *testing.T) {
+	root, state, _, stdout, stderr := buildWorkspaceTestRoot(t)
+	id := idName("claude-code")
+	require.NoError(t, state.Driver.Create(testCtx(t), id, driver.CreateOptions{}))
+	require.NoError(t, state.Driver.WriteLabRef(testCtx(t), id, config.LabRef{
+		Lab: "claude-code", Orch: "claude-code", Driver: "mock", Workspace: &config.Workspace{},
+	}))
+
+	_, _, err := execUpRoot(t, root, stdout, stderr,
+		"up", "claude-code", "--repo", "https://github.com/org/repo1", "--prepare-only")
+
+	require.NoError(t, err)
+	saved, ok, err := state.Driver.ReadLabRef(testCtx(t), id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, &config.Workspace{Repo: "https://github.com/org/repo1"}, saved.Workspace)
+}
+
 func TestRefusedWorkspaceCommandSavesNothing(t *testing.T) {
 	first := &config.Workspace{Repo: "https://github.com/org/repo1"}
 	for _, tc := range []struct {
