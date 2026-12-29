@@ -51,15 +51,19 @@ Decided in [#177](https://github.com/taxiway-sh/taxiway/issues/177).
   jobs or runners; `e2e_support_test.go` is setup and cleanup only.
 - Adding an orchestrator adds its own three scenarios, its
   `test-e2e-<orchestrator>` Makefile targets (with `-up`, `-prepare-run` and
-  `-phase-by-phase`) and its `e2e.yml` matrix entry, like the existing
-  orchestrators. This follows the rule; it needs no exception.
+  `-phase-by-phase`) and its `release.yml` matrix entry, like the existing
+  orchestrators; `e2e.yml` finds it by its manifest. This follows the rule; it
+  needs no exception.
 - Run the scenarios of every orchestrator that consumes the change (an agent
   shared by several orchestrators covers each of them), and all three when the
   Up, PrepareRun and PhaseByPhase paths are all affected.
 - Merge criterion: the affected scenarios ran and passed on the proposed code;
   an external contributor's run on their own machine is evidence only and does
-  not meet it. Core CI does not run them; a skipped or blocked run is not validation:
-  report it and resolve it before claiming E2E validation.
+  not meet it. `e2e.yml` runs them on a ready PR from this repository
+  ([CI structure](../../../docs/contributing/testing.md#ci-structure)); check that the
+  orchestrators it selected are the affected ones, and dispatch it otherwise. A
+  skipped or blocked run is not validation: report it and resolve it before
+  claiming E2E validation.
 
 ## Live validation: Docker or Lima
 

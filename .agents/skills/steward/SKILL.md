@@ -29,11 +29,13 @@ closed, or when the user says stop.
 - Core CI (`ci.yml`) runs on every branch push and on PRs to `main`; read the
   result for the current head only. On failure, read the job log, reproduce
   locally, fix in a new commit and rerun the narrow check before pushing.
-- Lifecycle E2Es (`e2e.yml`) run nightly or on manual dispatch, not on PRs
-  ([CI structure](../../../docs/contributing/testing.md#ci-structure)). The PR's
-  Validation section states which affected scenarios
-  ([E2E scenario rule](../taxiway-testing/SKILL.md#e2e-scenarios)) were run, on which
-  head and where: local Docker, a cloud session, or a dispatched run.
+- Lifecycle E2Es (`e2e.yml`) run on a PR that is ready, from this repository,
+  for the orchestrators its files affect; also nightly and on manual dispatch
+  ([CI structure](../../../docs/contributing/testing.md#ci-structure)). Read which
+  jobs ran: a skipped one proves nothing. Mark a PR ready, or push to a ready one,
+  only when it is worth the run. The PR's Validation section states which
+  affected scenarios ([E2E scenario rule](../taxiway-testing/SKILL.md#e2e-scenarios))
+  were run, on which head and where: local Docker, a cloud session, the PR's run, or a dispatched run.
 - When an E2E run finishes, post its result on the PR (under the approvals
   matrix): head commit, scenarios, result, environment and any local
   workaround not committed (example:

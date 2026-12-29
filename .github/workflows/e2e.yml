@@ -6,17 +6,64 @@ on:
     # the hour, and results must be ready before the morning scheduled agents.
     - cron: "17 22 * * *"
   workflow_dispatch:
+  # Never pull_request_target: these jobs run the code of the pull request.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+# A push to a pull request cancels its previous run. The other runs are alone in
+# their group.
+concurrency:
+  group: e2e-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
+  select:
+    name: Select the scenarios
+    # Not on a fork, nor on a draft: a manual run covers a draft.
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      orchestrators: ${{ steps.select.outputs.orchestrators }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          # For a pull request, the checkout is its merge into the base branch,
+          # whose first parent is that base.
+          fetch-depth: 2
+
+      - name: Select the orchestrators that the change affects
+        id: select
+        shell: bash
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            orchestrators="$(git diff --name-only -z --no-renames HEAD^1 HEAD | bash scripts/select-e2e.sh)"
+          else
+            orchestrators="$(bash scripts/select-e2e.sh --all)"
+          fi
+          echo "orchestrators=$orchestrators" >> "$GITHUB_OUTPUT"
+          echo "E2E scenarios to run: $orchestrators" | tee -a "$GITHUB_STEP_SUMMARY"
+
   e2e:
+    needs: select
+    if: needs.select.outputs.orchestrators != '[]'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        orchestrator: [codex, claude-code, gastown, gascity]
+        orchestrator: ${{ fromJSON(needs.select.outputs.orchestrators) }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-go@v6
         with:
@@ -24,6 +71,7 @@ jobs:
           cache: true
 
       - name: Start Docker daemon
+        id: docker
         run: |
           dockerd &>/var/log/dockerd.log &
           timeout 30 sh -c 'until docker info >/dev/null 2>&1; do sleep 1; done'
@@ -31,8 +79,11 @@ jobs:
       - name: Run orchestrator up end-to-end test
         run: make test-e2e-${{ matrix.orchestrator }}-up
 
+      # A failed scenario does not hide the result of the next ones.
       - name: Run orchestrator prepare-run end-to-end test
+        if: ${{ !cancelled() && steps.docker.outcome == 'success' }}
         run: make test-e2e-${{ matrix.orchestrator }}-prepare-run
 
       - name: Run orchestrator phase-by-phase end-to-end test
+        if: ${{ !cancelled() && steps.docker.outcome == 'success' }}
         run: make test-e2e-${{ matrix.orchestrator }}-phase-by-phase

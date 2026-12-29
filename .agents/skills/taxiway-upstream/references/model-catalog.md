@@ -71,7 +71,8 @@ Public documents can lag a rollout, so skipped candidates need a manual look.
    run summary lists. A failed check is a finding: read the step's log and find
    its root cause before proposing a fix.
 5. The tool never marks the PR ready or merges it; neither does the reviewer
-   without the maintainer's approval.
+   without the maintainer's approval. Marking it ready starts the E2E scenarios
+   of every orchestrator, since the PR changes `infra/`.
 
 ## Output
 

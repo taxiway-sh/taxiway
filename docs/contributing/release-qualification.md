@@ -119,7 +119,9 @@ authentication with [the live guide's procedure](live-tests.md#when-authenticati
 and continue independent checks while authentication is pending.
 
 The existing `e2e.yml` workflow may replace local orchestrator E2Es when run on
-the exact candidate. Verify all lifecycle scenarios of every orchestrator, job
+the exact candidate: a manual or nightly run, not a pull request run, which tests
+a merge commit.
+Verify all lifecycle scenarios of every orchestrator, job
 conclusions and head SHA, including skips; save a bounded sanitized summary
 with run URL. Do not accept core CI alone or a green previous commit. Dispatch/push only when authorized by
 the contribution workflow. Do not add a separate job for each recipe assertion.

@@ -93,15 +93,16 @@ every adapter)
 **Tests**
 
 - `tests/scripts/orchestrators/<name>/test_*.sh` for each script with logic,
-  plus the adapter's entries in `tests/scripts/test_dry_run_plans.sh` and
-  `tests/scripts/test_verify_headers.sh`.
+  plus the adapter's entries in `tests/scripts/test_dry_run_plans.sh`,
+  `tests/scripts/test_verify_headers.sh` and
+  `tests/scripts/test_select_e2e.sh`, which also lists the agents.
 - The scenarios, Makefile targets and CI entries the
   [E2E scenario rule](../taxiway-testing/SKILL.md#e2e-scenarios) requires, in
   `internal/cli/orchestrator_e2e_test.go` and `Makefile` (`.PHONY`, the
   per-scenario targets and a timeout variable when the default is too short).
-- `.github/workflows/e2e.yml` and `.github/workflows/release.yml`: the
-  orchestrator in the matrix, and the job `timeout-minutes` when its scenarios
-  run longer.
+- `.github/workflows/release.yml`: the orchestrator in the matrix; `e2e.yml`
+  finds it by its manifest. In both, the job `timeout-minutes` when its
+  scenarios run longer.
 - `tests/release/qualify.py`: the `e2e-<name>` and `live-<name>` items.
 - `.github/workflows/install.yml`: only when the guest runtime contract
   changes (#185 added its checks after `taxiway create`).
