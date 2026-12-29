@@ -112,6 +112,7 @@ case "$1 ${2:-}" in
     printf '[[named_session]]\ntemplate = "mayor"\nscope = "city"\nmode = "always"\n'
     ;;
   "bd show")
+    sleep "${GC_SLOW_RECORD:-0}"
     printf '[{"id":"%s","metadata":%s}]\n' "$3" "${GC_RECORD:-null}"
     ;;
   "session list")
@@ -216,7 +217,7 @@ _assert_line "opts the gateway variables into the supervisor environment" "$gc_c
 _assert_contains "api-key mode exports the native gateway credential" "$gc_calls" "ANTHROPIC_AUTH_TOKEN=set"
 _assert_contains "waits for agent sessions" "$out" "Gas City agent sessions are active"
 _assert_contains "lists the sessions" "$out" "gastown.mayor    active"
-_assert_not_contains "reports no agent as held when none is" "$out" "holds them asleep"
+_assert_not_contains "reports no agent as held when none is" "$out" "asleep for a time"
 _assert_contains "opens the workspace shell session" "$(cat "$tmp/tmux.log")" "tmux new-session -d -s gascity -c $rig"
 _assert_order "closes the previous shell session before starting the city" "$gc_calls" "tmux kill-session" "gc start $city"
 if python3 - "$city" "$home" "$rig" <<'PY'
@@ -415,6 +416,23 @@ fi
 _assert_contains "names the suspension after the wait" "$out" "The city is suspended: no agent runs"
 _assert_not_contains "prints no error before it" "$out" "ERROR: timed out"
 
+rm -f "$tmp/looked" "$tmp/status-failed"
+set +e
+out="$(run_start env GC_RIG_PATH="$rig" GC_CITY_SUSPENDED=true GC_STATUS_FAILS_ONCE="$tmp/status-failed" GC_LOOKED="$tmp/looked" \
+  GC_CONFIG=$'[[named_session]]\ntemplate = "mayor"\nmode = "always"\n[[named_session]]\ntemplate = "deacon"\nmode = "always"' \
+  GC_SESSIONS='{"sessions":[{"id":"gc-1","state":"active","template":"gastown.mayor"}]}' \
+  GC_LATER_SESSIONS='{"sessions":[{"id":"gc-1","state":"asleep","template":"gastown.mayor"}]}' \
+  TAXIWAY_GASCITY_READY_TIMEOUT_SECONDS=1)"
+status=$?
+set -e
+if [[ "$status" == 0 ]]; then
+  _pass "a city suspended after it was ready starts"
+else
+  _fail "a city suspended after it was ready starts" "status $status" "$out"
+fi
+_assert_contains "names that suspension" "$out" "The city is suspended: no agent runs"
+_assert_not_contains "names no agent as missing" "$out" "permanent agents are not active"
+
 echo ""
 echo "=== gascity start fails when sessions never become active ==="
 set +e
@@ -491,6 +509,7 @@ _assert_line "names each missing agent with its state" "$out" \
 
 wait_case "a permanent agent that sleeps does not fail the start while another one is active" passes \
   GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=asleep demo/gastown.witness=active)"
+_assert_not_contains "does not wait for it any longer" "$out" "Still waiting"
 _assert_line "names the agent that sleeps" "$out" "WARN: these permanent agents are not active: gastown.deacon (asleep)"
 
 wait_case "nor does a permanent agent without a session" passes \
@@ -544,7 +563,20 @@ wait_case "a full pool lets the start pass" passes GC_CONFIG="$pool_config" GC_S
 
 wait_case "a city without permanent agents starts" passes \
   GC_CONFIG=$'[[agent]]\nname = "worker"' GC_SESSIONS='{"ok":true,"sessions":null}'
-_assert_line "says that there is none" "$out" "There is no permanent agent to wait for"
+_assert_line "says why" "$out" "No permanent agent to wait for: the city's configuration has none"
+wait_case "a city with only a temporary agent starts" passes GC_CONFIG=$'[[agent]]\nname = "dog"' GC_SESSIONS="$(sessions bd.dog=active)"
+_assert_line "says why too" "$out" "No permanent agent to wait for: the city's configuration has none"
+_assert_line "says that its agent is active" "$out" "Gas City agent sessions are active"
+wait_case "a city whose permanent agents are suspended in its configuration starts" passes GC_SESSIONS='{"sessions":[]}' \
+  GC_CONFIG=$'[[named_session]]\ntemplate = "mayor"\nmode = "always"\n[[agent]]\nname = "mayor"\nsuspended = true\n[[agent]]\nname = "worker"\nmin_active_sessions = 1\nsuspended = true'
+_assert_line "says that they are suspended" "$out" "No permanent agent to wait for: all are suspended"
+wait_case "a city whose permanent agents are suspended while it runs starts" passes GC_SESSIONS="$(sessions gastown.mayor=asleep bd.dog=active)" \
+  GC_STATUS='{"suspended":false,"agents":[{"qualified_name":"gastown.mayor","suspended":true}]}'
+_assert_line "says so then too" "$out" "No permanent agent to wait for: all are suspended"
+
+wait_case "slow answers do not hide a city that became ready" passes GC_CONFIG="$gastown_config" GC_SLOW_RECORD=5 \
+  GC_SESSIONS="$(sessions gastown.mayor=creating gastown.deacon=active demo/gastown.witness=asleep)" \
+  GC_LATER_SESSIONS="$(sessions "${up3[@]}")"
 
 echo ""
 echo "=== gascity start reads what real labs printed ==="
@@ -633,8 +665,10 @@ _assert_line "names the held agent" "$out" \
 _assert_line "says that no permanent agent is active" "$out" "WARN: no permanent agent of the city is active"
 _assert_not_contains "does not wait for it" "$out" "Still waiting"
 
-wait_case "a start whose only agent is held fails" fails GC_SESSIONS="$(sessions gastown.mayor=asleep)" \
+wait_case "a start whose only agent is held fails" fails TAXIWAY_GASCITY_READY_TIMEOUT_SECONDS=5 GC_SESSIONS="$(sessions gastown.mayor=asleep)" \
   GC_RECORD="{\"sleep_reason\":\"rate_limit\",\"quarantined_until\":\"$later\"}"
+_assert_line "says that the start waits for it" "$out" \
+  "Still waiting, for up to 5s in all, for these permanent agents: gastown.mayor (rate_limit, until $later)"
 _assert_line "names the held agent after a failure too" "$out" \
   "These permanent agents are not active: gastown.mayor (rate_limit, until $later)"
 

@@ -11,9 +11,9 @@
 # session was active and none was being created, the start always succeeds in the end:
 # after a quarter of the time if a permanent agent is active or none can come, else at the
 # limit. The configuration is never printed.
-# Returns 3 when the time ran out because the user suspended the city.
+# Returns 3 when no agent is active because the user suspended the city.
 wait_for_agents() {
-    python3 - "$1" <<'PY'
+    python3 -I - "$1" <<'PY'
 import datetime
 import json
 import subprocess
@@ -27,25 +27,30 @@ CITY_SUSPENDED = 3  # exit code
 HOLDS = ("context-churn", "quarantine", "rate_limit")  # early ends, or a usage limit
 
 
-def gc(*args):
+def gc(*args, seconds=10):
     """Returns the output of a gc command, or None when it failed."""
     try:
         done = subprocess.run(["gc", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, text=True, timeout=30)
+                              stderr=subprocess.DEVNULL, text=True, timeout=seconds)
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return None
     return done.stdout if done.returncode == 0 else None
 
 
-def gc_json(*args):
+def gc_json(*args, **limit):
     try:
-        return json.loads(gc(*args, "--json") or "null")
+        return json.loads(gc(*args, "--json", **limit) or "null")
     except ValueError:
         return None
 
 
+def city_is_suspended():
+    city = gc_json("status")
+    return isinstance(city, dict) and city.get("suspended") is True
+
+
 def permanent_agents():
-    """Counts the sessions that the city keeps running, by (rig, agent).
+    """Counts the sessions that the city keeps running, by (rig, agent): 0 for a suspended agent.
 
     Returns None when the configuration cannot be read, or has another shape than expected."""
     def key(entry, name):
@@ -61,18 +66,18 @@ def permanent_agents():
         agents = config.get("agent", [])
         # This output leaves out the pack, so agents of two packs can have the same name, such as
         # the dogs of bd and gastown. They cannot be told apart: the highest minimum counts.
-        pools = Counter()
+        pools, suspended = Counter(), Counter()
         for a in agents:
-            if not a.get("suspended"):
-                pools[key(a, "name")] = max(pools[key(a, "name")], int(a.get("min_active_sessions", 0)))
-        paused = {key(a, "name") for a in agents if a.get("suspended")} - set(pools)
+            agent, minimums = key(a, "name"), suspended if a.get("suspended") else pools
+            minimums[agent] = max(minimums[agent], int(a.get("min_active_sessions", 0)))
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return None
-    return {agent: count for agent, count in (named | pools).items() if agent not in paused}
+    paused = Counter({agent: count for agent, count in suspended.items() if agent not in pools})
+    return {agent: 0 if agent in paused else count for agent, count in (named | pools | paused).items()}
 
 
 def agent_sessions():
-    report = gc_json("session", "list")
+    report = gc_json("session", "list", seconds=30)
     if not isinstance(report, dict) or "sessions" not in report:  # an error has no such key
         return None
     sessions = report["sessions"] or []
@@ -193,31 +198,33 @@ class Wait:
         can_come = self.coming or self.stopped or self.ended
         return self.settled and (out_of_time or (long_enough and bool(self.active or not can_come)))
 
+    def blocking(self, long_enough):
+        """The permanent agents that the start waits for. One that was active and ended, or
+        starts again, is among them only while no permanent agent is active."""
+        return (self.coming
+                + (self.stopped if not (self.active and long_enough) else [])
+                + (self.ended if not self.active else [])
+                + (self.held if not self.any_active else []))
+
     def is_over(self, long_enough, out_of_time):
         """Tells whether the start succeeds after the last look."""
         if self.starts_anyway(long_enough, out_of_time):
             return True
-        if not self.known or self.coming or (self.stopped and not long_enough):
-            return False
-        # An agent that was active and ended, or starts again, is not waited for while
-        # another permanent one is active.
-        if not self.active and (self.stopped or self.ended):
-            return False
-        return self.any_active or not self.expected
+        return self.known and not self.blocking(long_enough) and (self.any_active or not self.expected)
 
 
 def main(seconds):
     began = time.monotonic()
     wait, permanent, told = Wait(), None, False
     while True:
-        # The sessions first: a configuration that is slow to read must not hide a ready city.
+        # The clock first, then the sessions: other answers that are slow must not hide a ready
+        # city, and the start only fails on sessions that were listed after the limit.
+        elapsed = time.monotonic() - began
+        long_enough, out_of_time = elapsed >= seconds / 4, elapsed >= seconds
         sessions = agent_sessions()
         permanent = permanent_agents() if permanent is None else permanent
         if sessions is not None:
             wait.look(permanent, sessions)
-        elapsed = time.monotonic() - began
-        long_enough = elapsed >= seconds / 4
-        out_of_time = elapsed >= seconds
         if sessions is None and wait.starts_anyway(long_enough, out_of_time):
             print("Gas City agent sessions were active")
             print("WARN: Gas City did not report its agent sessions at the last check")
@@ -225,8 +232,7 @@ def main(seconds):
         if sessions is not None and wait.is_over(long_enough, out_of_time):
             break
         if out_of_time:
-            city = gc_json("status")
-            if isinstance(city, dict) and city.get("suspended") is True:
+            if city_is_suspended():
                 return CITY_SUSPENDED
             print(f"ERROR: timed out after {seconds}s waiting for Gas City agent sessions", file=sys.stderr)
             if sessions is None:
@@ -237,12 +243,14 @@ def main(seconds):
             if not missing:
                 return "No agent session is active"
             return "These permanent agents are not active: " + ", ".join(missing)
-        missing = wait.coming + wait.stopped + wait.ended
-        if long_enough and missing and not told:
-            print(f"Still waiting, for up to {seconds}s in all, for these permanent agents: " + ", ".join(missing), flush=True)
+        blocking = wait.blocking(long_enough) if sessions is not None else []
+        if long_enough and blocking and not told:
+            print(f"Still waiting, for up to {seconds}s in all, for these permanent agents: " + ", ".join(blocking), flush=True)
             told = True
         time.sleep(3)
 
+    if not wait.any_active and city_is_suspended():
+        return CITY_SUSPENDED
     if permanent is None:
         print("WARN: Gas City did not report its configuration: its permanent agents are not known")
     if wait.held:
@@ -250,11 +258,13 @@ def main(seconds):
     missing = wait.coming + wait.stopped + wait.ended
     if missing:
         print("WARN: these permanent agents are not active: " + ", ".join(missing))
-    if not wait.any_active:
-        print("WARN: no agent session is active any more" if wait.settled else "There is no permanent agent to wait for")
-    elif wait.expected and not wait.active:
+    if wait.known and not wait.expected:
+        print("No permanent agent to wait for: " + ("all are suspended" if permanent else "the city's configuration has none"))
+    elif not wait.any_active:
+        print("WARN: no agent session is active any more")
+    elif wait.known and not wait.active:
         print("WARN: no permanent agent of the city is active")
-    else:
+    if wait.any_active and (wait.active or not wait.expected):
         print("Gas City agent sessions are active")
     others = [name for name in wait.created if name not in wait.coming + wait.ended]
     if others:
