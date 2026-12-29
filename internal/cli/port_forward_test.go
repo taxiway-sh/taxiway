@@ -1,38 +1,95 @@
 package cli
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
+	"github.com/taxiway-sh/taxiway/internal/driver"
 )
 
-func TestPortForwardHostPortCanSkipHostAvailabilityCheck(t *testing.T) {
-	ref := config.LabRef{Lab: "demo", Orch: "gastown"}
-	spec := orchestratorPortForwards["gastown"]
+const dashboardManifest = "name: codex\nports: [{name: dashboard, guest_port: 9100}]\n"
 
-	port, err := portForwardHostPort(t.TempDir(), ref, spec, false, false)
-	require.NoError(t, err)
-	require.NotZero(t, port)
-	require.NotEqual(t, spec.GuestPort, port)
+// installFakeSSH records the arguments of each SSH call and opens no connection.
+func installFakeSSH(t *testing.T) string {
+	t.Helper()
+	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + calls + "'\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "ssh"), []byte(script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return calls
 }
 
-func TestPortForwardGascityDashboardUsesSupervisorPort(t *testing.T) {
-	spec, ok := orchestratorPortForwards["gascity"]
-	require.True(t, ok)
-	require.Equal(t, 8372, spec.GuestPort)
-	require.Equal(t, "TAXIWAY_DASHBOARD_HOST_PORT", spec.EnvKey)
+func TestPortForwardComesFromTheManifest(t *testing.T) {
+	_, state, mock, _, _ := buildUpTestRoot(t)
+	state.Driver = &namedTestDriver{MockDriver: mock, name: "lima"}
+	state.Flags.DryRun = true
+	ref := config.LabRef{Lab: "demo", Orch: "codex", Driver: "lima"}
 
-	port, err := portForwardHostPort(t.TempDir(), config.LabRef{Lab: "demo", Orch: "gascity"}, spec, false, false)
+	env := map[string]string{}
+	require.NoError(t, preparePortForward(testCtx(t), state, ref, env))
+	require.Empty(t, env, "no declared port")
+
+	setManifest(t, state, "codex", dashboardManifest)
+	require.NoError(t, preparePortForward(testCtx(t), state, ref, env))
+	require.NotEmpty(t, env["TAXIWAY_DASHBOARD_HOST_PORT"])
+}
+
+func TestPortForwardIsPerLabAndPersistent(t *testing.T) {
+	calls := installFakeSSH(t)
+	_, state, mock, _, _ := buildUpTestRoot(t)
+	state.Driver = &namedTestDriver{MockDriver: mock, name: "lima"}
+	setManifest(t, state, "codex", dashboardManifest)
+	forward := func(lab string) string {
+		t.Helper()
+		env := map[string]string{}
+		ref := config.LabRef{Lab: lab, Orch: "codex", Driver: "lima"}
+		require.NoError(t, preparePortForward(testCtx(t), state, ref, env))
+		return env["TAXIWAY_DASHBOARD_HOST_PORT"]
+	}
+	for _, lab := range []string{"alpha", "beta"} {
+		require.NoError(t, mock.Create(testCtx(t), idName(lab), driver.CreateOptions{}))
+		require.NoError(t, mock.Start(testCtx(t), idName(lab)))
+	}
+
+	alpha, beta := forward("alpha"), forward("beta")
+
+	require.NotEmpty(t, alpha)
+	require.NotEqual(t, alpha, beta)
+	require.Equal(t, alpha, forward("alpha"))
+	log, err := os.ReadFile(calls)
 	require.NoError(t, err)
-	require.NotEqual(t, spec.GuestPort, port)
+	require.Contains(t, string(log), "127.0.0.1:"+alpha+":127.0.0.1:9100")
+}
+
+func TestDockerLabGetsNoForwardedPort(t *testing.T) {
+	_, state, mock, _, _ := buildUpTestRoot(t)
+	state.Driver = &namedTestDriver{MockDriver: mock, name: "docker"}
+	setManifest(t, state, "codex", dashboardManifest)
+	env := map[string]string{}
+
+	require.NoError(t, preparePortForward(testCtx(t), state, config.LabRef{Lab: "demo", Orch: "codex", Driver: "docker"}, env))
+
+	require.Empty(t, env)
+}
+
+func TestShippedDashboardPorts(t *testing.T) {
+	for orch, guestPort := range map[string]int{"gastown": 8080, "gascity": 8372} {
+		manifest, err := config.LoadOrchManifest(filepath.Join("..", ".."), orch)
+		require.NoError(t, err)
+		require.Equal(t, []config.OrchPort{{Name: "dashboard", GuestPort: guestPort}}, manifest.Ports, orch)
+	}
+	require.Equal(t, "TAXIWAY_DASHBOARD_HOST_PORT", portForwardEnvName("dashboard"))
 }
 
 func TestPreparePortForwardExplainsStoppedLimaLab(t *testing.T) {
 	_, state, mock, _, _ := buildUpTestRoot(t)
 	state.Driver = &namedTestDriver{MockDriver: mock, name: "lima"}
-	ref := config.LabRef{Lab: "demo", Orch: "gascity", Driver: "lima"}
+	setManifest(t, state, "codex", dashboardManifest)
+	ref := config.LabRef{Lab: "demo", Orch: "codex", Driver: "lima"}
 
 	err := preparePortForward(testCtx(t), state, ref, map[string]string{})
 

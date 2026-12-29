@@ -57,6 +57,9 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
   from the agent's manifest. Without a `model` setting, the lab's gateway gets
   the `model` of `agents/<agent>/manifest.yaml`, but the scripts get no
   `TAXIWAY_SET_MODEL`.
+- `ports` in the same manifest: the guest port of a dashboard or API, one at
+  most. Taxiway forwards it to the host for a Lima lab only, and `start.sh` gets
+  the host port in `TAXIWAY_<NAME>_HOST_PORT`.
 - `orchestrators/<name>/install.sh`, `verify.sh`, `workspace.sh`, `start.sh`,
   `doctor.sh`, and `stop.sh` when the adapter starts services; shared helpers
   in `orchestrators/<name>/lib.sh`.
@@ -67,8 +70,6 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
 [#181](https://github.com/taxiway-sh/taxiway/issues/181); add nothing beyond
 these)
 
-- `internal/cli/port_forward.go`: the guest port of a dashboard or API to
-  forward (`orchestratorPortForwards`), with `port_forward_test.go`.
 - `internal/cli/labref.go`: the orchestrator types listed in help text.
 - `internal/cli/up.go` (`buildBaseEnv`): only if the orchestrator needs
   workspace variables the shared environment lacks; prefer the manifest and
@@ -201,8 +202,8 @@ Limitations section of `docs/orchestrators/<name>.md`.
 
 ## Keeping this skill current
 
-When [#181](https://github.com/taxiway-sh/taxiway/issues/181) moves port
-forwards, workspace variables and shell targets into manifests and removes
-orchestrator names from Go, update the Go touch points and the manifest entry
-of the [checklist](#file-checklist) in the same PR. Update the checklist
-whenever an orchestrator addition touches a file category it does not list.
+When [#181](https://github.com/taxiway-sh/taxiway/issues/181) moves workspace
+variables and shell targets into manifests and removes orchestrator names from
+Go, update the Go touch points and the manifest entry of the
+[checklist](#file-checklist) in the same PR. Update the checklist whenever an
+orchestrator addition touches a file category it does not list.

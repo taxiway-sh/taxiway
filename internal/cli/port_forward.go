@@ -19,39 +19,24 @@ const (
 	portForwardHostPortRange = 30000
 )
 
-type portForwardSpec struct {
-	EnvKey    string
-	StateFile string
-	GuestPort int
-}
+// portForwardStateFile keeps the host port of the lab's only forwarded port.
+const portForwardStateFile = "dashboard.port"
 
-var orchestratorPortForwards = map[string]portForwardSpec{
-	"gastown": {
-		EnvKey:    "TAXIWAY_DASHBOARD_HOST_PORT",
-		StateFile: "dashboard.port",
-		GuestPort: 8080,
-	},
-	// The Gas City supervisor serves its API and dashboard on 127.0.0.1:8372.
-	"gascity": {
-		EnvKey:    "TAXIWAY_DASHBOARD_HOST_PORT",
-		StateFile: "dashboard.port",
-		GuestPort: 8372,
-	},
-}
-
+// preparePortForward forwards the port that the orchestrator's manifest declares from a
+// Lima lab to the host, and adds the host port to env. Nothing forwards one for Docker.
 func preparePortForward(ctx context.Context, state *RootState, ref config.LabRef, env map[string]string) error {
-	spec, ok := orchestratorPortForwards[ref.Orch]
-	if !ok {
-		return nil
+	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
+	if err != nil || manifest == nil || len(manifest.Ports) == 0 {
+		return err
 	}
-
-	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	d, err := driverForRef(state, ref)
 	if err != nil {
 		return err
 	}
-	checkHostPort := !state.Flags.DryRun && d.Name() == "lima"
-	if checkHostPort {
+	if d.Name() != "lima" {
+		return nil
+	}
+	if !state.Flags.DryRun {
 		// A stopped VM refuses the SSH forward with an opaque exit status.
 		running, err := d.Running(ctx, idName(ref.Lab))
 		if err != nil {
@@ -61,28 +46,33 @@ func preparePortForward(ctx context.Context, state *RootState, ref config.LabRef
 			return fmt.Errorf("lab %q is not running; start it with: taxiway up %s", ref.Lab, ref.Lab)
 		}
 	}
-	port, err := portForwardHostPort(stateDir, ref, spec, state.Flags.DryRun, checkHostPort)
+	declared := manifest.Ports[0]
+	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+	port, err := portForwardHostPort(stateDir, ref, declared.GuestPort, state.Flags.DryRun)
 	if err != nil {
 		return err
 	}
-	env[spec.EnvKey] = strconv.Itoa(port)
-
-	if state.Flags.DryRun || d.Name() != "lima" {
+	env[portForwardEnvName(declared.Name)] = strconv.Itoa(port)
+	if state.Flags.DryRun {
 		return nil
 	}
-	return ensureLimaPortForward(ctx, idName(ref.Lab), port, spec.GuestPort)
+	return ensureLimaPortForward(ctx, idName(ref.Lab), port, declared.GuestPort)
 }
 
-func portForwardHostPort(stateDir string, ref config.LabRef, spec portForwardSpec, dryRun, checkHostPort bool) (int, error) {
-	portPath := portForwardPath(stateDir, ref, spec)
-	if port, ok := readPortForwardHostPort(portPath, spec.GuestPort); ok {
+func portForwardEnvName(name string) string {
+	return "TAXIWAY_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_")) + "_HOST_PORT"
+}
+
+func portForwardHostPort(stateDir string, ref config.LabRef, guestPort int, dryRun bool) (int, error) {
+	portPath := filepath.Join(stateDir, config.LabDirOf(idName(ref.Lab)), portForwardStateFile)
+	if port, ok := readPortForwardHostPort(portPath, guestPort); ok {
 		return port, nil
 	}
 
-	used := allocatedPortForwardHostPorts(stateDir, spec)
+	used := allocatedPortForwardHostPorts(stateDir, guestPort)
 	for attempt := 0; attempt < portForwardHostPortRange; attempt++ {
 		port := portForwardCandidate(ref.Lab, attempt)
-		if port == spec.GuestPort || used[port] || (checkHostPort && !hostPortAvailable(port)) {
+		if port == guestPort || used[port] || (!dryRun && !hostPortAvailable(port)) {
 			continue
 		}
 		if !dryRun {
@@ -98,10 +88,6 @@ func portForwardHostPort(stateDir string, ref config.LabRef, spec portForwardSpe
 	return 0, fmt.Errorf("port forward: no available host port found")
 }
 
-func portForwardPath(stateDir string, ref config.LabRef, spec portForwardSpec) string {
-	return filepath.Join(stateDir, config.LabDirOf(idName(ref.Lab)), spec.StateFile)
-}
-
 func readPortForwardHostPort(path string, guestPort int) (int, bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -114,7 +100,7 @@ func readPortForwardHostPort(path string, guestPort int) (int, bool) {
 	return port, true
 }
 
-func allocatedPortForwardHostPorts(stateDir string, spec portForwardSpec) map[int]bool {
+func allocatedPortForwardHostPorts(stateDir string, guestPort int) map[int]bool {
 	used := map[int]bool{}
 	entries, err := os.ReadDir(stateDir)
 	if err != nil {
@@ -124,7 +110,7 @@ func allocatedPortForwardHostPorts(stateDir string, spec portForwardSpec) map[in
 		if !entry.IsDir() {
 			continue
 		}
-		port, ok := readPortForwardHostPort(filepath.Join(stateDir, entry.Name(), spec.StateFile), spec.GuestPort)
+		port, ok := readPortForwardHostPort(filepath.Join(stateDir, entry.Name(), portForwardStateFile), guestPort)
 		if ok {
 			used[port] = true
 		}

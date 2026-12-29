@@ -26,6 +26,7 @@ const (
 )
 
 var orchNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+var portNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 var labHostSlugRe = regexp.MustCompile(`[^a-z0-9-]+`)
 
 // reservedLabNames are words that Cobra treats as built-in sub-commands or
@@ -295,6 +296,14 @@ type OrchManifest struct {
 	Agents      []string       `yaml:"agents,omitempty"`
 	Shell       *ShellManifest `yaml:"shell,omitempty"`
 	Settings    []OrchSetting  `yaml:"settings,omitempty"`
+	Ports       []OrchPort     `yaml:"ports,omitempty"`
+}
+
+// OrchPort is a port of the guest that Taxiway forwards to the host. The start script
+// gets the host port in TAXIWAY_<NAME>_HOST_PORT.
+type OrchPort struct {
+	Name      string `yaml:"name"`
+	GuestPort int    `yaml:"guest_port"`
 }
 
 // AgentManifest represents agents/<agent>/manifest.yaml.
@@ -397,6 +406,18 @@ func LoadOrchManifest(repoDir, orch string) (*OrchManifest, error) {
 			"config: orchestrators/%s/manifest.yaml: shell.command must be non-empty when shell: is present",
 			orch,
 		)
+	}
+	// The state directory of a lab holds the host port of one forward.
+	if len(m.Ports) > 1 {
+		return nil, fmt.Errorf("config: orchestrators/%s/manifest.yaml: only one entry is supported in ports", orch)
+	}
+	for _, port := range m.Ports {
+		if !portNameRe.MatchString(port.Name) {
+			return nil, fmt.Errorf("config: orchestrators/%s/manifest.yaml: invalid port name %q: must match %s", orch, port.Name, portNameRe)
+		}
+		if port.GuestPort < 1 || port.GuestPort > 65535 {
+			return nil, fmt.Errorf("config: orchestrators/%s/manifest.yaml: port %q: guest_port must be between 1 and 65535", orch, port.Name)
+		}
 	}
 	for _, agent := range m.Agents {
 		if err := ValidateOrchName(agent); err != nil {
