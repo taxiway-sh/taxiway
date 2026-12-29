@@ -232,6 +232,148 @@ printf '%s\n' "$2" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
 	}
 }
 
+// interruptedClient is a fake docker or limactl that says when it is ready, and when an
+// interrupt let it end in order.
+const interruptedClient = `#!/bin/sh
+log="${TAXIWAY_FAKE_DOCKER_LOG:-$TAXIWAY_FAKE_LIMACTL_LOG}"
+[ "$2" != --workdir=/ ] || exit 0 # Lima's check of the guest
+trap 'echo ended >> "$log"; exit 130' INT
+echo ready >> "$log"
+while :; do /bin/sleep 0.1; done
+`
+
+// interruptibleCall is a driver call that changes a lab or holds the terminal.
+type interruptibleCall struct {
+	driver string
+	name   string
+	run    func(ctx context.Context, d Driver) error
+}
+
+func interruptibleCalls(t *testing.T) []interruptibleCall {
+	t.Helper()
+	const id = "taxiway-demo"
+	template := filepath.Join(t.TempDir(), "template.yaml")
+	require.NoError(t, os.WriteFile(template, []byte("mounts: []\n"), 0o644))
+	opts := CreateOptions{
+		Lab: "demo", Orch: "codex", RepoDir: t.TempDir(), GitDir: t.TempDir(),
+		RecordingsDir: t.TempDir(), TemplatePath: template,
+	}
+	var calls []interruptibleCall
+	for _, name := range []string{"docker", "lima"} {
+		calls = append(calls,
+			interruptibleCall{name, "Create", func(ctx context.Context, d Driver) error { return d.Create(ctx, id, opts) }},
+			interruptibleCall{name, "Start", func(ctx context.Context, d Driver) error { return d.Start(ctx, id) }},
+			interruptibleCall{name, "Stop", func(ctx context.Context, d Driver) error { return d.Stop(ctx, id) }},
+			interruptibleCall{name, "Delete", func(ctx context.Context, d Driver) error { return d.Delete(ctx, id) }},
+			interruptibleCall{name, "Copy", func(ctx context.Context, d Driver) error { return d.Copy(ctx, id, "/tmp/a", "/tmp/b") }},
+			interruptibleCall{name, "Shell", func(ctx context.Context, d Driver) error { return d.Shell(ctx, id, "") }},
+			interruptibleCall{name, "ShellExec", func(ctx context.Context, d Driver) error { return d.ShellExec(ctx, id, "", "true") }},
+			interruptibleCall{name, "InteractiveExec", func(ctx context.Context, d Driver) error {
+				return d.InteractiveExec(ctx, id, InteractiveExecRequest{Argv: []string{"login"}})
+			}},
+		)
+	}
+	return calls
+}
+
+// installFakeClient installs script as the client of a driver.
+func installFakeClient(t *testing.T, driver, stateDir, script string) (Driver, string) {
+	t.Helper()
+	if driver == "docker" {
+		return NewDockerDriver(stateDir), installFakeDocker(t, script)
+	}
+	return NewLimaDriver(stateDir), installFakeLimactl(t, script)
+}
+
+func setInterruptWait(t *testing.T, wait time.Duration) {
+	t.Helper()
+	previous := interruptWait
+	interruptWait = wait
+	t.Cleanup(func() { interruptWait = previous })
+}
+
+// A cancellation interrupts the client, which can then leave the lab or the terminal in
+// order. The driver runs nothing after it, and does not speak of a timeout.
+func TestCancellationInterruptsTheClient(t *testing.T) {
+	for _, call := range interruptibleCalls(t) {
+		t.Run(call.driver+"/"+call.name, func(t *testing.T) {
+			stateDir := t.TempDir()
+			labFile := filepath.Join(stateDir, "demo", "kept")
+			require.NoError(t, os.MkdirAll(filepath.Dir(labFile), 0o755))
+			require.NoError(t, os.WriteFile(labFile, nil, 0o644))
+			d, logPath := installFakeClient(t, call.driver, stateDir, interruptedClient)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go cancelOnceLogged(ctx, cancel, logPath, "ready")
+
+			err := call.run(ctx, d)
+
+			require.ErrorIs(t, err, context.Canceled)
+			require.NotContains(t, err.Error(), "timeout")
+			require.Equal(t, []string{"ready", "ended"}, readCommandLog(t, logPath))
+			require.FileExists(t, labFile)
+		})
+	}
+}
+
+// A client that ignores the interrupt is killed after a delay.
+func TestCancellationKillsAClientThatIgnoresTheInterrupt(t *testing.T) {
+	setInterruptWait(t, 200*time.Millisecond)
+	for _, name := range []string{"docker", "lima"} {
+		t.Run(name, func(t *testing.T) {
+			d, logPath := installFakeClient(t, name, t.TempDir(), `#!/bin/sh
+trap '' INT
+echo ready >> "${TAXIWAY_FAKE_DOCKER_LOG:-$TAXIWAY_FAKE_LIMACTL_LOG}"
+exec /bin/sleep 15
+`)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			go cancelOnceLogged(ctx, cancel, logPath, "ready")
+			started := time.Now()
+			require.ErrorIs(t, d.Stop(ctx, "taxiway-demo"), context.Canceled)
+			require.Less(t, time.Since(started), 10*time.Second)
+		})
+	}
+}
+
+// A client that succeeded did so even when a child of it still holds its output.
+func TestOperationSucceedsWithAChildThatHoldsTheOutput(t *testing.T) {
+	setInterruptWait(t, 200*time.Millisecond)
+	for _, name := range []string{"docker", "lima"} {
+		t.Run(name, func(t *testing.T) {
+			d, _ := installFakeClient(t, name, t.TempDir(), "#!/bin/sh\n/bin/sleep 8 &\n")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			started := time.Now()
+			require.NoError(t, d.Stop(ctx, "taxiway-demo"))
+			require.Less(t, time.Since(started), 6*time.Second)
+		})
+	}
+}
+
+// An inspection that was stopped says so, and not that the lab is absent.
+func TestInspectionNamesTheCancellation(t *testing.T) {
+	const id = "taxiway-demo"
+	for name, inspect := range map[string]func(context.Context, Driver) error{
+		"Exists":  func(ctx context.Context, d Driver) error { _, err := d.Exists(ctx, id); return err },
+		"Running": func(ctx context.Context, d Driver) error { _, err := d.Running(ctx, id); return err },
+		"Status":  func(ctx context.Context, d Driver) error { _, err := d.Status(ctx, id); return err },
+	} {
+		for _, driverName := range []string{"docker", "lima"} {
+			t.Run(driverName+"/"+name, func(t *testing.T) {
+				d, logPath := installFakeClient(t, driverName, t.TempDir(), `#!/bin/sh
+echo ready >> "${TAXIWAY_FAKE_DOCKER_LOG:-$TAXIWAY_FAKE_LIMACTL_LOG}"
+exec /bin/sleep 15
+`)
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				go cancelOnceLogged(ctx, cancel, logPath, "ready")
+				require.ErrorIs(t, inspect(ctx, d), context.Canceled)
+			})
+		}
+	}
+}
+
 // A creation that fails leaves its date, so that the lab can be listed and removed.
 func TestFailedCreateKeepsCreatedAt(t *testing.T) {
 	const id = "taxiway-demo"
