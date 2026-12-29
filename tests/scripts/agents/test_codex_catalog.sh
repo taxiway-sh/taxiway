@@ -59,7 +59,7 @@ verify 0.121.0 TAXIWAY_SET_CODEX_VERSION=0.121.0
 check "a pin without the command fails and says what to install" 1 \
   "unrecognized subcommand 'models'" \
   "Taxiway needs Codex 0.122.0 or later" \
-  "taxiway install pin-lab --set codex-version=<version>"
+  "taxiway install pin-lab --set codex-version=<0.122.0 or later>"
 
 verify 0.121.0
 check "an unpinned installation without the command fails too" 1 "Taxiway needs Codex 0.122.0 or later"
