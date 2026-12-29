@@ -142,9 +142,8 @@ This section is the only statement of these principles. The mechanics adapters
 rely on (the `TAXIWAY_GUEST_KIND` value, PID 1, systemd availability) are the
 [guest runtime contract](../../../docs/reference/architecture.md#adapter-boundary).
 Decided in [#179](https://github.com/taxiway-sh/taxiway/issues/179), which
-stays open for the remaining product work (process reaping checks, removing
-the Docker `systemctl` stub with the engine install, container engine as a
-lab capability).
+stays open for the remaining product work (removing the Docker `systemctl`
+stub with the engine install, container engine as a lab capability).
 
 - **Official method per environment type.** Install and run each tool the way
   it officially supports for that environment: its container guidance in

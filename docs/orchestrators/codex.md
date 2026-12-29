@@ -92,6 +92,10 @@ The adapter uses the `codex` agent, which installs the npm package
 `@openai/codex`. The install phase also ensures the `bubblewrap` Linux sandboxing
 utility is available, which Codex uses for process isolation.
 
+The installation is the same on Docker and Lima labs: OpenAI's npm package, and
+`bubblewrap` from Ubuntu's packages. Codex needs no service manager on either: it
+starts its [background server](#background-server) itself.
+
 The verify phase checks `codex --version`, `codex --help`, and whether the lab's
 LiteLLM gateway key is configured. A missing key prints guidance; this phase
 does not validate host OAuth, gateway readiness or provider access. Those need
