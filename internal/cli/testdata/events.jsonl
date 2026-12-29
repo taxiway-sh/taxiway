@@ -1,0 +1,5 @@
+{"type":"phase","source":"stdout","ts":"TIME","fields":{"phase":"start"}}
+{"type":"agent-version","source":"stdout","ts":"TIME","fields":{"actual":"0.160.0","agent":"codex","executable":"/usr/bin/codex","requested":"latest"}}
+{"type":"phase","source":"stdout","ts":"TIME","fields":{"phase":"done"}}
+{"type":"phase","lab_name":"taxiway-gastown","source":"taxiway","ts":"TIME","fields":{"agent":"codex","phase":"start"}}
+{"type":"phase","lab_name":"taxiway-gastown","source":"taxiway","ts":"TIME","fields":{"agent":"codex","phase":"done"}}

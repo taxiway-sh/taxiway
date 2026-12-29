@@ -1,6 +1,7 @@
-// Package event implements the LAB_AGENT_EVENT line protocol.
+// Package event implements the LAB_AGENT_EVENT line protocol and the lab's
+// events.jsonl file.
 //
-// Wire format: a line on stdout/stderr is an event iff it matches:
+// Wire format: a line that a lab script writes on stdout is an event iff it matches:
 //
 //	^LAB_AGENT_EVENT\s+(.+)$
 //
@@ -31,10 +32,10 @@ const prefix = "LAB_AGENT_EVENT"
 type Event struct {
 	Type      Type            `json:"type"`
 	LabName   string          `json:"lab_name,omitempty"`
-	Source    string          `json:"-"` // "stdout" | "stderr"
+	Source    string          `json:"-"` // "stdout": a lab script; "taxiway": Taxiway itself
 	Timestamp time.Time       `json:"ts"`
 	Raw       json.RawMessage `json:"-"` // original payload
-	Fields    map[string]any  `json:"-"` // parsed payload
+	Fields    map[string]any  `json:"-"` // payload without the type, lab name and time
 }
 
 // Parse returns (event, true) if line starts with "LAB_AGENT_EVENT", else (_, false).
@@ -78,6 +79,9 @@ func Parse(line string) (Event, bool) {
 	}
 	if ev.Timestamp.IsZero() {
 		ev.Timestamp = time.Now().UTC()
+	}
+	for _, key := range []string{"type", "lab_name", "ts"} {
+		delete(fields, key)
 	}
 
 	return ev, true

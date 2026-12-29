@@ -31,6 +31,15 @@ func TestParse_UnknownType(t *testing.T) {
 	require.Equal(t, "bar", ev.Fields["foo"])
 }
 
+func TestParse_FieldsLeaveOutTheEnvelope(t *testing.T) {
+	ev, ok := Parse(`LAB_AGENT_EVENT {"type":"phase","lab_name":"demo","ts":"2026-01-02T03:04:05Z","phase":"start"}`)
+	require.True(t, ok)
+	require.Equal(t, TypePhase, ev.Type)
+	require.Equal(t, "demo", ev.LabName)
+	require.Equal(t, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), ev.Timestamp)
+	require.Equal(t, map[string]any{"phase": "start"}, ev.Fields)
+}
+
 func TestParse_NotAnEvent(t *testing.T) {
 	lines := []string{
 		"",
