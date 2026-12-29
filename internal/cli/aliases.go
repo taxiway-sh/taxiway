@@ -329,8 +329,16 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 				return nil
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			missing, err := missingPhaseScript(state.RepoDir, ref.Orch, phases.PhaseWorkspace)
+			if err != nil {
+				return err
+			}
 			if err := runPhase(ctx, state, ref, phases.PhaseWorkspace); err != nil {
 				return err
+			}
+			if missing != "" {
+				printNoPhaseScript(cmd.OutOrStdout(), phases.PhaseWorkspace, ref.Orch, missing)
+				return nil
 			}
 			return markPhase(state, stateDir, id, phases.PhaseWorkspace)
 		},

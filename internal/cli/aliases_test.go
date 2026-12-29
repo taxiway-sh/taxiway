@@ -365,25 +365,61 @@ func TestDoctorReportsAStoppedLabOnce(t *testing.T) {
 	require.Equal(t, 1, strings.Count(err.Error(), "start it with: taxiway up gastown"), err.Error())
 }
 
+func TestDoctorChecksTheAgentsAfterTheOrchestratorFails(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	createAliasLab(t, state, "gastown")
+	setAgents(t, state, "gastown", "claude-code", "codex")
+	require.NoError(t, os.WriteFile(
+		filepath.Join(state.RepoDir, "orchestrators", "gastown", "doctor.sh"),
+		[]byte("#!/bin/bash\necho orch-doctor\n"), 0o755,
+	))
+	addAgentScript(t, state, "claude-code", "verify.sh")
+	addAgentScript(t, state, "codex", "verify.sh")
+	addAgentScript(t, state, "codex", "doctor.sh")
+	mock.FailExec["doctor.sh"] = errors.New("diagnostic failed")
+
+	_, _, err := execAlias(t, root, stdout, stderr, "doctor", "gastown")
+
+	require.ErrorContains(t, err, `orchestrator "gastown" doctor.sh: diagnostic failed`)
+	require.Equal(t, []string{"doctor.sh", "doctor.sh", "verify.sh", "verify.sh", "doctor.sh"}, mock.ExecLog)
+	require.Equal(t, []string{"claude-code", "codex", "codex"}, agentsOfScripts(mock.ExecPathLog))
+}
+
 // A script that cannot be read is not a missing one. A link to itself gives such an
 // error to every user, root included.
 func TestAPhaseScriptThatCannotBeReadIsAnError(t *testing.T) {
-	for script, command := range map[string][]string{
-		"verify.sh": {"verify", "gastown"},
-		"start.sh":  {"start", "gastown"},
-		"stop.sh":   {"reset", "gastown", "--yes"},
+	up := []string{"up", "gastown", "--type", "gastown", "--skip-gateway", "--repo", "https://github.com/acme/project"}
+	for _, tc := range []struct {
+		script  string
+		phase   phases.Phase
+		command []string
+	}{
+		{"verify.sh", phases.PhaseVerify, []string{"verify", "gastown"}},
+		{"verify.sh", phases.PhaseVerify, up},
+		{"workspace.sh", phases.PhaseWorkspace, []string{"workspace", "gastown", "--repo", "https://github.com/acme/project"}},
+		{"workspace.sh", phases.PhaseWorkspace, up},
+		{"start.sh", phases.PhaseStart, []string{"start", "gastown"}},
+		{"start.sh", phases.PhaseStart, up[:5]},
+		{"stop.sh", "", []string{"reset", "gastown", "--yes"}},
 	} {
-		t.Run(script, func(t *testing.T) {
+		t.Run(tc.command[0]+" "+tc.script, func(t *testing.T) {
 			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
-			createAliasLab(t, state, "gastown")
-			path := filepath.Join(state.RepoDir, "orchestrators", "gastown", script)
+			if tc.command[0] != "up" {
+				createAliasLab(t, state, "gastown")
+			}
+			path := filepath.Join(state.RepoDir, "orchestrators", "gastown", tc.script)
 			require.NoError(t, os.Remove(path))
-			require.NoError(t, os.Symlink(script, path))
+			require.NoError(t, os.Symlink(tc.script, path))
 
-			_, _, err := execAlias(t, root, stdout, stderr, command...)
+			_, _, err := execAlias(t, root, stdout, stderr, tc.command...)
 
-			require.ErrorContains(t, err, script)
-			require.Empty(t, mock.ExecLog)
+			require.ErrorContains(t, err, tc.script)
+			if tc.phase != "" {
+				require.False(t, phases.Done(state.Flags.StateDir, idName("gastown"), tc.phase))
+			}
+			if tc.command[0] != "up" {
+				require.Empty(t, mock.ExecLog)
+			}
 		})
 	}
 }
@@ -821,11 +857,58 @@ func TestMissingStartScriptIsSkippedAndNotMarked(t *testing.T) {
 	}
 }
 
-func TestStartOfAnUnknownOrchestratorIsAnError(t *testing.T) {
+func TestMissingWorkspaceScriptIsReportedAndNotMarked(t *testing.T) {
+	repo := []string{"--repo", "https://github.com/acme/proj"}
+	for _, command := range [][]string{
+		{"up", "codex", "--type", "codex", "--skip-gateway"},
+		{"up", "codex", "--type", "codex", "--skip-gateway", "--dry-run"},
+		{"workspace", "codex"},
+		{"workspace", "codex", "--dry-run"},
+	} {
+		t.Run(strings.Join(command, " "), func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+			installFakeWorkspaceGit(t, nil)
+			trustScript := filepath.Join(state.RepoDir, "infra", "workspace", "trust-mirror.sh")
+			require.NoError(t, os.MkdirAll(filepath.Dir(trustScript), 0o755))
+			require.NoError(t, os.WriteFile(trustScript, []byte("#!/bin/bash\necho mirror trusted\n"), 0o755))
+			if command[0] == "workspace" {
+				createAliasLab(t, state, "codex")
+			}
+
+			out, _, err := execAlias(t, root, stdout, stderr, append(command, repo...)...)
+
+			require.NoError(t, err)
+			require.Contains(t, out, `(no workspace.sh for orchestrator "codex")`)
+			require.False(t, phases.Done(state.Flags.StateDir, idName("codex"), phases.PhaseWorkspace))
+			dryRun := command[len(command)-1] == "--dry-run"
+			require.Equal(t, !dryRun, containsStr(mock.ExecLog, "trust-mirror.sh"), "the lab's copy is still prepared")
+		})
+	}
+}
+
+func TestAStartedLabStaysCachedWithoutItsStartScript(t *testing.T) {
 	root, state, _, stdout, stderr := buildAliasTestRoot(t)
-	createAliasLab(t, state, "removed")
+	up := []string{"up", "gastown", "--type", "gastown", "--skip-gateway"}
+	_, _, err := execAlias(t, root, stdout, stderr, up...)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(state.RepoDir, "orchestrators", "gastown", "start.sh")))
 
-	_, _, err := execAlias(t, root, stdout, stderr, "start", "removed")
+	out, _, err := execAlias(t, root, stdout, stderr, up...)
 
-	require.ErrorContains(t, err, `unknown orchestrator "removed"`)
+	require.NoError(t, err)
+	require.Regexp(t, `start +\(cached\)`, out)
+	require.True(t, phases.Done(state.Flags.StateDir, idName("gastown"), phases.PhaseStart))
+}
+
+func TestAnUnknownOrchestratorIsAnError(t *testing.T) {
+	for _, command := range []string{"verify", "start", "doctor"} {
+		t.Run(command, func(t *testing.T) {
+			root, state, _, stdout, stderr := buildAliasTestRoot(t)
+			createAliasLab(t, state, "removed")
+
+			_, _, err := execAlias(t, root, stdout, stderr, command, "removed")
+
+			require.ErrorContains(t, err, `unknown orchestrator "removed"`)
+		})
+	}
 }

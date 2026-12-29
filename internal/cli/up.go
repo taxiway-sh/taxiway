@@ -661,15 +661,13 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 			fmt.Fprintf(opts.out, "  ✓  %-20s (cached)\n", phase)
 			continue
 		}
-		if phase == phases.PhaseStart {
-			script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "start.sh")
-			if err != nil {
-				return fmt.Errorf("phase %s: %w", phase, err)
-			}
-			if script == "" {
-				printNoPhaseScript(opts.out, phase, ref.Orch, "start.sh")
-				continue
-			}
+		missing, err := missingPhaseScript(state.RepoDir, ref.Orch, phase)
+		if err != nil {
+			return fmt.Errorf("phase %s: %w", phase, err)
+		}
+		if missing != "" && phase == phases.PhaseStart {
+			printNoPhaseScript(opts.out, phase, ref.Orch, missing)
+			continue
 		}
 		if opts.dryRun {
 			fmt.Fprintf(opts.out, "  ⏵  %-20s …\n", phase)
@@ -687,7 +685,6 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		if phase == phases.PhaseStart && opts.skipGateway {
 			warnLabGatewayOutdatedForStart(ctx, os.Stderr, state, ref)
 		}
-		var err error
 		if phase == phases.PhaseAuth {
 			err = runAuth(ctx, state, ref, false)
 		} else {
@@ -695,6 +692,10 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		}
 		if err != nil {
 			return fmt.Errorf("phase %s failed: %w", phase, err)
+		}
+		if missing != "" {
+			printNoPhaseScript(opts.out, phase, ref.Orch, missing)
+			continue
 		}
 
 		if err := phases.Mark(stateDir, id, phase); err != nil {
@@ -996,18 +997,6 @@ func warnRetiredModel(w io.Writer, err error) {
 	fmt.Fprintf(w, "  WARN this lab cannot start with its models: %v\n", err)
 }
 
-// workspaceScript returns the path to orchestrators/<orch>/workspace.sh.
-// Returns ("", nil) when the file is absent (silent skip).
-func workspaceScript(repoDir, orch string) (string, error) {
-	p := filepath.Join(repoDir, "orchestrators", orch, "workspace.sh")
-	if _, err := os.Stat(p); os.IsNotExist(err) {
-		return "", nil
-	} else if err != nil {
-		return "", err
-	}
-	return p, nil
-}
-
 func orchestratorOptionalScript(repoDir, orch, script string) (string, error) {
 	p := filepath.Join(repoDir, "orchestrators", orch, script)
 	if _, err := os.Stat(p); os.IsNotExist(err) {
@@ -1018,7 +1007,7 @@ func orchestratorOptionalScript(repoDir, orch, script string) (string, error) {
 	return p, nil
 }
 
-// optionalPhaseScript is orchestratorOptionalScript for a phase that skips a missing
+// optionalPhaseScript is orchestratorOptionalScript for a command that reports a missing
 // script. An orchestrator that does not exist has no script either: that is an error.
 func optionalPhaseScript(repoDir, orch, script string) (string, error) {
 	p, err := orchestratorOptionalScript(repoDir, orch, script)
@@ -1026,6 +1015,25 @@ func optionalPhaseScript(repoDir, orch, script string) (string, error) {
 		_, err = config.InstallScript(repoDir, orch)
 	}
 	return p, err
+}
+
+// missingPhaseScript names the script without which the workspace or start phase is not
+// marked as done, when the orchestrator does not have it.
+func missingPhaseScript(repoDir, orch string, phase phases.Phase) (string, error) {
+	name := ""
+	switch phase {
+	case phases.PhaseWorkspace:
+		name = "workspace.sh"
+	case phases.PhaseStart:
+		name = "start.sh"
+	default:
+		return "", nil
+	}
+	script, err := optionalPhaseScript(repoDir, orch, name)
+	if err != nil || script != "" {
+		return "", err
+	}
+	return name, nil
 }
 
 func printNoPhaseScript(w io.Writer, phase phases.Phase, orch, script string) {
@@ -1115,7 +1123,7 @@ func runDoctor(ctx context.Context, state *RootState, ref config.LabRef, fix boo
 			return nil
 		},
 		func() error {
-			script, err := orchestratorOptionalScript(state.RepoDir, ref.Orch, "doctor.sh")
+			script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "doctor.sh")
 			if err != nil {
 				return err
 			}
@@ -1221,12 +1229,9 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		if err := execScriptWithRef(ctx, state, ref, trustScript, baseEnv); err != nil {
 			return fmt.Errorf("trust workspace mirror: %w", err)
 		}
-		script, err := workspaceScript(repoDir, orch)
-		if err != nil {
+		script, err := optionalPhaseScript(repoDir, orch, "workspace.sh")
+		if err != nil || script == "" {
 			return err
-		}
-		if script == "" {
-			return nil // no workspace.sh = skip silently
 		}
 		if err := prepareOrchestratorProfileRuntime(ctx, state, ref, baseEnv, clearProfile); err != nil {
 			return err

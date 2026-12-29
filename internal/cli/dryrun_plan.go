@@ -131,9 +131,13 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 			(&dryRunPlan{out: stdout}).Step("workspace", "No repository configured; workspace phase would be skipped")
 			return nil
 		}
-		script, err := workspaceScript(state.RepoDir, ref.Orch)
-		if err != nil || script == "" {
+		script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "workspace.sh")
+		if err != nil {
 			return err
+		}
+		if script == "" {
+			printNoPhaseScript(stdout, phase, ref.Orch, "workspace.sh")
+			return nil
 		}
 		return planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts)
 	case phases.PhaseAuth:

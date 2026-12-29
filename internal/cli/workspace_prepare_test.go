@@ -518,10 +518,16 @@ func TestUpWithoutTheWorkspaceMarkerKeepsWhatTheLabPushed(t *testing.T) {
 	onLabOnly := commitFile(t, r.agent, "more-agent-work")
 	gitOutput(t, r.agent, "push", "-q", "origin", "main", "lab-only")
 	updated := commitFile(t, r.source, "source-work")
+	orchDir := filepath.Join(r.state.RepoDir, "orchestrators", r.ref.Orch)
+	require.NoError(t, os.MkdirAll(orchDir, 0o755))
+	for _, script := range []string{"install.sh", "workspace.sh"} {
+		require.NoError(t, os.WriteFile(filepath.Join(orchDir, script), []byte("#!/bin/bash\n"), 0o755))
+	}
 	run := r.mock.ExecResponder
 	r.mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
-		if strings.Contains(strings.Join(req.Argv, " "), "trust-mirror.sh") {
-			return driver.MockExecResponse{} // It is not part of this test's lab.
+		argv := strings.Join(req.Argv, " ")
+		if strings.Contains(argv, "trust-mirror.sh") || strings.Contains(argv, "workspace.sh") {
+			return driver.MockExecResponse{} // They are not part of this test's lab.
 		}
 		return run(id, req)
 	}

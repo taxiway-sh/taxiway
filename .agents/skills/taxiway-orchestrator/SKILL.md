@@ -83,8 +83,8 @@ these)
 every adapter)
 
 - *Contract extension*, such as the `stop.sh` hook #185 added: the script
-  lookup in `internal/config/config.go` (`StopScript`), the `internal/cli`
-  command that calls the hook (`aliases.go` for `reset`) and its tests
+  lookup in `internal/cli/up.go` (`orchestratorOptionalScript`), the command
+  that calls the hook (`aliases.go` for `reset`) and its tests
   (`aliases_test.go`), the shared script tests under
   `tests/scripts/infra/commands/` (`test_reset.sh`), and the hook in existing
   adapters when they need it, with its test (`orchestrators/gastown/stop.sh`,

@@ -125,10 +125,12 @@ flowchart LR
 | `auth` | Agent scripts | Run interactive authentication when needed |
 | `start` | Orchestrator adapter | Start runtime sessions |
 
-An orchestrator can have no `verify.sh` or `start.sh`. `taxiway up`, and the
-command of the phase alone, then say that the script is missing. Without
-`verify.sh`, the agents are still verified and the phase is done. Without
-`start.sh`, nothing runs and the phase is not marked as done.
+An orchestrator can have no `verify.sh`, `workspace.sh` or `start.sh`.
+`taxiway up`, and the command of the phase alone, then say that the script is
+missing. Without `verify.sh`, the agents are still verified and the phase is done.
+Without `workspace.sh`, Taxiway still prepares the lab's copy of the repository,
+but the phase is not marked as done. Without `start.sh`, nothing runs and the
+phase is not marked as done.
 
 ### Verify and doctor
 
@@ -145,7 +147,8 @@ its own scripts:
 `taxiway doctor` checks the tools of the lab, then runs the orchestrator's
 `doctor.sh`, then the `verify.sh` and the `doctor.sh` of each agent. It names each
 missing `doctor.sh`, goes on after a failed check, and reports all failures at the
-end. With `--fix`, the scripts get `TAXIWAY_DOCTOR_FIX=true`: Gas Town and Gas City
+end. It stops early only when the lab is down or no longer sees Taxiway's scripts.
+With `--fix`, the scripts get `TAXIWAY_DOCTOR_FIX=true`: Gas Town and Gas City
 then run their own repair, and Claude Code and Codex say that they have none.
 
 ## Driver Boundary
