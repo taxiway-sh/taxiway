@@ -213,7 +213,8 @@ command had reached. Taxiway never reads it back. Each line is one JSON object:
 | `lab_name` | The lab's id, only in the events of an agent login |
 | `fields` | The rest of the event: `phase` (`start` or `done`), and `agent` for a login; `agent`, `requested`, `actual` and `executable` for `agent-version` |
 
-The file grows with each command; lines written by an earlier release keep their form.
+A step that fails has a `start` without a `done`. The file grows with each command;
+lines written by an earlier release keep their form.
 
 Langfuse traces come from LiteLLM model traffic, not from Taxiway's internal
 phase events.
