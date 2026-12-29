@@ -42,6 +42,36 @@ whole repositories, so `--repo-path` is ignored with a warning. Without
 `gc init` fetches the selected template's pack from GitHub, pinned by commit, so
 the lab needs network access to GitHub when the city is created.
 
+### The Commit in Your Repository
+
+Gas City keeps the task store of a rig in the repository itself, under `.beads/`.
+`gc rig add` therefore leaves one local commit in the lab's clone, `/lab/work/<repo>`:
+`bd init: initialize beads issue tracking`. Uncommitted changes to `.gitignore` and to
+files under `.beads/` follow. This is expected.
+
+A push from this checkout stays in the
+[lab's own copy](../reference/concepts.md#workspace-repositories) of your repository,
+but takes Gas City's commit with it, whether you or an agent runs it. To push a change
+of your own without that commit, start another worktree from the branch that the lab
+works on, the one of `--repo-ref` or the default one:
+
+```bash
+cd /lab/work/<repo>
+git fetch origin
+git worktree add --no-track -b my-change /lab/work/my-change '@{upstream}'
+cd /lab/work/my-change
+# edit and commit, then:
+git push origin my-change
+```
+
+If `--repo-ref` is a tag, there is no such branch: give the tag instead of
+`'@{upstream}'`. Polecats see your change once `git push origin HEAD:<branch>`, from a
+worktree started from `origin/<branch>`, has put it in the branch that they start from:
+the repository's default branch, or the target set on their task.
+
+Do not remove the commit with `git reset --hard`: that also deletes files under
+`.beads/` that Gas City uses.
+
 ## Gateway Routing
 
 Taxiway edits only two keys of Gas City's own `city.toml`: one
