@@ -687,7 +687,7 @@ func TestListAndRmCommandsHaveTheSameAliases(t *testing.T) {
 			check(cmd.Commands()...)
 		}
 	}
-	check(newListCmd(state), newRmCmd(state), newRecordCmd(state), newObserveCmd(state))
+	check(newListCmd(state), newRmCmd(state), newRecordCmd(state), newObserveCmd(state), newCredentialsCmd(state))
 	require.Equal(t, 5, found)
 }
 
