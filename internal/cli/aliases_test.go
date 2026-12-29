@@ -718,8 +718,6 @@ func TestStart_Force(t *testing.T) {
 	}
 	require.NotNil(t, startEnv, "ExecEnvLog entry for start.sh should not be nil")
 	require.Equal(t, "true", startEnv["TAXIWAY_FORCE"], "expected TAXIWAY_FORCE=true with --force")
-	require.NotEmpty(t, startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
-	require.NotEqual(t, "8080", startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
 }
 
 func TestStart_MissingScript(t *testing.T) {

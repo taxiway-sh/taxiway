@@ -102,6 +102,9 @@ From this shell:
 
 Without `--repo`, the shell opens in `$HOME`.
 
+On Lima, Taxiway forwards the Gas Town dashboard (guest port `8080`) to a per-lab
+host port and prints its URL at start. Docker labs do not publish it.
+
 ## Rig And Crew Name Sanitization
 
 Gas Town rejects hyphens, dots, spaces, and path separators in rig and crew

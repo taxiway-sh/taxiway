@@ -152,7 +152,8 @@ Driver-specific runtime behavior is documented in [Drivers](../README.md#drivers
 
 Orchestrator adapters live under `orchestrators/<type>/`. Agent installers live
 under `agents/<agent>/`. The adapter manifest declares which agents are
-currently supported by that adapter.
+currently supported by that adapter, and the guest port, if any, that Taxiway
+forwards from a Lima lab to the host.
 
 ```mermaid
 flowchart LR
