@@ -705,7 +705,8 @@ func TestProxyRuntimeSupportsIsolatedE2EStack(t *testing.T) {
 }
 
 // The CLI's own calls go to IPv4 loopback and name the route in the Host header: they
-// must not depend on whether localhost gives 127.0.0.1 or ::1 first.
+// must not depend on whether localhost gives 127.0.0.1 or ::1 first. The BaseURL
+// assertions hold the address; this test adds a real request and its Host header.
 func TestProxyHealthCheckUsesIPv4LoopbackWithTheRouteHost(t *testing.T) {
 	// Listens on IPv4 only, like a port published without IPv6.
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
