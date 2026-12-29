@@ -449,7 +449,8 @@ func driverForRef(state *RootState, ref config.LabRef) (driver.Driver, error) {
 	if ref.Driver == "" {
 		return nil, fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
 	}
-	if ref.Driver == state.Driver.Name() {
+	// A command that selects no driver still reaches a lab through its own.
+	if state.Driver != nil && ref.Driver == state.Driver.Name() {
 		return state.Driver, nil
 	}
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)

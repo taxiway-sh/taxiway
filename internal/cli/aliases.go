@@ -28,10 +28,7 @@ func newCreateCmd(state *RootState) *cobra.Command {
 		Long:              "Create the lab, or start an existing one. A gateway that is already set up is started with it.\n\n" + labNameHelpText() + "\n\nPass --type <orch> to choose the orchestrator type. If omitted, --type defaults to claude-code.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -109,10 +106,7 @@ func newRmCmd(state *RootState) *cobra.Command {
 		Short:             "Delete a lab",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -200,10 +194,7 @@ func newStartCmd(state *RootState) *cobra.Command {
 		Short:             "Start lab runtime sessions",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -257,10 +248,7 @@ func newGatewayCmd(state *RootState) *cobra.Command {
 		Short:             "Reconcile lab gateway access; restarts a gateway whose configuration changed",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -297,10 +285,7 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 		Short:             "Prepare the lab workspace",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -320,7 +305,7 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 				}
 			}
 			// A refused repository must not leave the new settings saved.
-			if err := checkWorkspaceRepo(ref, repo); err != nil {
+			if err := checkWorkspaceRepo(ref.Lab, ref.Workspace, repo); err != nil {
 				return err
 			}
 			if _, err := applySettingsFromFlags(ctx, state, id, &ref, setValues, clearSet); err != nil {
@@ -351,18 +336,19 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
-func checkWorkspaceRepo(ref config.LabRef, repo string) error {
+// checkWorkspaceRepo refuses a repository other than the one saved for the lab.
+func checkWorkspaceRepo(lab string, saved *config.Workspace, repo string) error {
 	if repo == "" {
 		return nil
 	}
 	if err := validateRepoURL(repo); err != nil {
 		return err
 	}
-	if ref.Workspace != nil && ref.Workspace.Repo != "" && ref.Workspace.Repo != repo {
+	if saved != nil && saved.Repo != "" && saved.Repo != repo {
 		return fmt.Errorf(
 			"refusing to switch workspace repo for lab %q: existing=%q requested=%q\n"+
 				anotherRepositoryAdvice,
-			ref.Lab, ref.Workspace.Repo, repo, repo, ref.Lab,
+			lab, saved.Repo, repo, repo, lab,
 		)
 	}
 	return nil
@@ -391,10 +377,7 @@ func newInstallCmd(state *RootState) *cobra.Command {
 		Short:             "Install the lab orchestrator and agents",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -433,10 +416,7 @@ func newVerifyCmd(state *RootState) *cobra.Command {
 		Short:             "Verify the lab orchestrator and agents",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -486,10 +466,7 @@ func newBootstrapCmd(state *RootState) *cobra.Command {
 		Short:             "Install system dependencies in the lab",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -531,10 +508,7 @@ func newDoctorCmd(state *RootState) *cobra.Command {
 		Short:             "Diagnose the lab environment",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -566,10 +540,7 @@ func newResetCmd(state *RootState) *cobra.Command {
 		Short:             "Reset the lab and clear phase markers",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {

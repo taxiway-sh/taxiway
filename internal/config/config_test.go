@@ -391,6 +391,29 @@ settings:
 	require.ErrorContains(t, err, `setting "version" has both default and default_note`)
 }
 
+// Gas City holds agents asleep after a few restarts of a lab that was stopped under them.
+func TestGascityStopsBeforeDown(t *testing.T) {
+	root := filepath.Join("..", "..")
+	manifest, err := LoadOrchManifest(root, "gascity")
+	require.NoError(t, err)
+	require.True(t, manifest.StopBeforeDown)
+}
+
+func TestShippedAdaptersThatStopBeforeDownHaveAStopScript(t *testing.T) {
+	root := filepath.Join("..", "..")
+	manifests, err := filepath.Glob(filepath.Join(root, "orchestrators", "*", "manifest.yaml"))
+	require.NoError(t, err)
+	require.NotEmpty(t, manifests)
+	for _, path := range manifests {
+		orch := filepath.Base(filepath.Dir(path))
+		manifest, err := LoadOrchManifest(root, orch)
+		require.NoError(t, err)
+		if _, hasStop := StopScript(root, orch); manifest.StopBeforeDown {
+			require.True(t, hasStop, orch)
+		}
+	}
+}
+
 // Every shipped setting says what happens when it is omitted.
 func TestShippedSettingsDeclareTheirDefault(t *testing.T) {
 	root := filepath.Join("..", "..")
