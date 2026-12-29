@@ -57,9 +57,10 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
   from the agent's manifest. Without a `model` setting, the lab's gateway gets
   the `model` of `agents/<agent>/manifest.yaml`, but the scripts get no
   `TAXIWAY_SET_MODEL`.
-- `ports` in the same manifest: the guest port of a dashboard or API, one at
-  most. Taxiway forwards it to the host for a Lima lab only, and `start.sh` gets
-  the host port in `TAXIWAY_<NAME>_HOST_PORT`.
+- `ports` in the same manifest: the `name` and `guest_port` of a dashboard or
+  API, one at most. Taxiway forwards it to the host for a Lima lab only, and
+  `start.sh` gets the host port in `TAXIWAY_<PORT NAME>_HOST_PORT`, for example
+  `TAXIWAY_DASHBOARD_HOST_PORT`.
 - `orchestrators/<name>/install.sh`, `verify.sh`, `workspace.sh`, `start.sh`,
   `doctor.sh`, and `stop.sh` when the adapter starts services; shared helpers
   in `orchestrators/<name>/lib.sh`.
