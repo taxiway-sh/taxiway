@@ -321,16 +321,18 @@ if city_is_suspended; then
     report_suspended_city
 else
     log "Waiting for Gas City agent sessions"
-    if (cd "$GASCITY_CITY_DIR" && wait_for_agents "$READY_TIMEOUT"); then
-        (cd "$GASCITY_CITY_DIR" && timeout 30 gc session list) || true
-    # The first check may have failed or timed out while the city was starting.
-    elif city_is_suspended; then
-        report_suspended_city
-    else
-        (cd "$GASCITY_CITY_DIR" && timeout 30 gc session list) >&2 || true
-        tail -n 40 "$HOME/.gc/supervisor.log" >&2 2>/dev/null || true
-        exit 1
-    fi
+    wait_status=0
+    (cd "$GASCITY_CITY_DIR" && wait_for_agents "$READY_TIMEOUT") || wait_status=$?
+    case "$wait_status" in
+        0) (cd "$GASCITY_CITY_DIR" && timeout 30 gc session list) || true ;;
+        # The first check may have failed or timed out while the city was starting.
+        3) report_suspended_city ;;
+        *)
+            (cd "$GASCITY_CITY_DIR" && timeout 30 gc session list) >&2 || true
+            tail -n 40 "$HOME/.gc/supervisor.log" >&2 2>/dev/null || true
+            exit 1
+            ;;
+    esac
 fi
 # Only Lima labs forward the dashboard to the host; Docker labs do not publish it.
 if [[ "${TAXIWAY_GUEST_KIND:-}" == vm && -n "${TAXIWAY_DASHBOARD_HOST_PORT:-}" ]]; then
