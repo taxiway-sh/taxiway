@@ -38,6 +38,107 @@ func TestStoreRejectsUntrustedArtifactPaths(t *testing.T) {
 	}
 }
 
+func TestStoreFindsCastsAfterStateDirectoryMoves(t *testing.T) {
+	from, to := t.TempDir(), filepath.Join(t.TempDir(), "moved")
+	store := NewStore(from, "demo")
+	require.NoError(t, store.Save(Index{Sessions: []Session{{
+		ID: "one", Name: "one", Lab: "demo", State: StateStopped,
+		CastPath: "/lab/recordings/one.cast", CastPathHost: filepath.Join(store.Dir(), "one.cast"),
+	}}}))
+	require.NoError(t, os.WriteFile(filepath.Join(store.Dir(), "one.cast"), []byte("evidence"), 0o600))
+	require.NoError(t, os.Rename(from, to))
+	// Another state directory took the old place: its cast is not ours.
+	require.NoError(t, os.MkdirAll(store.Dir(), 0o700))
+	old := filepath.Join(store.Dir(), "one.cast")
+	require.NoError(t, os.WriteFile(old, []byte("not ours"), 0o600))
+
+	moved := NewStore(to, "demo")
+	idx, err := moved.Load()
+	require.NoError(t, err)
+	require.Len(t, idx.Sessions, 1)
+	cast := filepath.Join(moved.Dir(), "one.cast")
+	require.Equal(t, cast, idx.Sessions[0].CastPathHost)
+	data, err := moved.ReadCast(idx.Sessions[0])
+	require.NoError(t, err)
+	require.Equal(t, "evidence", string(data))
+
+	require.NoError(t, moved.RemoveCast(idx.Sessions[0]))
+	require.NoFileExists(t, cast)
+	require.FileExists(t, old)
+}
+
+func TestStoreKeepsMovedCastsInsideRecordings(t *testing.T) {
+	elsewhere := t.TempDir()
+	cases := map[string]Session{
+		"another directory":      {CastPathHost: filepath.Join(elsewhere, "one.cast")},
+		"another directory, lab": {CastPathHost: filepath.Join(elsewhere, "one.cast"), CastPath: "/lab/recordings/one.cast"},
+		"another lab":            {CastPathHost: filepath.Join(elsewhere, "other", "recordings", "one.cast")},
+		"below recordings":       {CastPathHost: filepath.Join(elsewhere, "demo", "recordings", "sub", "one.cast")},
+		"parent of recordings":   {CastPathHost: filepath.Join(elsewhere, "demo", "recordings") + "/../one.cast"},
+		"recordings itself":      {CastPathHost: filepath.Join(elsewhere, "demo", "recordings")},
+		"parent as a name":       {CastPathHost: filepath.Join(elsewhere, "demo", "recordings") + "/...cast"},
+		"another file type":      {CastPathHost: filepath.Join(elsewhere, "demo", "recordings", "recordings.json")},
+		"another name in lab":    {CastPathHost: filepath.Join(elsewhere, "demo", "recordings", "one.cast"), CastPath: "/lab/recordings/two.cast"},
+		"another place in lab":   {CastPathHost: filepath.Join(elsewhere, "demo", "recordings", "one.cast"), CastPath: "/etc/one.cast"},
+		"link in recordings":     {CastPathHost: filepath.Join(elsewhere, "demo", "recordings", "link.cast"), CastPath: "/lab/recordings/link.cast"},
+	}
+	for name, session := range cases {
+		t.Run(name, func(t *testing.T) {
+			store := NewStore(t.TempDir(), "demo")
+			require.NoError(t, store.Save(Index{}))
+			outside := filepath.Join(t.TempDir(), "outside.cast")
+			require.NoError(t, os.WriteFile(outside, []byte("outside evidence"), 0o600))
+			require.NoError(t, os.Symlink(outside, filepath.Join(store.Dir(), "link.cast")))
+			session.ID, session.Name, session.State = "one", "one", StateStopped
+			data, err := json.Marshal(Index{Sessions: []Session{session}})
+			require.NoError(t, err)
+			require.NoError(t, os.WriteFile(store.path, data, 0o600))
+
+			_, err = store.Load()
+			require.ErrorContains(t, err, `recording entry "one"`)
+			idx, err := store.LoadValid()
+			require.NoError(t, err)
+			require.Empty(t, idx.Sessions)
+			require.Len(t, idx.Invalid, 1)
+			_, err = store.ReadCast(session)
+			require.Error(t, err)
+			require.Error(t, store.Save(Index{Sessions: []Session{session}}))
+			kept, err := os.ReadFile(outside)
+			require.NoError(t, err)
+			require.Equal(t, "outside evidence", string(kept))
+		})
+	}
+}
+
+func TestStoreKeepsValidEntriesNextToInvalidOnes(t *testing.T) {
+	store := NewStore(t.TempDir(), "demo")
+	require.NoError(t, store.Save(Index{}))
+	outside := filepath.Join(t.TempDir(), "sentinel.cast")
+	require.NoError(t, os.WriteFile(outside, []byte("outside evidence"), 0o600))
+	invalid := Session{ID: "bad", Name: "bad", State: StateStopped, CastPath: "/lab/recordings/bad.cast", CastPathHost: outside}
+	data, err := json.Marshal(Index{Sessions: []Session{{ID: "good", Name: "good", State: StateStopped}, invalid}})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(store.path, data, 0o600))
+
+	_, err = store.Load()
+	require.ErrorContains(t, err, `recording entry "bad"`)
+	require.ErrorContains(t, err, store.path)
+	idx, err := store.LoadValid()
+	require.NoError(t, err)
+	require.Len(t, idx.Sessions, 1)
+	require.Equal(t, "good", idx.Sessions[0].ID)
+	require.Len(t, idx.Invalid, 1)
+	require.Error(t, store.RemoveCast(idx.Invalid[0].Session))
+	require.FileExists(t, outside)
+
+	require.NoError(t, store.Save(idx))
+	idx, err = store.LoadValid()
+	require.NoError(t, err)
+	require.Len(t, idx.Sessions, 1)
+	require.Len(t, idx.Invalid, 1)
+	require.Equal(t, invalid, idx.Invalid[0].Session)
+}
+
 func TestStoreCastOperationsRemainContainedAfterIndexLoad(t *testing.T) {
 	store := NewStore(t.TempDir(), "demo")
 	cast := filepath.Join(store.Dir(), "safe.cast")
