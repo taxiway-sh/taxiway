@@ -65,8 +65,8 @@ func (d *DockerDriver) idDir(id string) string {
 	return filepath.Join(d.stateDir, config.LabDirOf(id))
 }
 
-// dockerCmd runs a docker command and returns the combined output.
-// It is a helper that sets no-TTY mode suitable for non-interactive calls.
+// dockerCmd runs a docker command without a terminal and returns its stdout. When
+// docker itself runs and fails, the error is an *exec.ExitError with its stderr.
 func dockerCmd(ctx context.Context, args ...string) ([]byte, error) {
 	//nolint:gosec
 	cmd := exec.CommandContext(ctx, "docker", args...)
@@ -512,10 +512,7 @@ func (d *DockerDriver) Copy(_ context.Context, id, srcHost, dstlab string) error
 
 // Shell opens an interactive bash shell inside the container.
 func (d *DockerDriver) Shell(_ context.Context, id, workdir string) error {
-	if workdir == "" {
-		workdir = "/lab"
-	}
-	args := append(dockerUserExecArgs(), "-it", "-w", workdir, id, "bash", "-l")
+	args := append(dockerUserExecArgs(), "-it", "-w", guestWorkdir(workdir), id, "bash", "-l")
 	cmd := exec.Command("docker", args...) //nolint:gosec
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
@@ -525,10 +522,7 @@ func (d *DockerDriver) Shell(_ context.Context, id, workdir string) error {
 
 // ShellExec opens an interactive shell and executes shellCmd inside the container.
 func (d *DockerDriver) ShellExec(_ context.Context, id, workdir, shellCmd string) error {
-	if workdir == "" {
-		workdir = "/lab"
-	}
-	args := append(dockerUserExecArgs(), "-it", "-w", workdir, id, "bash", "-c", shellCmd)
+	args := append(dockerUserExecArgs(), "-it", "-w", guestWorkdir(workdir), id, "bash", "-c", shellCmd)
 	cmd := exec.Command("docker", args...) //nolint:gosec
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
@@ -537,10 +531,6 @@ func (d *DockerDriver) ShellExec(_ context.Context, id, workdir, shellCmd string
 }
 
 func (d *DockerDriver) InteractiveExec(ctx context.Context, id string, req InteractiveExecRequest) error {
-	workdir := req.Workdir
-	if workdir == "" {
-		workdir = "/lab"
-	}
 	if len(req.Argv) == 0 {
 		return fmt.Errorf("docker: InteractiveExec called with empty argv")
 	}
@@ -552,7 +542,7 @@ func (d *DockerDriver) InteractiveExec(ctx context.Context, id string, req Inter
 	for k, v := range req.Env {
 		args = append(args, "-e", k+"="+v)
 	}
-	args = append(args, "-w", workdir, id)
+	args = append(args, "-w", guestWorkdir(req.Workdir), id)
 	args = append(args, req.Argv...)
 
 	//nolint:gosec
@@ -576,34 +566,20 @@ func (d *DockerDriver) Exec(ctx context.Context, id string, req ExecRequest) (Ex
 		return ExecResult{}, fmt.Errorf("docker: Exec called with empty argv")
 	}
 
-	workdir := req.Workdir
-	if workdir == "" {
-		workdir = "/lab"
-	}
-
-	// docker exec -w <workdir> <id> <argv...>
-	execArgs := dockerUserExecArgs()
+	// docker exec -e KEY=VALUE ... -w <workdir> <id> <argv...>
+	args := dockerUserExecArgs()
 	if req.Stdin != nil {
-		execArgs = append(execArgs, "-i") // Without it, docker exec drops the input.
+		args = append(args, "-i") // Without it, docker exec drops the input.
 	}
-	dockerArgs := append(slices.Clone(execArgs), "-w", workdir, id) //nolint:gocritic
-	dockerArgs = append(dockerArgs, req.Argv...)
+	for _, k := range slices.Sorted(maps.Keys(req.Env)) {
+		args = append(args, "-e", k+"="+req.Env[k])
+	}
+	args = append(args, "-w", guestWorkdir(req.Workdir), id)
+	args = append(args, req.Argv...)
 
 	//nolint:gosec
-	cmd := exec.CommandContext(ctx, "docker", dockerArgs...)
-
-	// Build environment: docker exec -e KEY=VALUE ...
-	if len(req.Env) > 0 {
-		envArgs := make([]string, 0, len(req.Env)*2+len(dockerArgs))
-		envArgs = append(envArgs, execArgs...)
-		for k, v := range req.Env {
-			envArgs = append(envArgs, "-e", k+"="+v)
-		}
-		envArgs = append(envArgs, "-w", workdir, id)
-		envArgs = append(envArgs, req.Argv...)
-		//nolint:gosec
-		cmd = exec.CommandContext(ctx, "docker", envArgs...)
-	}
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	limitOutputWait(ctx, cmd)
 	cmd.Stdin = req.Stdin
 
 	stdout := req.Stdout
@@ -635,37 +611,14 @@ func (d *DockerDriver) Exec(ctx context.Context, id string, req ExecRequest) (Ex
 		pw.Close()
 		<-errCh
 
-		dur := time.Since(start)
-		code := 0
-		if runErr != nil {
-			if exitErr, ok := runErr.(*exec.ExitError); ok {
-				code = exitErr.ExitCode()
-			} else if ctx.Err() != nil {
-				return ExecResult{ExitCode: -1, Duration: dur}, fmt.Errorf("docker exec: %w", ErrExecTimeout)
-			} else {
-				return ExecResult{}, runErr
-			}
-		}
-		return ExecResult{ExitCode: code, Duration: dur}, nil
+		return execResult(ctx, "docker exec", runErr, time.Since(start))
 	}
 
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 
 	runErr := cmd.Run()
-	dur := time.Since(start)
-
-	code := 0
-	if runErr != nil {
-		if exitErr, ok := runErr.(*exec.ExitError); ok {
-			code = exitErr.ExitCode()
-		} else if ctx.Err() != nil {
-			return ExecResult{ExitCode: -1, Duration: dur}, fmt.Errorf("docker exec: %w", ErrExecTimeout)
-		} else {
-			return ExecResult{}, runErr
-		}
-	}
-	return ExecResult{ExitCode: code, Duration: dur}, nil
+	return execResult(ctx, "docker exec", runErr, time.Since(start))
 }
 
 func dockerUserExecArgs() []string {

@@ -4,7 +4,9 @@ package driver
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"os/exec"
 	"time"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
@@ -14,6 +16,49 @@ import (
 // ErrExecTimeout is returned by Exec when the context deadline is exceeded
 // before the command completes.
 var ErrExecTimeout = errors.New("exec timeout")
+
+const labRoot = "/lab"
+
+// guestWorkdir returns the directory in which a command starts: /lab when its
+// caller names none.
+func guestWorkdir(workdir string) string {
+	if workdir == "" {
+		return labRoot
+	}
+	return workdir
+}
+
+// execResult turns the end of a command into the result of Exec, in the same way
+// for every driver. Go reports a command that the context stopped as killed, without
+// naming the context, so only a command that ended by itself has an exit code here.
+func execResult(ctx context.Context, tool string, runErr error, dur time.Duration) (ExecResult, error) {
+	var exitErr *exec.ExitError
+	exited := errors.As(runErr, &exitErr)
+	switch {
+	case runErr == nil, errors.Is(runErr, exec.ErrWaitDelay): // it succeeded, whatever still holds its output
+		return ExecResult{Duration: dur}, nil
+	case exited && exitErr.Exited():
+		return ExecResult{ExitCode: exitErr.ExitCode(), Duration: dur}, nil
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		return ExecResult{ExitCode: -1, Duration: dur}, fmt.Errorf("%s: %w", tool, ErrExecTimeout)
+	case ctx.Err() != nil:
+		return ExecResult{ExitCode: -1, Duration: dur}, fmt.Errorf("%s: %w", tool, ctx.Err())
+	case exited:
+		return ExecResult{ExitCode: exitErr.ExitCode(), Duration: dur}, nil
+	}
+	return ExecResult{}, runErr
+}
+
+// limitOutputWait keeps a child process that outlives a command, and holds its
+// output open, from delaying the answer, whether the command ended or was stopped.
+// It applies when the context can end, by a deadline or a cancellation; without
+// that, a command still waits for all of its output. It does not limit the reader of
+// ExecRequest.Events, which waits for the end of stdout.
+func limitOutputWait(ctx context.Context, cmd *exec.Cmd) {
+	if ctx.Done() != nil {
+		cmd.WaitDelay = time.Second
+	}
+}
 
 // Driver is the central abstraction for lab lifecycle operations.
 // All CLI commands call only methods on Driver, never tool-specific CLIs directly.
@@ -68,7 +113,10 @@ type CreateOptions struct {
 type ExecRequest struct {
 	Workdir string
 	Argv    []string
-	Env     map[string]string
+	// Env reaches the command on Docker, but not in a Lima guest: limactl does not
+	// forward it by default. A command that needs a variable on every driver takes it in Argv,
+	// with env NAME=value, as the phase scripts do.
+	Env map[string]string
 	// Inspect marks an explicitly read-only execution. Dry-run drivers forward
 	// inspection requests while continuing to suppress normal executions.
 	Inspect bool
@@ -86,7 +134,7 @@ type ExecRequest struct {
 type InteractiveExecRequest struct {
 	Workdir string
 	Argv    []string
-	Env     map[string]string
+	Env     map[string]string // does not reach a Lima guest, as in ExecRequest
 }
 
 // ExecResult is returned by Exec.

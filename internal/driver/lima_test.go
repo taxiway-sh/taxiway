@@ -739,7 +739,7 @@ func TestLimaStartHonorsCancellation(t *testing.T) {
 	require.NoFileExists(t, logPath)
 }
 
-func TestLimaCreateFailurePreservesTemplateWithoutCreatedMarker(t *testing.T) {
+func TestLimaCreateFailurePreservesTemplateAndCreatedMarker(t *testing.T) {
 	logPath := installFakeLimactl(t, `#!/bin/sh
 printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
 printf 'guest provisioning failed\n' >&2
@@ -756,7 +756,7 @@ exit 7
 	require.ErrorContains(t, err, "guest provisioning failed")
 	renderedPath := filepath.Join(stateDir, "demo", "agent-lab.yaml")
 	require.FileExists(t, renderedPath)
-	require.NoFileExists(t, filepath.Join(stateDir, "demo", "created_at"))
+	require.FileExists(t, filepath.Join(stateDir, "demo", "created_at"))
 	require.Equal(t, []string{"start --timeout=20m0s --name=taxiway-demo " + renderedPath}, readCommandLog(t, logPath))
 }
 

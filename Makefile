@@ -1,4 +1,4 @@
-.PHONY: build snapshot completion completion-bash completion-fish completion-zsh test test-unit test-e2e test-e2e-only test-e2e-clean test-e2e-clean-list test-e2e-up test-e2e-prepare-run test-e2e-phase-by-phase test-e2e-codex test-e2e-codex-up test-e2e-codex-prepare-run test-e2e-codex-phase-by-phase test-e2e-claude-code test-e2e-claude-code-up test-e2e-claude-code-prepare-run test-e2e-claude-code-phase-by-phase test-e2e-gastown test-e2e-gastown-up test-e2e-gastown-prepare-run test-e2e-gastown-phase-by-phase test-e2e-gascity test-e2e-gascity-up test-e2e-gascity-prepare-run test-e2e-gascity-phase-by-phase lint lint-scripts lint-agent-docs test-scripts
+.PHONY: build snapshot completion completion-bash completion-fish completion-zsh test test-unit test-e2e test-e2e-only test-e2e-clean test-e2e-clean-list test-e2e-up test-e2e-prepare-run test-e2e-phase-by-phase test-e2e-codex test-e2e-codex-up test-e2e-codex-prepare-run test-e2e-codex-phase-by-phase test-e2e-claude-code test-e2e-claude-code-up test-e2e-claude-code-prepare-run test-e2e-claude-code-phase-by-phase test-e2e-gastown test-e2e-gastown-up test-e2e-gastown-prepare-run test-e2e-gastown-phase-by-phase test-e2e-gascity test-e2e-gascity-up test-e2e-gascity-prepare-run test-e2e-gascity-phase-by-phase vet-e2e lint lint-scripts lint-agent-docs test-scripts
 
 .PHONY: test-release-tools
 
@@ -63,6 +63,10 @@ test-release-tools: ## Test the local release qualification helper (no labs/acco
 
 test-unit:
 	go test ./...
+
+## vet-e2e: vet the Go code, end-to-end tests included, without running it
+vet-e2e:
+	go vet -tags=e2e ./...
 
 ## test-e2e: run end-to-end tests (requires a running Docker daemon)
 ## Usage: make test-e2e

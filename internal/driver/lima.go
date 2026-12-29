@@ -101,6 +101,11 @@ func (l *LimaDriver) Create(ctx context.Context, id string, opts CreateOptions) 
 		return fmt.Errorf("lima driver: Lab, Orch, RepoDir, GitDir, RecordingsDir, TemplatePath are all required")
 	}
 
+	// As the Docker driver does, so that a creation cut short still has its date.
+	if err := config.EnsureCreatedAt(l.stateDir, id); err != nil {
+		return fmt.Errorf("lima: write created_at: %w", err)
+	}
+
 	// Render the template and persist for audit/debug.
 	yamlPath := filepath.Join(l.stateDir, config.LabDirOf(id), "agent-lab.yaml")
 	data := LimaTemplateData{
@@ -114,11 +119,7 @@ func (l *LimaDriver) Create(ctx context.Context, id string, opts CreateOptions) 
 		return err
 	}
 
-	if err := l.startInstance(ctx, id, "--name="+id, yamlPath); err != nil {
-		return err
-	}
-	_ = config.EnsureCreatedAt(l.stateDir, id)
-	return nil
+	return l.startInstance(ctx, id, "--name="+id, yamlPath)
 }
 
 func (l *LimaDriver) Start(ctx context.Context, id string) error {
@@ -362,22 +363,23 @@ func limaOperation(ctx context.Context, args ...string) error {
 	return nil
 }
 
-// limaWorkdirArg defaults to /lab, as the Docker driver does. Without a
-// directory, limactl first tries those of the host, and the errors of the guest's
-// shell come before the command's own output.
-func limaWorkdirArg(workdir string) string {
-	if workdir == "" {
-		workdir = "/lab"
+// limaShellArgs always names a directory: without one, limactl first tries those
+// of the host, and the errors of the guest's shell come before the command's own
+// output.
+func limaShellArgs(id, workdir string, argv ...string) []string {
+	args := []string{"shell", "--workdir=" + guestWorkdir(workdir), id}
+	if len(argv) > 0 {
+		args = append(append(args, "--"), argv...)
 	}
-	return "--workdir=" + workdir
+	return args
 }
 
 // Shell opens an interactive shell in the lab at /lab (the lab repo root).
-func (l *LimaDriver) Shell(_ context.Context, id, workdir string) error {
-	if err := l.prepareInternalDirs(context.Background(), id); err != nil {
+func (l *LimaDriver) Shell(ctx context.Context, id, workdir string) error {
+	if err := l.prepareInternalDirs(ctx, id); err != nil {
 		return err
 	}
-	cmd := exec.Command("limactl", "shell", limaWorkdirArg(workdir), id)
+	cmd := exec.CommandContext(ctx, "limactl", limaShellArgs(id, workdir)...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -387,13 +389,11 @@ func (l *LimaDriver) Shell(_ context.Context, id, workdir string) error {
 // ShellExec opens an interactive session in the lab and runs cmd instead of
 // the default shell. cmd is passed via limactl's "--" separator so the
 // process replaces the shell (useful for e.g. "tmux attach-session -t <name>").
-func (l *LimaDriver) ShellExec(_ context.Context, id, workdir, shellCmd string) error {
-	if err := l.prepareInternalDirs(context.Background(), id); err != nil {
+func (l *LimaDriver) ShellExec(ctx context.Context, id, workdir, shellCmd string) error {
+	if err := l.prepareInternalDirs(ctx, id); err != nil {
 		return err
 	}
-	args := []string{"shell", limaWorkdirArg(workdir), id, "--"}
-	args = append(args, "sh", "-c", shellCmd)
-	cmd := exec.Command("limactl", args...)
+	cmd := exec.CommandContext(ctx, "limactl", limaShellArgs(id, workdir, "sh", "-c", shellCmd)...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -401,16 +401,14 @@ func (l *LimaDriver) ShellExec(_ context.Context, id, workdir, shellCmd string) 
 }
 
 func (l *LimaDriver) InteractiveExec(ctx context.Context, id string, req InteractiveExecRequest) error {
-	if err := l.prepareInternalDirs(ctx, id); err != nil {
-		return err
-	}
 	if len(req.Argv) == 0 {
 		return fmt.Errorf("lima: InteractiveExec called with empty argv")
 	}
-	args := []string{"shell", limaWorkdirArg(req.Workdir), id, "--"}
-	args = append(args, req.Argv...)
+	if err := l.prepareInternalDirs(ctx, id); err != nil {
+		return err
+	}
 	//nolint:gosec
-	cmd := exec.CommandContext(ctx, "limactl", args...)
+	cmd := exec.CommandContext(ctx, "limactl", limaShellArgs(id, req.Workdir, req.Argv...)...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -422,14 +420,21 @@ func (l *LimaDriver) InteractiveExec(ctx context.Context, id string, req Interac
 }
 
 func (l *LimaDriver) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
-	if req.ReadOnly {
-		req.Argv = append([]string{"sh", "-c", `test -s /run/lima-boot-done || exit 1; exec "$@"`, "sh"}, req.Argv...)
-	} else if err := l.prepareInternalDirs(ctx, id); err != nil {
-		return ExecResult{}, err
+	if len(req.Argv) == 0 {
+		return ExecResult{}, fmt.Errorf("lima: Exec called with empty argv")
 	}
-	args := append([]string{"shell", limaWorkdirArg(req.Workdir), id, "--"}, req.Argv...)
+	argv := req.Argv
+	if req.ReadOnly {
+		argv = append([]string{"sh", "-c", `test -s /run/lima-boot-done || exit 1; exec "$@"`, "sh"}, argv...)
+	} else if err := l.prepareInternalDirs(ctx, id); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			err = fmt.Errorf("%w: %w", ErrExecTimeout, err)
+		}
+		return ExecResult{ExitCode: -1}, err
+	}
 	//nolint:gosec
-	cmd := exec.CommandContext(ctx, "limactl", args...)
+	cmd := exec.CommandContext(ctx, "limactl", limaShellArgs(id, req.Workdir, argv...)...)
+	limitOutputWait(ctx, cmd)
 	cmd.Stdin = req.Stdin
 
 	stdout := req.Stdout
@@ -466,32 +471,14 @@ func (l *LimaDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 		pw.Close()
 		<-errCh
 
-		dur := time.Since(start)
-		code := 0
-		if runErr != nil {
-			if exitErr, ok := runErr.(*exec.ExitError); ok {
-				code = exitErr.ExitCode()
-			} else {
-				return ExecResult{}, runErr
-			}
-		}
-		return ExecResult{ExitCode: code, Duration: dur}, nil
+		return execResult(ctx, "limactl shell", runErr, time.Since(start))
 	}
 
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 
 	runErr := cmd.Run()
-	dur := time.Since(start)
-	code := 0
-	if runErr != nil {
-		if exitErr, ok := runErr.(*exec.ExitError); ok {
-			code = exitErr.ExitCode()
-		} else {
-			return ExecResult{}, runErr
-		}
-	}
-	return ExecResult{ExitCode: code, Duration: dur}, nil
+	return execResult(ctx, "limactl shell", runErr, time.Since(start))
 }
 
 // prepareInternalDirs fails while the guest boots: Lima's own readiness check
