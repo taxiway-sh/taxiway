@@ -85,16 +85,21 @@ temporary ones such as Gas Town's dogs; it names those still being created.
 |---|---|
 | Being created | Waits, for up to 240 seconds by default, then fails and names it, with the exception below |
 | Asleep, or without a session | Waits for 60 seconds, then names it and succeeds if another permanent agent is active; otherwise waits for up to 240 seconds |
+| Active earlier in the wait, then ended or starting again | Does not wait for it if another permanent agent is active; otherwise waits for up to 240 seconds |
 | Held asleep by Gas City | Names it, with the time when the hold ends, and succeeds if another agent is active |
 
 Gas City holds an agent for about 5 minutes after early ends, or about 30 minutes
 after a usage limit. When no agent of the city is active, the start fails after
-240 seconds: run `taxiway up` again after the hold. There is one exception: when
+240 seconds, unless the city has no permanent agent to wait for: run `taxiway up`
+again after the hold. There is one exception: when
 an agent was active and none was being created at some point of the wait, the
 start succeeds in the end and names the agents that are missing. It then ends
 after 60 seconds if a permanent agent is active, or after 240 seconds if none is
 and one can still start. After the first 60 seconds, a line names the agents that
 the start still waits for.
+
+A city with no permanent agent to wait for starts at once. The start then says
+why: the city's configuration has none, or all are suspended.
 
 It then opens the `gascity` tmux session used by `taxiway shell` and
 `taxiway record`.
