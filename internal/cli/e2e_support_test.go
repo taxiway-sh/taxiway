@@ -50,7 +50,17 @@ func TestClearTaxiwayCallerContextEnvClearsMutableRuntimeDirs(t *testing.T) {
 	require.Empty(t, os.Getenv("TAXIWAY_PROXY_DIR"))
 }
 
+// e2eRunAsCLIEnv makes this test binary the taxiway command, with the arguments it
+// gets: a test can then run the command in a terminal of its own, without a build.
+const e2eRunAsCLIEnv = "TAXIWAY_E2E_RUN_AS_CLI"
+
 func TestMain(m *testing.M) {
+	// First: the command needs the environment of its scenario as it is.
+	if os.Getenv(e2eRunAsCLIEnv) != "" {
+		Execute()
+		os.Exit(0)
+	}
+
 	hostHome := os.Getenv("HOME")
 	clearTaxiwayCallerContextEnv()
 	if os.Getenv("DOCKER_CONFIG") == "" && hostHome != "" {

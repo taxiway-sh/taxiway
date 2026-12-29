@@ -109,6 +109,9 @@ The adapter uses the `claude-code` agent, which installs the npm package
 `@anthropic-ai/claude-code` and verifies `claude --version`, `claude --help`, and
 auth configuration readability without making an API call.
 
+The installation is the same on Docker and Lima labs: Anthropic's npm package.
+Claude Code needs no service manager on either.
+
 ## Inspect the Adapter
 
 ```bash

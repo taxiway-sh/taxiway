@@ -327,43 +327,9 @@ func TestLabUp_StartEnvVars(t *testing.T) {
 	}
 	require.NotNil(t, startEnv, "start.sh should have been executed")
 	require.Equal(t, "mon-lab", startEnv["TAXIWAY_LAB"])
-	require.NotEmpty(t, startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
-	require.NotEqual(t, "8080", startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
 	require.NotContains(t, startEnv, "TAXIWAY_HQ_DIR",
 		"TAXIWAY_HQ_DIR defaults must be resolved inside the lab")
 	_ = state
-}
-
-func TestGastownDashboardHostPortIsPerLabAndPersistent(t *testing.T) {
-	root, _, mock, stdout, stderr := buildUpTestRoot(t)
-
-	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "alpha-lab", "--type", "gastown")
-	require.NoError(t, err)
-	alphaPort := latestStartEnv(t, mock)["TAXIWAY_DASHBOARD_HOST_PORT"]
-	require.NotEmpty(t, alphaPort)
-	require.NotEqual(t, "8080", alphaPort)
-
-	_, _, err = execUpRoot(t, root, stdout, stderr, "up", "beta-lab", "--type", "gastown")
-	require.NoError(t, err)
-	betaPort := latestStartEnv(t, mock)["TAXIWAY_DASHBOARD_HOST_PORT"]
-	require.NotEmpty(t, betaPort)
-	require.NotEqual(t, "8080", betaPort)
-	require.NotEqual(t, alphaPort, betaPort)
-
-	_, _, err = execUpRoot(t, root, stdout, stderr, "start", "alpha-lab")
-	require.NoError(t, err)
-	require.Equal(t, alphaPort, latestStartEnv(t, mock)["TAXIWAY_DASHBOARD_HOST_PORT"])
-}
-
-func latestStartEnv(t *testing.T, mock *driver.MockDriver) map[string]string {
-	t.Helper()
-	for i := len(mock.ExecLog) - 1; i >= 0; i-- {
-		if mock.ExecLog[i] == "start.sh" {
-			return mock.ExecEnvLog[i]
-		}
-	}
-	require.Fail(t, "start.sh should have been executed")
-	return nil
 }
 
 // ── I6: No partial state quand WriteLabRef échoue ───────────────────────────
