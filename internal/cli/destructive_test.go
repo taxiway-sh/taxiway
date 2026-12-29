@@ -84,7 +84,7 @@ func TestResetClearsOnlyAfterConfirmation(t *testing.T) {
 
 			out, _, err := execAlias(t, root, stdout, stderr, "reset", "gastown")
 
-			require.Contains(t, out, `Reset lab "gastown"? This will delete everything in /lab/work, uncommitted and unpushed work included`)
+			require.Contains(t, out, `Reset lab "gastown"? This will stop the agent or orchestrator, delete everything in /lab/work, uncommitted and unpushed work included`)
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
 			} else {
