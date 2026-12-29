@@ -555,8 +555,8 @@ func newDoctorCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
-// resetScope says what reset deletes: see infra/commands/reset.sh.
-const resetScope = "delete everything in /lab/work, uncommitted and unpushed work included, except its .gitkeep and .taxiway-* files, and clear phase markers."
+// resetScope says what reset does: see stop.sh and infra/commands/reset.sh.
+const resetScope = "stop the agent or orchestrator, delete everything in /lab/work, uncommitted and unpushed work included, except its .gitkeep and .taxiway-* files, and clear phase markers."
 
 // newResetCmd: taxiway reset <lab>
 func newResetCmd(state *RootState) *cobra.Command {
