@@ -17,7 +17,7 @@ func TestProfileSelectionFromFlagsRejectsMutuallyExclusiveFlags(t *testing.T) {
 	cmd := &cobra.Command{}
 	var profile string
 	var noProfile bool
-	addProfileFlags(cmd, &profile, &noProfile)
+	addProfileFlags(cmd, &RootState{}, &profile, &noProfile)
 	require.NoError(t, cmd.Flags().Parse([]string{"--profile", "budget", "--no-profile"}))
 
 	_, err := profileSelectionFromFlags(cmd, profile, noProfile)

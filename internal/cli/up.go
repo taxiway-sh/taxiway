@@ -269,6 +269,11 @@ Use --from <phase> to resume from a specific phase.`,
 	addTypeFlag(cmd, state, &orchType)
 	cmd.Flags().BoolVar(&force, "force", false, "re-run all phases even if already done")
 	cmd.Flags().StringVar(&fromPhase, "from", "", "resume from phase: create, bootstrap, install, verify, gateway, workspace, auth, start")
+	names := make([]string, len(phases.Order))
+	for i, phase := range phases.Order {
+		names[i] = string(phase)
+	}
+	completeValues(cmd, "from", names...)
 	cmd.Flags().BoolVar(&prepareOnly, "prepare-only", false, "run only prepare phases: create, bootstrap, install, verify")
 	cmd.Flags().BoolVar(&skipGateway, "skip-gateway", false, "skip the gateway phase")
 	cmd.Flags().BoolVar(&skipWorkspace, "skip-workspace", false, "skip the workspace phase")
@@ -277,7 +282,7 @@ Use --from <phase> to resume from a specific phase.`,
 	cmd.Flags().StringVar(&repo, "repo", "", "git URL of the workspace repository")
 	cmd.Flags().StringVar(&repoRef, "repo-ref", "", "branch, tag, or SHA to check out")
 	cmd.Flags().StringVar(&repoPath, "repo-path", "", "subdirectory inside the workspace repository to use as cwd")
-	addProfileFlags(cmd, &profileName, &noProfile)
+	addProfileFlags(cmd, state, &profileName, &noProfile)
 	addSetFlags(cmd, &setValues, &clearSet)
 
 	return cmd
@@ -388,7 +393,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 	addTypeFlag(cmd, state, &orchType)
 	cmd.Flags().BoolVar(&force, "force", false, "re-run prepare phases even if already done")
 	addDryRunFlag(cmd, state)
-	addProfileFlags(cmd, &profileName, &noProfile)
+	addProfileFlags(cmd, state, &profileName, &noProfile)
 	addSetFlags(cmd, &setValues, &clearSet)
 
 	return cmd
@@ -469,7 +474,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 	cmd.Flags().BoolVar(&skipWorkspace, "skip-workspace", false, "skip the workspace phase")
 	cmd.Flags().BoolVar(&skipAuthCheck, "skip-auth-check", false, "skip declared agent authentication checks before start")
 	addDryRunFlag(cmd, state)
-	addProfileFlags(cmd, &profileName, &noProfile)
+	addProfileFlags(cmd, state, &profileName, &noProfile)
 	addSetFlags(cmd, &setValues, &clearSet)
 
 	return cmd

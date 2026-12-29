@@ -85,6 +85,7 @@ func newRootCommand(state *RootState) *cobra.Command {
 	}
 
 	root.PersistentFlags().StringVar(&state.Flags.DriverName, "driver", "", "driver: lima|docker (default: auto)")
+	completeValues(root, "driver", "lima", "docker")
 	root.PersistentFlags().StringVar(&state.Flags.StateDir, "state-dir", "", "override TAXIWAY_LAB_STATE_DIR")
 	root.PersistentFlags().BoolVarP(&state.Flags.Verbose, "verbose", "v", false, "verbose logging")
 
