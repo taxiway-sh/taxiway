@@ -60,7 +60,7 @@ models_err="$(mktemp -t codex-models.XXXXXX)"
 if ! "$CODEX" debug models --bundled >/dev/null 2>"$models_err"; then
   cat "$models_err" >&2
   rm -f "$models_err"
-  fail "codex cannot list its bundled models; Taxiway needs Codex 0.122.0 or later - run: taxiway install ${TAXIWAY_LAB:-<lab>} --set codex-version=<version>"
+  fail "codex cannot list its bundled models; Taxiway needs Codex 0.122.0 or later - run: taxiway install ${TAXIWAY_LAB:-<lab>} --set codex-version=<0.122.0 or later>"
 fi
 rm -f "$models_err"
 pass "bundled models OK"

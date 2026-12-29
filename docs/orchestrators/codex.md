@@ -58,8 +58,7 @@ the native model capabilities and removes catalog upgrade suggestions so an
 interactive migration prompt cannot replace the model selected through
 Taxiway. Changing the model remains an explicit `--set model=...` operation.
 This requires Codex `0.122.0` or later, the first release with this command. The
-verify phase runs it too: with an earlier release, `taxiway up` stops there and
-names this minimum.
+verify phase runs it too: with an earlier release, it fails and names this minimum.
 
 ### Agent Version
 
@@ -69,7 +68,7 @@ independent of `model`, which selects the LLM.
 | Value | Behavior |
 |---|---|
 | omitted or `latest` | Install the latest release in a fresh lab; keep whatever release is already installed afterwards. Not an immutable pin. |
-| exact release, e.g. `0.160.0` | Install exactly this release of `@openai/codex`, `0.122.0` or later, upgrading or downgrading an existing installation. Codex runs with `check_for_update_on_startup = false` so it does not offer to replace itself. |
+| exact release, e.g. `0.160.0` | Install exactly this release of `@openai/codex`, upgrading or downgrading an existing installation. The verify phase refuses a release before `0.122.0`. Codex runs with `check_for_update_on_startup = false` so it does not offer to replace itself. |
 
 ```bash
 taxiway up mylab --type codex --set codex-version=0.160.0
