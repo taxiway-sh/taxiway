@@ -3105,7 +3105,7 @@ func e2eGascityFixtureWorkspace(t *testing.T) e2eFixtureWorkspace {
 			`cd '` + e2eGascityRepo + `' && git rev-parse '@{upstream}' >/dev/null`,
 			`commits="$(git log --format=%s '@{upstream}..HEAD')"`,
 			`{ [ "$commits" = 'bd init: initialize beads issue tracking' ] || { printf 'local commits in the rig checkout:\n%s\n' "$commits"; false; }; }`,
-			`other="$(git diff --name-only '@{upstream}' | grep -vE '^(\.beads/|\.gitignore$)' || true)"`,
+			`other="$(git diff --name-only '@{upstream}' -- ':(top,exclude).beads' ':(top,exclude).gitignore')"`,
 			`{ [ -z "$other" ] || { printf 'other tracked files changed in the rig checkout:\n%s\n' "$other"; false; }; }`,
 		}, " && "),
 		description: e2eGascityCityDir + "/city.toml, git workspace " + e2eGascityRepo + " and its e2e-fixture rig, changed by Gas City only as documented",

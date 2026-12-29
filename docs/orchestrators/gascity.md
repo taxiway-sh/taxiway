@@ -65,9 +65,9 @@ git push origin my-change
 ```
 
 If `--repo-ref` is a tag, there is no such branch: give the tag instead of
-`'@{upstream}'`. Polecats see your change once `git push origin HEAD:<branch>` has put it
-in the branch that they start from: the repository's default branch, or the target set
-on their task.
+`'@{upstream}'`. Polecats see your change once `git push origin HEAD:<branch>`, from a
+worktree started from `origin/<branch>`, has put it in the branch that they start from:
+the repository's default branch, or the target set on their task.
 
 Do not remove the commit with `git reset --hard`: that also deletes files under
 `.beads/` that Gas City uses.
