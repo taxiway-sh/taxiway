@@ -47,8 +47,8 @@ type e2eOrchestratorExpectations struct {
 	workspaceTrustedBeforeStart bool
 	assertSessions              func(*testing.T, *RootState, string)
 	checkHandoff                func(*testing.T, *RootState, string)
-	// readinessActions replaces the single-session readiness probe for
-	// orchestrators that run several native agent sessions.
+	// readinessActions replaces the single-session readiness probe and the
+	// interactive shell step for orchestrators that run several native agent sessions.
 	readinessActions func(*testing.T, *RootState, string, string)
 	// upSettings are explicit, non-default selections proven by the up scenario.
 	upSettings []string
@@ -736,8 +736,8 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	}
 
 	// A dry run must change no file, and a live agent writes its own at any time. For
-	// Codex and Claude Code, each preview below runs with the agent frozen; it goes on
-	// right after.
+	// Codex and Claude Code, each preview of a running lab below runs with the agent
+	// frozen; it goes on right after.
 	var downFrozen bool
 	var downResume func(*testing.T)
 	if expectations.readinessActions == nil {
