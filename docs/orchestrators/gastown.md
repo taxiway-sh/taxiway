@@ -94,8 +94,8 @@ The installation is the same on Docker and Lima labs:
 
 The services also start the same way: `gt daemon start` puts Gas Town's daemon in the
 background, without a systemd unit, even on Lima where systemd runs. For them, what
-differs is PID 1, which reaps the processes that the services leave behind: Docker's init in a
-Docker lab, systemd in a Lima lab.
+differs is PID 1, which reaps the processes that the services leave behind: Docker's
+init in a Docker lab, systemd in a Lima lab.
 
 ## Shell Behavior
 

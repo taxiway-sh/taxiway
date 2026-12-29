@@ -211,8 +211,8 @@ do not require Boot or idle agents to be present. Role status alone does not
 prove inference; separate interactive request checks establish completion with
 the controlled upstream, while real-model completion requires live validation.
 
-These sessions are not the operating system's zombies, which are finished processes
-that nobody reaped. For every orchestrator, the scenarios check that the container's
+The zombie sessions of `gt doctor` are not the operating system's zombies, which are
+finished processes that nobody reaped. For every orchestrator, the scenarios check that the container's
 init leaves none after the agents start and, in phase-by-phase, after `reset`. For Gas
 Town, they also check that its daemon and Dolt server run before `reset`, and that no
 process works in its directory afterwards.
