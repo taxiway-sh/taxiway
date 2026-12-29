@@ -16,6 +16,3 @@ lab_emit_phase() {
   printf 'LAB_AGENT_EVENT {"type":"phase","ts":"%s","phase":"%s"}\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"
 }
-
-# Kept until the Gas Town and Gas City scripts call lab_emit_phase.
-lab_emit_event() { lab_emit_phase "$2"; }

@@ -82,8 +82,8 @@ if taxiway_is_plan; then
     exit 0
 fi
 
-source "$(dirname "$0")/../../infra/trace/events.sh" 2>/dev/null || true
-lab_emit_event phase start
+source "$(dirname "$0")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
+lab_emit_phase start
 
 if [ -z "${TAXIWAY_LITELLM_API_KEY:-}" ]; then
     printf '  \033[1;31mERROR\033[0m LiteLLM is required for Gas City but TAXIWAY_LITELLM_API_KEY is missing\n'
@@ -364,4 +364,4 @@ fi
 tmux new-session -d -s "$SESSION" -c "$start_dir" "${SHELL:-/bin/bash}" -l
 echo "tmux session '$SESSION' created (cwd: $start_dir)"
 
-lab_emit_event phase done
+lab_emit_phase done

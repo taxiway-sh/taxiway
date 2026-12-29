@@ -63,7 +63,7 @@ fallback='/infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }'
 while IFS= read -r script; do
   _check "$script goes on without events.sh" "$(grep -F trace/events.sh "$REPO/$script" || true)" \
     grep -qF "$fallback" "$REPO/$script"
-done < <(cd "$REPO" && grep -rlE '^ *lab_emit_' agents orchestrators/claude-code orchestrators/codex | sort)
+done < <(cd "$REPO" && grep -rlE '^ *lab_emit_' agents orchestrators | sort)
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 
