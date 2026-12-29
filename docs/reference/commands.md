@@ -43,6 +43,13 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway rm <lab>` | Delete a lab |
 | `taxiway reset <lab> --yes` | Stop the agent or orchestrator, reset a lab and clear phase markers after success; `taxiway up` starts it again |
 
+`taxiway down` of a Gas City lab stops the city before the lab, which takes a few
+seconds more: agents at work get Gas City's normal stop instead of being cut off.
+After 30 seconds, or if that stop fails, Taxiway prints a warning and stops the
+lab anyway. `Ctrl-C` during that stop leaves the lab running, perhaps without
+its agents, and the stop may go on in the lab: run `taxiway down <lab>` again,
+then `taxiway up <lab>` if you want its agents back.
+
 A lab that cannot be inspected is listed with the status `unknown`.
 `taxiway list` and `taxiway status` still show every other lab, then print the
 error and exit with a nonzero status. `taxiway list` itself needs the program

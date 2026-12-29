@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -1124,6 +1125,63 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 
 // ── taxiway down ─────────────────────────────────────────────────────────────────
 
+// stopBeforeDownTimeout limits the stop of the orchestrator before its lab stops. An
+// idle Gas City city takes 7 to 8 seconds.
+var stopBeforeDownTimeout = 30 * time.Second
+
+// stopScriptBeforeDown returns the stop.sh to run before the lab stops, and whether the
+// adapter asks for it.
+func stopScriptBeforeDown(state *RootState, ref config.LabRef) (string, bool) {
+	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
+	if err != nil || manifest == nil || !manifest.StopBeforeDown {
+		return "", false
+	}
+	return config.StopScript(state.RepoDir, ref.Orch)
+}
+
+// stopOrchestratorBeforeDown gives the orchestrator a limited time to stop its agents.
+// It only warns when that fails: the lab stops anyway. It sends no events, whose reader
+// would wait longer than the limit for a script that keeps its output open, and does
+// not compare the lab's scripts with the installed ones, whose advice is to run down.
+func stopOrchestratorBeforeDown(ctx context.Context, state *RootState, ref config.LabRef, d driver.Driver, w io.Writer) {
+	script, ok := stopScriptBeforeDown(state, ref)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, stopBeforeDownTimeout)
+	defer cancel()
+	running, err := d.Running(ctx, idName(ref.Lab))
+	if err == nil && !running {
+		return
+	}
+	var labScript string
+	if err == nil {
+		labScript, err = hostScriptToLab(state.RepoDir, script)
+	}
+	if err == nil {
+		fmt.Fprintf(w, "Stopping its agents first, for up to %s\n", stopBeforeDownTimeout)
+		var res driver.ExecResult
+		res, err = d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{
+			Workdir: LabRepoRoot,
+			Argv:    []string{"env", "TAXIWAY_GUEST_KIND=" + d.GuestKind(), "TAXIWAY_LAB=" + ref.Lab, "bash", labScript},
+		})
+		switch {
+		case err != nil || res.ExitCode == 0:
+		case res.ExitCode == 127: // what bash returns for a script that does not exist
+			err = errors.New("the stop script is missing in the lab, usually because Taxiway was updated while the lab was running")
+		default:
+			err = fmt.Errorf("exit code %d", res.ExitCode)
+		}
+	}
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		fmt.Fprintf(w, "  WARN the agents of lab %q did not stop within %s; stopping the lab anyway\n", ref.Lab, stopBeforeDownTimeout)
+	default:
+		fmt.Fprintf(w, "  WARN the agents of lab %q could not be stopped first (%v); stopping the lab anyway\n", ref.Lab, err)
+	}
+}
+
 func newDownCmd(state *RootState) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "down <lab>",
@@ -1158,6 +1216,7 @@ func newDownCmd(state *RootState) *cobra.Command {
 			}
 			if exists {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Stopping lab %q\n", args[0])
+				stopOrchestratorBeforeDown(ctx, state, ref, d, cmd.ErrOrStderr())
 				if err := d.Stop(ctx, id); err != nil {
 					return err
 				}
