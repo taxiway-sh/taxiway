@@ -1068,7 +1068,10 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 				exists, err := state.Driver.Exists(context.Background(), id)
 				require.NoError(t, err)
 				require.False(t, exists, "a missing login must not create a lab")
+				// The first folder holds the lab's Git copy and recordings; the second, ref.json,
+				// created_at and the phase markers.
 				require.NoDirExists(t, filepath.Join(stateDir, lab), "a missing login must not write lab state")
+				require.NoDirExists(t, filepath.Join(stateDir, config.LabDirOf(id)), "a missing login must not write lab state")
 			})
 		})
 	}
@@ -1744,7 +1747,11 @@ func runE2EInvalidModelSelections(t *testing.T, root *cobra.Command, tb *dockerT
 				exists, err := state.Driver.Exists(context.Background(), id)
 				require.NoError(t, err)
 				require.False(t, exists, "invalid selection must not create a lab")
-				require.NoDirExists(t, filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), lab), "invalid selection must not write lab state")
+				// The first folder holds the lab's Git copy and recordings; the second, ref.json,
+				// created_at and the phase markers.
+				stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+				require.NoDirExists(t, filepath.Join(stateDir, lab), "invalid selection must not write lab state")
+				require.NoDirExists(t, filepath.Join(stateDir, config.LabDirOf(id)), "invalid selection must not write lab state")
 			})
 		})
 	}
@@ -2336,8 +2343,8 @@ func runE2EInteractiveShell(t *testing.T, state *RootState, id, lab, orch string
 		// An agent may write only the cells that change. This tmux key draws the whole
 		// screen again, so that the response comes in one piece.
 		for redraws := 0; redraws < 40 && !shown(); redraws++ {
-			time.Sleep(2 * time.Second)
 			terminal.press(t, e2eTmuxPrefix+"r")
+			time.Sleep(2 * time.Second)
 		}
 		runE2EAssert(t, "assert:completed-response-shown-on-the-terminal", func(t *testing.T) {
 			require.True(t, shown(), "the terminal does not show the controlled response\n%s", terminal.tail())
