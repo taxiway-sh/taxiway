@@ -23,8 +23,9 @@ program does not run in the lab, or on another architecture, it warns and keeps
 the installed asciinema, or installs the one of the distribution. A lab that has
 asciinema 2.x keeps recording with it, and gets the new version at its next
 `taxiway bootstrap <lab>`. If another asciinema comes first in `PATH`, bootstrap
-warns and recordings use that one. Without a network, bootstrap waits about two
-minutes before it gives up on this download, each time that it runs.
+warns and recordings use that one. Without a network, bootstrap can wait about
+two minutes before it gives up on this download, each time that it runs. A very
+slow download can take up to 10 minutes.
 
 ## Start A Recording
 

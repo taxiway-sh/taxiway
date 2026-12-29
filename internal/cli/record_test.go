@@ -113,7 +113,7 @@ func TestRecordStartUsesDefaultShellTarget(t *testing.T) {
 	require.Contains(t, out, "Recording started")
 	require.Contains(t, out, "walkthrough")
 	require.Contains(t, joinedCommands(commands), "tmux has-session -t sampleorch")
-	require.Contains(t, joinedCommands(commands), "asciinema rec")
+	require.Contains(t, joinedCommands(commands), "asciinema rec --overwrite")
 	require.NotContains(t, joinedCommands(commands), "=taxiway-record-")
 	require.Contains(t, joinedCommands(commands), "tmux attach-session -f read-only,ignore-size -t sampleorch")
 	require.Contains(t, joinedCommands(commands), "/lab/recordings/")
