@@ -43,6 +43,9 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway rm <lab>` | Delete a lab |
 | `taxiway reset <lab> --yes` | Stop the agent or orchestrator, reset a lab and clear phase markers after success; `taxiway up` starts it again |
 
+Every `list` command also answers to `ls`, and every `rm` command, `taxiway observe
+rm` included, to `remove` and `delete`.
+
 `taxiway down` of a Gas City lab stops the city before the lab, which takes a few
 seconds more: agents at work get Gas City's normal stop instead of being cut off.
 After 30 seconds, or if that stop fails, Taxiway prints a warning and stops the

@@ -102,6 +102,7 @@ func newRmCmd(state *RootState) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:               "rm <lab>",
+		Aliases:           []string{"remove", "delete"},
 		Short:             "Delete a lab",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
