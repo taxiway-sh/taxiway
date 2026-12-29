@@ -296,8 +296,8 @@ wait_for_gastown_daemon_heartbeat() {
     return 1
 }
 
-source "$(dirname "$0")/../../infra/trace/events.sh" 2>/dev/null || true
-lab_emit_event phase start
+source "$(dirname "$0")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
+lab_emit_phase start
 
 require_litellm_env
 
@@ -351,4 +351,4 @@ fi
 tmux new-session -d -s "$SESSION" -c "$start_dir" "${SHELL:-/bin/bash}" -l
 echo "tmux session '$SESSION' created (cwd: $start_dir)"
 
-lab_emit_event phase done
+lab_emit_phase done
