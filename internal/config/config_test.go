@@ -375,8 +375,21 @@ func TestGascityStopsBeforeDown(t *testing.T) {
 	manifest, err := LoadOrchManifest(root, "gascity")
 	require.NoError(t, err)
 	require.True(t, manifest.StopBeforeDown)
-	_, hasStop := StopScript(root, "gascity")
-	require.True(t, hasStop)
+}
+
+func TestShippedAdaptersThatStopBeforeDownHaveAStopScript(t *testing.T) {
+	root := filepath.Join("..", "..")
+	manifests, err := filepath.Glob(filepath.Join(root, "orchestrators", "*", "manifest.yaml"))
+	require.NoError(t, err)
+	require.NotEmpty(t, manifests)
+	for _, path := range manifests {
+		orch := filepath.Base(filepath.Dir(path))
+		manifest, err := LoadOrchManifest(root, orch)
+		require.NoError(t, err)
+		if _, hasStop := StopScript(root, orch); manifest.StopBeforeDown {
+			require.True(t, hasStop, orch)
+		}
+	}
 }
 
 // Every shipped setting says what happens when it is omitted.

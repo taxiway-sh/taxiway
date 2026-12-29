@@ -1728,23 +1728,47 @@ func TestDown_StopsTheOrchestratorWhileTheLabRuns(t *testing.T) {
 }
 
 func TestDown_StopsTheLabWhenTheOrchestratorDoesNotStop(t *testing.T) {
-	for name, response := range map[string]driver.MockExecResponse{
-		"the script fails":           {ExitCode: 1, Stderr: "supervisor still running\n"},
-		"the script is not in a lab": {ExitCode: 127},
-		"the command cannot run":     {Err: errors.New("no answer")},
+	for name, test := range map[string]struct {
+		response driver.MockExecResponse
+		reason   string
+	}{
+		"the script fails":             {driver.MockExecResponse{ExitCode: 1, Stderr: "supervisor still running\n"}, "exit code 1"},
+		"the script is not in the lab": {driver.MockExecResponse{ExitCode: 127}, "stop script is missing in the lab"},
+		"the command cannot run":       {driver.MockExecResponse{Err: errors.New("no answer")}, "no answer"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			root, _, mock, stdout, stderr := buildStopBeforeDownRoot(t)
-			mock.ExecResponder = func(string, driver.ExecRequest) driver.MockExecResponse { return response }
+			mock.ExecResponder = func(string, driver.ExecRequest) driver.MockExecResponse { return test.response }
 
 			_, errOut, err := execUpRoot(t, root, stdout, stderr, "down", "gastown")
 
 			require.NoError(t, err)
 			require.Equal(t, 1, strings.Count(errOut, "WARN"))
 			require.Contains(t, errOut, `the agents of lab "gastown" could not be stopped first`)
+			require.Contains(t, errOut, test.reason)
 			requireLabStopped(t, mock)
 		})
 	}
+}
+
+// unknownStateDriver cannot tell whether a lab runs.
+type unknownStateDriver struct{ *driver.MockDriver }
+
+func (unknownStateDriver) Running(context.Context, string) (bool, error) {
+	return false, errors.New("no answer from the driver")
+}
+
+func TestDown_WarnsWhenItCannotTellWhetherTheLabRuns(t *testing.T) {
+	root, state, mock, stdout, stderr := buildStopBeforeDownRoot(t)
+	state.Driver = unknownStateDriver{mock}
+
+	_, errOut, err := execUpRoot(t, root, stdout, stderr, "down", "gastown")
+
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(errOut, "WARN"))
+	require.Contains(t, errOut, "no answer from the driver")
+	require.Empty(t, mock.ExecLog)
+	requireLabStopped(t, mock)
 }
 
 // hangingExecDriver has a guest whose commands end only when their context does.

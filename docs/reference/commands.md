@@ -46,8 +46,8 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 seconds more: agents at work get Gas City's normal stop instead of being cut off.
 After 30 seconds, or if that stop fails, Taxiway prints a warning and stops the
 lab anyway. `Ctrl-C` during that stop leaves the lab running, perhaps without
-its agents: run `taxiway down <lab>` again to stop it, or `taxiway start <lab>`
-to start its agents again.
+its agents, and the stop may go on in the lab: run `taxiway down <lab>` again,
+then `taxiway up <lab>` if you want its agents back.
 
 A lab that cannot be inspected is listed with the status `unknown`.
 `taxiway list` and `taxiway status` still show every other lab, then print the

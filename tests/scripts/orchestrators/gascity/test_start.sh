@@ -104,7 +104,7 @@ case "$1 ${2:-}" in
     if [[ "${3:-}" != --json ]]; then
       printf 'ID    TEMPLATE         STATE   REASON\n'
       printf 'gc-1  gastown.mayor    asleep  %s\n' "${GC_MAYOR_REASON:-runtime-missing}"
-      printf 'gc-2  gastown.witness  asleep  %s\n' "${GC_MAYOR_REASON:-runtime-missing}"
+      printf 'gc-2  gastown.witness  asleep  %s\n' "${GC_WITNESS_REASON:-runtime-missing}"
       printf 'gc-3  gastown.deacon   active  session,config\n'
       exit 0
     fi
@@ -421,10 +421,16 @@ out="$(run_start env GC_RIG_PATH="$rig" GC_SESSIONS='not json')"
 set -e
 _assert_line "says when the sessions are unknown" "$out" "Gas City did not report its agent sessions at the last check"
 
+set +e
+out="$(run_start env GC_RIG_PATH="$rig" GC_SESSIONS='{"ok":false,"error":{"code":"store_open_failed"}}')"
+set -e
+_assert_line "does not take an error for an empty city" "$out" "Gas City did not report its agent sessions at the last check"
+_assert_not_contains "claims nothing about the sessions after an error" "$out" "No agent session is active"
+
 echo ""
 echo "=== gascity start names the agents that Gas City holds asleep ==="
 set +e
-out="$(run_start env GC_RIG_PATH="$rig" GC_MAYOR_REASON=context-churn)"
+out="$(run_start env GC_RIG_PATH="$rig" GC_MAYOR_REASON=context-churn GC_WITNESS_REASON=rate_limit)"
 status=$?
 set -e
 if [[ "$status" == 0 ]]; then
@@ -433,7 +439,19 @@ else
   _fail "held agents do not fail the start" "status $status" "$out"
 fi
 _assert_line "names the held agents" "$out" \
-  "WARN: these agents ended early several times, and Gas City holds them asleep for up to 5 minutes: gastown.mayor, gastown.witness"
+  "WARN: Gas City holds these agents asleep for some minutes, then starts them again: gastown.mayor (context-churn), gastown.witness (rate_limit)"
+
+set +e
+out="$(run_start env GC_RIG_PATH="$rig" GC_MAYOR_REASON=quarantine GC_SESSIONS='{"sessions":[{"state":"asleep","template":"gastown.mayor"}]}')"
+status=$?
+set -e
+if [[ "$status" != 0 ]]; then
+  _pass "a start whose only agent is held fails"
+else
+  _fail "a start whose only agent is held fails" "$out"
+fi
+_assert_line "names the held agent after a failure too" "$out" \
+  "WARN: Gas City holds these agents asleep for some minutes, then starts them again: gastown.mayor (quarantine)"
 
 echo ""
 echo "=== gascity start rejects values Gas City would expand ==="
