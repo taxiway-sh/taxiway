@@ -554,6 +554,7 @@ func labLiteLLMModelNames(state *RootState, ref config.LabRef) ([]string, error)
 func resolveLabModels(state *RootState, ref config.LabRef) (modelcatalog.Catalog, []string, error) {
 	var catalog modelcatalog.Catalog
 	var models []string
+	selectable := false // with `--set model=`
 	seen := map[string]bool{}
 	add := func(model string) {
 		if model == "" || seen[model] {
@@ -570,6 +571,7 @@ func resolveLabModels(state *RootState, ref config.LabRef) (modelcatalog.Catalog
 	if orchManifest != nil {
 		for _, setting := range orchManifest.Settings {
 			if setting.Name == "model" {
+				selectable = true
 				add(cmp.Or(ref.Settings["model"], setting.Default))
 				break
 			}
@@ -627,7 +629,10 @@ func resolveLabModels(state *RootState, ref config.LabRef) (modelcatalog.Catalog
 			return catalog, nil, fmt.Errorf("model %q uses provider %q, unsupported by %s", name, model.Provider, ref.Orch)
 		}
 		if err := model.SelectionError(modelNow()); err != nil {
-			return catalog, nil, err
+			if !selectable {
+				return catalog, nil, fmt.Errorf("%w\n  This Taxiway release still uses it: upgrade Taxiway", err)
+			}
+			return catalog, nil, fmt.Errorf("%w\n  Run: %s", err, upCommand(ref, "--set", "model="+cmp.Or(model.Replacement, "<model>")))
 		}
 	}
 
