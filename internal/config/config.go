@@ -409,7 +409,7 @@ func LoadOrchManifest(repoDir, orch string) (*OrchManifest, error) {
 		)
 	}
 	for _, agent := range m.Agents {
-		if err := ValidateOrchName(agent); err != nil {
+		if err := ValidateAgentName(agent); err != nil {
 			return nil, fmt.Errorf(
 				"config: orchestrators/%s/manifest.yaml: invalid agent %q: %w",
 				orch, agent, err,
@@ -437,7 +437,7 @@ func LoadAgentManifest(repoDir, agent string) (*AgentManifest, error) {
 		return nil, fmt.Errorf("config: cannot parse %s: %w", path, err)
 	}
 	if m.Name != "" {
-		if err := ValidateOrchName(m.Name); err != nil {
+		if err := ValidateAgentName(m.Name); err != nil {
 			return nil, fmt.Errorf("config: agents/%s/manifest.yaml: invalid name %q: %w", agent, m.Name, err)
 		}
 	}
