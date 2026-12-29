@@ -3100,8 +3100,15 @@ func e2eGascityFixtureWorkspace(t *testing.T) e2eFixtureWorkspace {
 			"test -f '" + e2eGascityCityDir + "/city.toml'",
 			"git -C '" + e2eGascityRepo + "' rev-parse --is-inside-work-tree >/dev/null",
 			`cd '` + e2eGascityCityDir + `' && PATH="$HOME/.local/bin:$PATH" gc rig list --json 2>/dev/null | jq -e '.rigs[] | select(.name == "e2e-fixture" and .path == "` + e2eGascityRepo + `")' >/dev/null`,
+			// `gc rig add` changes the clone, as docs/orchestrators/gascity.md says: one
+			// commit, and nothing outside the task store and .gitignore, committed or not.
+			`cd '` + e2eGascityRepo + `' && git rev-parse '@{upstream}' >/dev/null`,
+			`commits="$(git log --format=%s '@{upstream}..HEAD')"`,
+			`{ [ "$commits" = 'bd init: initialize beads issue tracking' ] || { printf 'local commits in the rig checkout:\n%s\n' "$commits"; false; }; }`,
+			`changed="$(git diff --name-only '@{upstream}')"`,
+			`{ ! printf '%s\n' "$changed" | grep -vE '^(\.beads/|\.gitignore$)'; }`,
 		}, " && "),
-		description: e2eGascityCityDir + "/city.toml, git workspace " + e2eGascityRepo + " and its e2e-fixture rig",
+		description: e2eGascityCityDir + "/city.toml, git workspace " + e2eGascityRepo + " and its e2e-fixture rig, changed by Gas City only as documented",
 		repository:  e2eGascityRepo,
 	}
 }
