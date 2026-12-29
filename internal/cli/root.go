@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
 	"github.com/taxiway-sh/taxiway/internal/driver"
@@ -55,21 +56,27 @@ type RootState struct {
 
 // Execute builds the root command and runs it.
 func Execute() {
-	state := &RootState{}
+	if err := newRootCommand(&RootState{}).Execute(); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
 
+// newRootCommand builds the whole command tree.
+func newRootCommand(state *RootState) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "taxiway",
 		Short:         "Taxiway lab operations CLI",
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// Skip driver init for built-in cobra commands and no-driver commands.
-			// Suggestions only read files.
-			skip := map[string]bool{"version": true, "completion": true, "help": true, cobra.ShellCompRequestCmd: true}
-			if skip[cmd.Name()] {
+			// A command that needs no driver says so with the skipDriver annotation.
+			// Only Cobra's own commands are listed by name: Cobra builds them, some
+			// of them after this function returns. Suggestions only read files.
+			builtin := map[string]bool{"completion": true, "help": true, cobra.ShellCompRequestCmd: true}
+			if builtin[cmd.Name()] {
 				return nil
 			}
-			// Commands annotated with skipDriver="true" don't need a driver.
 			if cmd.Annotations["skipDriver"] == "true" {
 				return nil
 			}
@@ -78,6 +85,7 @@ func Execute() {
 	}
 
 	root.PersistentFlags().StringVar(&state.Flags.DriverName, "driver", "", "driver: lima|docker (default: auto)")
+	completeValues(root, "driver", "lima", "docker")
 	root.PersistentFlags().StringVar(&state.Flags.StateDir, "state-dir", "", "override TAXIWAY_LAB_STATE_DIR")
 	root.PersistentFlags().BoolVarP(&state.Flags.Verbose, "verbose", "v", false, "verbose logging")
 
@@ -117,10 +125,27 @@ func Execute() {
 	)
 	configureCommandGroups(root)
 	configureCompletion(root)
+	acceptHelpArgument(root)
+	return root
+}
 
-	if err := root.Execute(); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
+// acceptHelpArgument makes "<command> help" the same as "<command> --help". Cobra
+// checks the arguments before it selects a driver, and answers ErrHelp with the
+// help page and exit code 0. "help" is a reserved lab name. For a command with
+// subcommands, "help" can also come before the name of one.
+func acceptHelpArgument(parent *cobra.Command) {
+	for _, cmd := range parent.Commands() {
+		validate := cmd.Args
+		if validate == nil {
+			validate = cobra.ArbitraryArgs
+		}
+		cmd.Args = func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 && args[0] == "help" && (len(args) == 1 || cmd.HasSubCommands()) {
+				return pflag.ErrHelp
+			}
+			return validate(cmd, args)
+		}
+		acceptHelpArgument(cmd)
 	}
 }
 

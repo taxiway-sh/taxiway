@@ -170,6 +170,9 @@ stopping the specific orchestrator. Before `taxiway reset` clears `/lab/work`,
 Taxiway runs the adapter's optional `stop.sh`, which stops the services it
 started; `infra/commands/reset.sh` only clears the workspace and knows no
 orchestrator. A failing `stop.sh` aborts the reset before anything is deleted.
+`taxiway down` runs `stop.sh` before it stops the lab only when the adapter's
+manifest sets `stop_before_down: true`, for a limited time; a failure is only a
+warning there.
 
 Every script Taxiway runs in a lab (phase scripts, agent hooks and
 `reset.sh`) receives `TAXIWAY_GUEST_KIND`, declared by the lab's driver:

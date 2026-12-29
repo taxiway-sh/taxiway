@@ -8,9 +8,10 @@ import (
 
 func newVersionCmd(state *RootState) *cobra.Command {
 	return &cobra.Command{
-		Use:   "version",
-		Short: "Show CLI version",
-		Args:  cobra.NoArgs,
+		Use:         "version",
+		Short:       "Show CLI version",
+		Args:        cobra.NoArgs,
+		Annotations: map[string]string{"skipDriver": "true"},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			obsRuntime, err := state.resolveObservabilityRuntime()
 			if err != nil {

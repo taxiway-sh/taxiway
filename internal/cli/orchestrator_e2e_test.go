@@ -58,6 +58,8 @@ type e2eOrchestratorExpectations struct {
 	// resetStopLabel is the step the adapter's stop.sh hook plans before reset
 	// clears the workspace; empty when the adapter has no stop hook.
 	resetStopLabel string
+	// assertRestarted observes the sessions after a lab was stopped and started again.
+	assertRestarted func(*testing.T, *RootState, string)
 	// assertServicesRunning observes, before reset, what assertServicesStopped looks for.
 	assertServicesRunning func(*testing.T, *RootState, string)
 	// assertServicesStopped observes that reset stopped the adapter's services.
@@ -113,6 +115,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			upSettings: []string{"effort=high"}, settingsFile: true,
 			resetStopLabel:        "Stopping the Gas City city, supervisor and nudge pollers when present",
 			assertServicesStopped: assertE2EGascityStopped,
+			assertRestarted:       assertE2EGascityNoAgentHeld,
 		}
 	default:
 		t.Fatalf("unsupported E2E orchestrator %q", orch)
@@ -885,8 +888,15 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	runE2ERecordScenario(t, root, tb, state, lab, orch)
 
 	restartSidecar := e2eLabLiteLLMContainer(state, config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()})
+	manifest, err := config.LoadOrchManifest(state.RepoDir, orch)
+	require.NoError(t, err)
 	downLabAndGateway := func(t *testing.T) {
-		runE2ECommand(t, root, tb, "down", lab)
+		_, errOut, err := execDockerRoot(t, root, tb, "down", lab)
+		require.NoError(t, err, errOut)
+		runE2EAssert(t, "assert:agents-stopped-before-lab", func(t *testing.T) {
+			require.Equal(t, manifest.StopBeforeDown, strings.Contains(errOut, "Stopping its agents first"), errOut)
+			require.NotContains(t, errOut, "stopping the lab anyway")
+		})
 		runE2EAssert(t, "assert:gateway-stopped-with-lab", func(t *testing.T) {
 			require.NotEqual(t, "running", e2eDockerContainerState(t, restartSidecar))
 		})
@@ -901,6 +911,11 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) {
 			assertE2EShellCheck(t, root, tb, lab, orch)
 		})
+		if expectations.assertRestarted != nil {
+			runE2EAssert(t, "assert:no-agent-held-after-restarts", func(t *testing.T) {
+				expectations.assertRestarted(t, state, id)
+			})
+		}
 	}
 	runE2EStep(t, "taxiway:down@before-create", downLabAndGateway)
 	runE2EStep(t, "taxiway:create[stopped-lab]", func(t *testing.T) {
@@ -3106,6 +3121,16 @@ func assertE2EGascityStopped(t *testing.T, state *RootState, id string) {
 	require.Zero(t, res.ExitCode, "Gas City processes still running after reset: %s", stdout.String())
 }
 
+// assertE2EGascityNoAgentHeld follows several restarts in a few minutes, two of them in
+// the recording scenario. Gas City takes agents cut off with their lab for failed ones,
+// and after three such restarts holds them asleep for five minutes.
+func assertE2EGascityNoAgentHeld(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	require.NotContains(t, runE2EGascity(t, ctx, state, id, "gc", "session", "list"), "context-churn")
+}
+
 // Gas City names its tmux socket after the city directory (/lab/work/gc).
 const (
 	e2eGascityCityDir = "/lab/work/gc"
@@ -3364,8 +3389,15 @@ func e2eGascityFixtureWorkspace(t *testing.T) e2eFixtureWorkspace {
 			"test -f '" + e2eGascityCityDir + "/city.toml'",
 			"git -C '" + e2eGascityRepo + "' rev-parse --is-inside-work-tree >/dev/null",
 			`cd '` + e2eGascityCityDir + `' && PATH="$HOME/.local/bin:$PATH" gc rig list --json 2>/dev/null | jq -e '.rigs[] | select(.name == "e2e-fixture" and .path == "` + e2eGascityRepo + `")' >/dev/null`,
+			// `gc rig add` changes the clone, as docs/orchestrators/gascity.md says: one
+			// commit, and no other tracked file than .gitignore and those under .beads/.
+			`cd '` + e2eGascityRepo + `' && git rev-parse '@{upstream}' >/dev/null`,
+			`commits="$(git log --format=%s '@{upstream}..HEAD')"`,
+			`{ [ "$commits" = 'bd init: initialize beads issue tracking' ] || { printf 'local commits in the rig checkout:\n%s\n' "$commits"; false; }; }`,
+			`other="$(git diff --name-only '@{upstream}' -- ':(top,exclude).beads' ':(top,exclude).gitignore')"`,
+			`{ [ -z "$other" ] || { printf 'other tracked files changed in the rig checkout:\n%s\n' "$other"; false; }; }`,
 		}, " && "),
-		description: e2eGascityCityDir + "/city.toml, git workspace " + e2eGascityRepo + " and its e2e-fixture rig",
+		description: e2eGascityCityDir + "/city.toml, git workspace " + e2eGascityRepo + " and its e2e-fixture rig, changed by Gas City only as documented",
 		repository:  e2eGascityRepo,
 	}
 }
