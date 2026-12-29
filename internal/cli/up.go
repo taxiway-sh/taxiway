@@ -141,10 +141,7 @@ Each phase is idempotent and can be run individually:
 Use --from <phase> to resume from a specific phase.`,
 		ValidArgsFunction: completeActiveLabs(state),
 		Args:              cobra.ExactArgs(1),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -191,13 +188,8 @@ Use --from <phase> to resume from a specific phase.`,
 					)
 				}
 
-				// Repo-switch guard: refuse if existing sidecar has a different repo URL.
-				if existing.Workspace != nil && repo != "" && existing.Workspace.Repo != repo {
-					return fmt.Errorf(
-						"refusing to switch workspace repo for lab %q: existing=%q requested=%q\n"+
-							anotherRepositoryAdvice,
-						ref.Lab, existing.Workspace.Repo, repo, repo, ref.Lab,
-					)
+				if err := checkWorkspaceRepo(ref.Lab, existing.Workspace, repo); err != nil {
+					return err
 				}
 
 				// Inherit existing workspace if none requested on this invocation.
@@ -288,6 +280,11 @@ Use --from <phase> to resume from a specific phase.`,
 	addTypeFlag(cmd, state, &orchType)
 	cmd.Flags().BoolVar(&force, "force", false, "re-run all phases even if already done")
 	cmd.Flags().StringVar(&fromPhase, "from", "", "resume from phase: create, bootstrap, install, verify, gateway, workspace, auth, start")
+	names := make([]string, len(phases.Order))
+	for i, phase := range phases.Order {
+		names[i] = string(phase)
+	}
+	completeValues(cmd, "from", names...)
 	cmd.Flags().BoolVar(&prepareOnly, "prepare-only", false, "run only prepare phases: create, bootstrap, install, verify")
 	cmd.Flags().BoolVar(&skipGateway, "skip-gateway", false, "skip the gateway phase")
 	cmd.Flags().BoolVar(&skipWorkspace, "skip-workspace", false, "skip the workspace phase")
@@ -296,7 +293,7 @@ Use --from <phase> to resume from a specific phase.`,
 	cmd.Flags().StringVar(&repo, "repo", "", "git URL of the workspace repository")
 	cmd.Flags().StringVar(&repoRef, "repo-ref", "", "branch, tag, or SHA to check out")
 	cmd.Flags().StringVar(&repoPath, "repo-path", "", "subdirectory inside the workspace repository to use as cwd")
-	addProfileFlags(cmd, &profileName, &noProfile)
+	addProfileFlags(cmd, state, &profileName, &noProfile)
 	addSetFlags(cmd, &setValues, &clearSet)
 
 	return cmd
@@ -318,10 +315,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 		Long:              "Run prepare phases: create -> bootstrap -> install -> verify.\n\n" + labNameHelpText() + "\n\nBecause prepare may create the lab, pass --type <orch>. If omitted, --type defaults to claude-code.\n\nUse --profile <name> to select an orchestrator profile for later runtime phases. Use --no-profile to clear the persisted profile.",
 		ValidArgsFunction: completeActiveLabs(state),
 		Args:              cobra.ExactArgs(1),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -384,7 +378,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 	addTypeFlag(cmd, state, &orchType)
 	cmd.Flags().BoolVar(&force, "force", false, "re-run prepare phases even if already done")
 	addDryRunFlag(cmd, state)
-	addProfileFlags(cmd, &profileName, &noProfile)
+	addProfileFlags(cmd, state, &profileName, &noProfile)
 	addSetFlags(cmd, &setValues, &clearSet)
 
 	return cmd
@@ -408,10 +402,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 		Long:              "Run runtime phases: gateway -> workspace -> auth -> start.\n\nUse --profile <name> to update the orchestrator profile before runtime phases. Use --no-profile to clear the persisted profile and return to orchestrator defaults.",
 		ValidArgsFunction: completeActiveLabs(state),
 		Args:              cobra.ExactArgs(1),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -467,7 +458,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 	cmd.Flags().BoolVar(&skipWorkspace, "skip-workspace", false, "skip the workspace phase")
 	cmd.Flags().BoolVar(&skipAuthCheck, "skip-auth-check", false, "skip declared agent authentication checks before start")
 	addDryRunFlag(cmd, state)
-	addProfileFlags(cmd, &profileName, &noProfile)
+	addProfileFlags(cmd, state, &profileName, &noProfile)
 	addSetFlags(cmd, &setValues, &clearSet)
 
 	return cmd
@@ -1197,10 +1188,7 @@ func newDownCmd(state *RootState) *cobra.Command {
 		Short:             "Stop a lab and its gateway (preserves their state)",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1255,10 +1243,7 @@ func newShellCmd(state *RootState) *cobra.Command {
 		Short:             "Open a shell in the lab",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
