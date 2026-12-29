@@ -84,13 +84,71 @@ List recordings across all labs:
 taxiway record list
 ```
 
-The output shows the recording name, state, start time, stop time, cast file,
-and ID. The state `ended` means that the recorder is gone although nobody ran
+The columns are, in order, `NAME`, `STATE`, `STARTED`, `STOPPED`, `CAST` and
+`ID`. The global list adds `LAB` first. An ID is unique; a name is not, so scripts
+should use the ID with `record rm --id`. Times are in UTC, and `-` means that there
+is no value. The state `ended` means that the recorder is gone although nobody ran
 `record stop`: it ends with the session it records, for example when
 `taxiway start` or `taxiway up --from start --force` restarts the agent, or when
 the lab stops. What followed is not in the cast. Run `record stop` to close the
 entry, then start a new recording. Global listing warns by lab name when an index cannot be read and
 continues with the healthy labs.
+
+An index entry is invalid when its ID is missing or malformed, when it names
+another lab, when its cast path is not one that `record start` writes for this
+lab, when its host and lab cast paths disagree, or when its cast is a symbolic
+link. The commands below never open what such an entry points to:
+
+| Command | With an invalid entry |
+|---|---|
+| `record list <lab>` | Shows the other recordings, reports the entry, exits 1 |
+| `record list` | Shows the other recordings and prints a warning |
+| `record stop`, `record rm` | Refuses that entry; the others can be stopped or removed |
+| `record start` | Refuses only if the entry is marked active |
+| `record analyze` | Refuses to run, even for another recording |
+
+`record player` does not read the index with these checks. No command corrects
+or removes an invalid entry. The message names the index file: correct or delete
+the entry there. When the file is not valid JSON or a field has the wrong type,
+the whole index is refused.
+
+## After A Move
+
+Saved recordings stay usable after you move the state directory with its
+contents. Taxiway looks for each cast by its file name, only in the lab's
+recordings directory.
+
+New recordings are different. A lab keeps the paths of the host folders that it
+was created with. What `record start` does after a move depends on the driver, on
+the host, and on whether the lab was restarted:
+
+| `record start` | What it means |
+|---|---|
+| Starts, and the cast appears | The lab uses the new place. This can happen with Docker on Linux while a lab keeps running, if the state directory was renamed on the same file system. It ends when the lab restarts |
+| Warns that the cast is not visible yet | If the file does not appear, the lab writes to the old place. Run `record stop` to close the entry |
+| Exits 1: the lab cannot write to its recordings folder | For example, Docker on Linux created the old folder again when the lab started, owned by root |
+| Starts without a warning, but no cast appears | The lab could not create the cast. Run `record stop` to close the entry |
+
+To record in this lab again, put the state directory back. These steps come from
+reading how Docker and Lima mount folders; they have not been tried on a lab. They
+cover recordings only, not the other uses of the state directory. Do not follow
+them if you created a lab since the move: that lab uses the new path.
+
+1. Stop every lab with `taxiway down <lab>`: the state directory holds them all.
+2. Look at the old path. If it exists again, look at what it holds: labs may have
+   written recordings and Git pushes there. Do not delete it, and do not move
+   anything over it. Rename it, for example to `<old path>.aside`; when root owns
+   it, this can need `sudo`.
+3. Check that nothing is left at the old path, then move the state directory back
+   there. If you select it with `--state-dir` or `TAXIWAY_LAB_STATE_DIR`, use the
+   old path again.
+4. If the folder set aside holds casts, copy them to the `recordings` folder of
+   the same lab without replacing a file; on Linux this can need `sudo` too,
+   because the lab's user can own that folder. Keep the folder set aside: its
+   `git` folders can hold pushes that exist nowhere else.
+5. Start each lab with `taxiway up <lab>`.
+
+Do not use `taxiway rm` for this: it deletes the lab with its recordings and work.
 
 ## Replay Recordings
 
@@ -198,7 +256,9 @@ taxiway record rm mylab --id '<ID-from-record-list>'
 ```
 
 Taxiway saves the index before deleting the cast. A failed index save preserves
-the cast; a failed cast deletion prints a warning with the remaining path.
+the cast. If the cast cannot be deleted, the command exits 1 and names the file,
+and the recording stays listed. Solve the cause, then run the command that the
+message gives. A cast that no longer exists is not an error.
 
 Active recordings are protected by default. Use `--force` only when you want
 Taxiway to stop the active recorder process and remove the recording in one
@@ -210,8 +270,11 @@ taxiway record rm mylab delivery-run --force
 
 ## Troubleshooting
 
-If recording fails because `/lab/recordings` is missing, recreate or update the
-lab so the driver mounts the recordings state directory.
+If `record start` says that the lab cannot write to `/lab/recordings`, check first
+whether the state directory moved since the lab was created: see
+[After A Move](#after-a-move). Only a lab that never had this folder needs to be
+created again, and `taxiway rm` deletes the former one with its recordings and
+work.
 
 If analysis reports that no stopped recordings exist, stop the active recording
 first or select a stopped recording with `--record`.
