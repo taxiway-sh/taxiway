@@ -53,8 +53,9 @@ func execResult(ctx context.Context, tool string, runErr error, dur time.Duratio
 // limitOutputWait keeps a child process that outlives a command, and holds its
 // output open, from delaying the answer. With a deadline, this applies as soon as the
 // command ends. Without one, a command that ends by itself still waits for all of its
-// output, for example that of a daemon it leaves behind: only a cancellation limits the
-// wait. runWithEvents has its own limit.
+// output, for example that of a daemon it leaves behind. A cancellation limits the wait
+// only if it comes while the command runs: after that, Go does not call Cancel any more.
+// runWithEvents has its own limit for stdout.
 func limitOutputWait(ctx context.Context, cmd *exec.Cmd) {
 	if _, ok := ctx.Deadline(); ok {
 		cmd.WaitDelay = time.Second

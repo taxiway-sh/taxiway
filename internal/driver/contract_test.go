@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -259,7 +260,8 @@ log="${TAXIWAY_FAKE_DOCKER_LOG:-$TAXIWAY_FAKE_LIMACTL_LOG}"
 [ "$2" != --workdir=/ ] || exit 0 # Lima's check of the guest
 trap 'echo ended >> "$log"; exit 130' INT
 echo ready >> "$log"
-while :; do /bin/sleep 0.1; done
+i=0
+while [ "$i" -lt 150 ]; do /bin/sleep 0.1; i=$((i+1)); done # a call that ignores its context fails
 `
 
 // interruptibleCall is a driver call that changes a lab or holds the terminal.
@@ -315,6 +317,9 @@ func setInterruptWait(t *testing.T, wait time.Duration) {
 // A cancellation interrupts the client, which can then leave the lab or the terminal in
 // order. The driver runs nothing after it, and does not speak of a timeout.
 func TestCancellationInterruptsTheClient(t *testing.T) {
+	if signal.Ignored(os.Interrupt) {
+		t.Skip("the fake client would inherit an ignored interrupt, as under a background make")
+	}
 	for _, call := range interruptibleCalls(t) {
 		t.Run(call.driver+"/"+call.name, func(t *testing.T) {
 			stateDir := t.TempDir()
