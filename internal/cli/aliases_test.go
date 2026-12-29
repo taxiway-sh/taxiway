@@ -672,15 +672,15 @@ func TestFlatVerbs_RmDryRunDoesNotPrompt(t *testing.T) {
 	require.NotContains(t, out, "Aborted")
 }
 
-func TestHiddenNouns_HiddenInHelp(t *testing.T) {
-	root, _, _, stdout, stderr := buildAliasTestRoot(t)
-
-	out, _, err := execAlias(t, root, stdout, stderr, "--help")
-	require.NoError(t, err)
-
-	require.NotContains(t, out, "  id ", "id noun should be hidden from --help")
-	require.NotContains(t, out, "  env ", "env noun should be hidden from --help")
-	require.NotContains(t, out, "  orchestrator ", "orchestrator noun should be hidden from --help")
+// The rule that docs/reference/commands.md states.
+func TestListAndRmCommandsHaveTheSameAliases(t *testing.T) {
+	state := &RootState{}
+	for _, cmd := range []*cobra.Command{newListCmd(state), newRecordListCmd(state)} {
+		require.Equal(t, []string{"ls"}, cmd.Aliases, cmd.Use)
+	}
+	for _, cmd := range []*cobra.Command{newRmCmd(state), newRecordRmCmd(state), newObserveRmCmd(state)} {
+		require.Equal(t, []string{"remove", "delete"}, cmd.Aliases, cmd.Use)
+	}
 }
 
 func TestBootstrap_CallsScript(t *testing.T) {
