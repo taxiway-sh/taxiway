@@ -46,6 +46,17 @@ func ValidateOrchName(name string) error {
 	return nil
 }
 
+// ValidateAgentName returns an error if name is empty or contains invalid chars.
+func ValidateAgentName(name string) error {
+	if name == "" {
+		return fmt.Errorf("agent name is required")
+	}
+	if !orchNameRe.MatchString(name) {
+		return fmt.Errorf("invalid agent name %q — must match ^[a-zA-Z0-9_-]+$", name)
+	}
+	return nil
+}
+
 // ValidateLabName returns an error if name is empty, contains invalid chars,
 // or is a reserved word ("help", "version").
 func ValidateLabName(name string) error {
