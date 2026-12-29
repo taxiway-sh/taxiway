@@ -674,13 +674,21 @@ func TestFlatVerbs_RmDryRunDoesNotPrompt(t *testing.T) {
 
 // The rule that docs/reference/commands.md states.
 func TestListAndRmCommandsHaveTheSameAliases(t *testing.T) {
+	want := map[string][]string{"list": {"ls"}, "rm": {"remove", "delete"}}
 	state := &RootState{}
-	for _, cmd := range []*cobra.Command{newListCmd(state), newRecordListCmd(state)} {
-		require.Equal(t, []string{"ls"}, cmd.Aliases, cmd.Use)
+	found := 0
+	var check func(cmds ...*cobra.Command)
+	check = func(cmds ...*cobra.Command) {
+		for _, cmd := range cmds {
+			if aliases, ok := want[cmd.Name()]; ok {
+				require.Equal(t, aliases, cmd.Aliases, cmd.CommandPath())
+				found++
+			}
+			check(cmd.Commands()...)
+		}
 	}
-	for _, cmd := range []*cobra.Command{newRmCmd(state), newRecordRmCmd(state), newObserveRmCmd(state)} {
-		require.Equal(t, []string{"remove", "delete"}, cmd.Aliases, cmd.Use)
-	}
+	check(newListCmd(state), newRmCmd(state), newRecordCmd(state), newObserveCmd(state))
+	require.Equal(t, 5, found)
 }
 
 func TestBootstrap_CallsScript(t *testing.T) {
