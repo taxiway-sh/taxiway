@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -689,6 +690,32 @@ func TestBootstrap_CallsScript(t *testing.T) {
 	_, _, err := execAlias(t, root, stdout, stderr, "bootstrap", "gastown")
 	require.NoError(t, err)
 	require.True(t, containsStr(mock.ExecLog, "bootstrap.sh"), "expected bootstrap.sh in ExecLog, got %v", mock.ExecLog)
+}
+
+// A phase command and the same phase of `up` run the script with the same environment.
+func TestBootstrapGetsTheEnvironmentOfUp(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	id := idName("gastown")
+	require.NoError(t, state.Driver.Create(testCtx(t), id, driver.CreateOptions{}))
+	require.NoError(t, state.Driver.WriteLabRef(testCtx(t), id, config.LabRef{
+		Lab: "gastown", Orch: "gastown", Driver: "mock",
+		Workspace: &config.Workspace{Repo: "https://github.com/org/repo", Ref: "main"},
+		Settings:  map[string]string{"model": "test-model"},
+	}))
+	bootstrapEnv := func(args ...string) map[string]string {
+		mock.ExecLog, mock.ExecEnvLog = nil, nil
+		_, _, err := execAlias(t, root, stdout, stderr, args...)
+		require.NoError(t, err)
+		i := slices.Index(mock.ExecLog, "bootstrap.sh")
+		require.NotEqual(t, -1, i, mock.ExecLog)
+		return mock.ExecEnvLog[i]
+	}
+
+	alone := bootstrapEnv("bootstrap", "gastown")
+
+	require.Equal(t, "gastown", alone["TAXIWAY_LAB"])
+	require.Equal(t, "test-model", alone["TAXIWAY_SET_MODEL"])
+	require.Equal(t, bootstrapEnv("up", "gastown", "--from", "bootstrap", "--force", "--prepare-only"), alone)
 }
 
 func TestStart_CallsScript(t *testing.T) {
