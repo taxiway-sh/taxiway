@@ -90,6 +90,55 @@ func runWithEvents(ctx context.Context, cmd *exec.Cmd, stdout io.Writer, sink ev
 	return runErr
 }
 
+// interruptWait is how long an interrupted command has to end by itself.
+var interruptWait = 10 * time.Second
+
+// interruptible returns a command that is interrupted when the context ends, and
+// killed only if it still runs after interruptWait: docker and limactl can then leave a
+// lab, or the user's terminal, in order.
+func interruptible(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec
+	if ctx.Done() != nil {
+		cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
+		cmd.WaitDelay = interruptWait
+	}
+	return cmd
+}
+
+// commandError names the end of the context as the reason of a failure that comes with
+// it: Go and the command itself only report a signal or an exit code. A command that
+// succeeded did so whatever still holds its output.
+func commandError(ctx context.Context, err error) error {
+	switch {
+	case err == nil, errors.Is(err, exec.ErrWaitDelay):
+		return nil
+	case ctx.Err() != nil:
+		return ctx.Err()
+	}
+	return err
+}
+
+// runTool runs a command that changes a lab and returns what it wrote. stdin may be nil.
+func runTool(ctx context.Context, stdin io.Reader, name string, args ...string) ([]byte, error) {
+	cmd := interruptible(ctx, name, args...)
+	cmd.Stdin = stdin
+	out, err := cmd.CombinedOutput()
+	return out, commandError(ctx, err)
+}
+
+// runSession runs a command attached to the user's terminal.
+func runSession(ctx context.Context, env map[string]string, name string, args ...string) error {
+	cmd := interruptible(ctx, name, args...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Env = os.Environ()
+	for k, v := range env {
+		cmd.Env = append(cmd.Env, k+"="+v)
+	}
+	return commandError(ctx, cmd.Run())
+}
+
 // Driver is the central abstraction for lab lifecycle operations.
 // All CLI commands call only methods on Driver, never tool-specific CLIs directly.
 type Driver interface {
