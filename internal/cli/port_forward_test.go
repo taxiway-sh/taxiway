@@ -65,6 +65,31 @@ func TestPortForwardIsPerLabAndPersistent(t *testing.T) {
 	require.Contains(t, string(log), "127.0.0.1:"+alpha+":127.0.0.1:9100")
 }
 
+func TestUpAndStartGiveTheForwardedPortToTheStartScript(t *testing.T) {
+	installFakeSSH(t)
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	state.Driver = &namedTestDriver{MockDriver: mock, name: "lima"}
+	setManifest(t, state, "gastown", "name: gastown\nports: [{name: dashboard, guest_port: 9100}]\n")
+	startPort := func(args ...string) string {
+		t.Helper()
+		mock.ExecLog, mock.ExecEnvLog = nil, nil
+		_, _, err := execUpRoot(t, root, stdout, stderr, args...)
+		require.NoError(t, err)
+		for i, script := range mock.ExecLog {
+			if script == "start.sh" {
+				return mock.ExecEnvLog[i]["TAXIWAY_DASHBOARD_HOST_PORT"]
+			}
+		}
+		t.Fatalf("start.sh did not run: %v", mock.ExecLog)
+		return ""
+	}
+
+	port := startPort("up", "demo", "--type", "gastown")
+
+	require.NotEmpty(t, port)
+	require.Equal(t, port, startPort("start", "demo"))
+}
+
 func TestDockerLabGetsNoForwardedPort(t *testing.T) {
 	_, state, mock, _, _ := buildUpTestRoot(t)
 	state.Driver = &namedTestDriver{MockDriver: mock, name: "docker"}

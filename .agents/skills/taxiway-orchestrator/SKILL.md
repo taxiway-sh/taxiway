@@ -54,9 +54,10 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
 - `orchestrators/<name>/manifest.yaml`: name, description, `docs_url`,
   supported agents and settings (examples, phases, and either a fixed `default`
   or a `default_note` that says what an omitted setting does).
-- `ports` in the same manifest: the guest port of a dashboard or API, one at
-  most. Taxiway forwards it to the host for a Lima lab only, and `start.sh` gets
-  the host port in `TAXIWAY_<NAME>_HOST_PORT`.
+- `ports` in the same manifest: the `name` and `guest_port` of a dashboard or
+  API, one at most. Taxiway forwards it to the host for a Lima lab only, and
+  `start.sh` gets the host port in `TAXIWAY_<PORT NAME>_HOST_PORT`, for example
+  `TAXIWAY_DASHBOARD_HOST_PORT`.
 - `orchestrators/<name>/install.sh`, `verify.sh`, `workspace.sh`, `start.sh`,
   `doctor.sh`, and `stop.sh` when the adapter starts services; shared helpers
   in `orchestrators/<name>/lib.sh`.
