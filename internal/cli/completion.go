@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"os"
 	"slices"
 
 	"github.com/spf13/cobra"
 
+	"github.com/taxiway-sh/taxiway/internal/config"
 	"github.com/taxiway-sh/taxiway/internal/discover"
 )
 
@@ -20,6 +22,43 @@ func completeOrchestrators(state *RootState) func(*cobra.Command, []string, stri
 		}
 		return names, cobra.ShellCompDirectiveNoFileComp
 	}
+}
+
+// completeProfiles completes from orchestrators/<type>/profiles. The type is the
+// one given with --type, else the lab's saved one, else the default of --type.
+func completeProfiles(state *RootState) cobra.CompletionFunc {
+	return func(cmd *cobra.Command, args []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		// `run` has no --type: the type stays empty without a saved lab.
+		orch, _ := cmd.Flags().GetString("type")
+		if !cmd.Flags().Changed("type") && len(args) > 0 {
+			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			if saved, ok, err := config.ReadLabRef(stateDir, idName(args[0])); err == nil && ok && saved.Orch != "" {
+				orch = saved.Orch
+			}
+		}
+		if orch == "" {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		entries, err := os.ReadDir(profilesDir(state.RepoDir, orch))
+		if os.IsNotExist(err) {
+			return nil, cobra.ShellCompDirectiveNoFileComp
+		}
+		if err != nil {
+			return nil, cobra.ShellCompDirectiveError
+		}
+		var names []string
+		for _, entry := range entries {
+			if entry.IsDir() {
+				names = append(names, entry.Name())
+			}
+		}
+		return names, cobra.ShellCompDirectiveNoFileComp
+	}
+}
+
+// completeValues completes a flag from a closed list.
+func completeValues(cmd *cobra.Command, flag string, values ...string) {
+	_ = cmd.RegisterFlagCompletionFunc(flag, cobra.FixedCompletions(values, cobra.ShellCompDirectiveNoFileComp))
 }
 
 // completionHelp explains how to install the script of each supported shell. The

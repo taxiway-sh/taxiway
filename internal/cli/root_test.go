@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -121,4 +122,41 @@ func TestReadOnlyCommandsNeedNoDriver(t *testing.T) {
 func TestLabCommandsStillNeedADriver(t *testing.T) {
 	_, err := execTree(t, "list")
 	require.ErrorContains(t, err, "no lab driver found")
+}
+
+func TestFlagsWithAKnownListOfValuesComplete(t *testing.T) {
+	runtimeDir, stateDir := t.TempDir(), t.TempDir()
+	t.Setenv("TAXIWAY_RUNTIME_DIR", runtimeDir)
+	for _, orch := range []string{"claude-code", "gastown"} {
+		dir := filepath.Join(runtimeDir, "orchestrators", orch)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "install.sh"), nil, 0o755))
+	}
+	for _, profile := range []string{"budget", "large"} {
+		addOrchestratorProfileDir(t, runtimeDir, "gastown", profile)
+	}
+	require.NoError(t, config.WriteLabRef(stateDir, "town", config.LabRef{Lab: "town", Orch: "gastown", Driver: "docker"}))
+
+	for _, tc := range []struct {
+		line string
+		want []string
+	}{
+		{"up town --from", []string{"create", "bootstrap", "install", "verify", "gateway", "workspace", "auth", "start"}},
+		{"record analyze town --runner", []string{"codex", "claude-code"}},
+		{"record analyze town --detail", []string{"summary", "full"}},
+		{"list --driver", []string{"lima", "docker"}},
+		{"up new --type", []string{"claude-code", "gastown"}},
+		{"up town --profile", []string{"budget", "large"}},
+		{"run town --profile", []string{"budget", "large"}},
+		{"prepare new --type gastown --profile", []string{"budget", "large"}},
+		{"prepare new --profile", nil}, // the default type has no profile
+		{"run new --profile", nil},     // no such lab, so no type
+	} {
+		args := append([]string{"--state-dir", stateDir}, strings.Fields(tc.line)...)
+		out, err := execTree(t, append(append([]string{"__complete"}, args...), "")...)
+		require.NoError(t, err, tc.line)
+		values, _, found := strings.Cut(out, ":4\n") // no file names
+		require.True(t, found, "%s: %s", tc.line, out)
+		require.Equal(t, tc.want, append([]string(nil), strings.Fields(values)...), tc.line)
+	}
 }

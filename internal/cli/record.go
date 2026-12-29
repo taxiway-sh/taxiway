@@ -272,7 +272,13 @@ Supported runners:
 	cmd.Flags().BoolVar(&promptOnly, "prompt-only", false, "print the generated prompt without launching an agent runner")
 	cmd.Flags().BoolVar(&interactive, "interactive", false, "launch the selected runner in its native interactive UI")
 	cmd.Flags().StringVar(&runnerName, "runner", "", "agent runner for this invocation (codex or claude-code; overrides TAXIWAY_ANALYZE_RUNNER)")
+	runners := make([]string, len(supportedAnalyzeRunners))
+	for i, runner := range supportedAnalyzeRunners {
+		runners[i] = runner.Name
+	}
+	completeValues(cmd, "runner", runners...)
 	cmd.Flags().StringVar(&detailLevel, "detail", detailLevel, "analysis detail level (summary or full)")
+	completeValues(cmd, "detail", analysisDetailSummary, analysisDetailFull)
 	cmd.Flags().StringVar(&language, "language", "", `analysis output language code (for example "en" (English), "ja" (Japanese), or "kok" (Konkani))`)
 	cmd.Flags().BoolVar(&noProgress, "no-progress", false, "disable progress messages on stderr")
 	cmd.Flags().BoolVar(&pretty, "pretty", false, "render the final Markdown analysis for the terminal")
