@@ -1,6 +1,7 @@
 # CLI Usage
 
 Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
+`taxiway <command> help` shows the same page as `taxiway <command> --help`.
 
 ## Lifecycle
 

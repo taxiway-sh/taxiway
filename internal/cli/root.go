@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
 	"github.com/taxiway-sh/taxiway/internal/driver"
@@ -69,13 +70,13 @@ func newRootCommand(state *RootState) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// Skip driver init for built-in cobra commands and no-driver commands.
-			// Suggestions only read files.
-			skip := map[string]bool{"version": true, "completion": true, "help": true, cobra.ShellCompRequestCmd: true}
-			if skip[cmd.Name()] {
+			// A command that needs no driver says so with the skipDriver annotation.
+			// Only Cobra's own commands are listed by name: Cobra builds them, some
+			// of them after this function returns. Suggestions only read files.
+			builtin := map[string]bool{"completion": true, "help": true, cobra.ShellCompRequestCmd: true}
+			if builtin[cmd.Name()] {
 				return nil
 			}
-			// Commands annotated with skipDriver="true" don't need a driver.
 			if cmd.Annotations["skipDriver"] == "true" {
 				return nil
 			}
@@ -123,7 +124,27 @@ func newRootCommand(state *RootState) *cobra.Command {
 	)
 	configureCommandGroups(root)
 	configureCompletion(root)
+	acceptHelpArgument(root)
 	return root
+}
+
+// acceptHelpArgument makes "<command> help" the same as "<command> --help". Cobra
+// checks the arguments before it selects a driver, and answers ErrHelp with the
+// help page and exit code 0. "help" is a reserved lab name.
+func acceptHelpArgument(parent *cobra.Command) {
+	for _, cmd := range parent.Commands() {
+		validate := cmd.Args
+		if validate == nil {
+			validate = cobra.ArbitraryArgs
+		}
+		cmd.Args = func(cmd *cobra.Command, args []string) error {
+			if len(args) == 1 && args[0] == "help" {
+				return pflag.ErrHelp
+			}
+			return validate(cmd, args)
+		}
+		acceptHelpArgument(cmd)
+	}
 }
 
 func addDryRunFlag(cmd *cobra.Command, state *RootState) {

@@ -18,10 +18,8 @@ func newDescribeCmd(state *RootState) *cobra.Command {
 		Short:             "Describe an orchestrator",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeOrchestrators(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		Annotations:       map[string]string{"skipDriver": "true"},
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return config.ValidateOrchName(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
