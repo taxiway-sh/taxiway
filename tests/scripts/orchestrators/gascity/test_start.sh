@@ -439,7 +439,7 @@ else
   _fail "held agents do not fail the start" "status $status" "$out"
 fi
 _assert_line "names the held agents" "$out" \
-  "WARN: Gas City holds these agents asleep for some minutes, then starts them again: gastown.mayor (context-churn), gastown.witness (rate_limit)"
+  "WARN: Gas City holds these agents asleep for a time, then starts them again: gastown.mayor (context-churn), gastown.witness (rate_limit)"
 
 set +e
 out="$(run_start env GC_RIG_PATH="$rig" GC_MAYOR_REASON=quarantine GC_SESSIONS='{"sessions":[{"state":"asleep","template":"gastown.mayor"}]}')"
@@ -451,7 +451,7 @@ else
   _fail "a start whose only agent is held fails" "$out"
 fi
 _assert_line "names the held agent after a failure too" "$out" \
-  "WARN: Gas City holds these agents asleep for some minutes, then starts them again: gastown.mayor (quarantine)"
+  "WARN: Gas City holds these agents asleep for a time, then starts them again: gastown.mayor (quarantine)"
 
 echo ""
 echo "=== gascity start rejects values Gas City would expand ==="
