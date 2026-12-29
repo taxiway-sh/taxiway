@@ -47,8 +47,8 @@ type e2eOrchestratorExpectations struct {
 	workspaceTrustedBeforeStart bool
 	assertSessions              func(*testing.T, *RootState, string)
 	checkHandoff                func(*testing.T, *RootState, string)
-	// readinessActions replaces the single-session readiness probe for
-	// orchestrators that run several native agent sessions.
+	// readinessActions replaces the single-session readiness probe and the
+	// interactive shell step for orchestrators that run several native agent sessions.
 	readinessActions func(*testing.T, *RootState, string, string)
 	// upSettings are explicit, non-default selections proven by the up scenario.
 	upSettings []string
@@ -58,6 +58,8 @@ type e2eOrchestratorExpectations struct {
 	// resetStopLabel is the step the adapter's stop.sh hook plans before reset
 	// clears the workspace; empty when the adapter has no stop hook.
 	resetStopLabel string
+	// assertRestarted observes the sessions after a lab was stopped and started again.
+	assertRestarted func(*testing.T, *RootState, string)
 	// assertServicesRunning observes, before reset, what assertServicesStopped looks for.
 	assertServicesRunning func(*testing.T, *RootState, string)
 	// assertServicesStopped observes that reset stopped the adapter's services.
@@ -100,6 +102,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceTrustedBeforeStart: false, assertSessions: assertE2EGastownSessions,
 			checkHandoff: runE2EGastownHandoff, readinessActions: runE2EGastownReadinessActions,
 			resetStopLabel:        "Stopping Gas Town services when present",
+			assertServicesRunning: assertE2EGastownServicesRunning,
 			assertServicesStopped: assertE2EGastownStopped,
 		}
 	case "gascity":
@@ -112,6 +115,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			upSettings: []string{"effort=high"}, settingsFile: true,
 			resetStopLabel:        "Stopping the Gas City city, supervisor and nudge pollers when present",
 			assertServicesStopped: assertE2EGascityStopped,
+			assertRestarted:       assertE2EGascityNoAgentHeld,
 		}
 	default:
 		t.Fatalf("unsupported E2E orchestrator %q", orch)
@@ -181,7 +185,6 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 	cleanupE2EOrchestratorLab(t, state, id, lab, orch)
 	configureE2ELiteLLMModelCatalog(t, state, fakeUpstream.baseURL)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	runE2EInvalidModelSelections(t, root, tb, state, id, lab, orch)
 
 	runE2EStep(t, "taxiway:init", func(t *testing.T) {
 		ensureE2ERuntimeInitialized(t, root, tb)
@@ -208,6 +211,7 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 	})
 
 	if orch != "codex" {
+		// Claude asks its first-run questions at the start that follows; they are answered here.
 		runE2EStep(t, "fixture:complete-native-onboarding", func(t *testing.T) {
 			configureE2ECompletedClaudeOnboarding(t, state, id, orch)
 		})
@@ -344,22 +348,6 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	cleanupE2EOrchestratorLab(t, state, id, lab, orch)
 	configureE2ELiteLLMModelCatalog(t, state, fakeUpstream.baseURL)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	runE2EInvalidModelSelections(t, root, tb, state, id, lab, orch)
-	if orch == "codex" {
-		runE2EStep(t, "taxiway:up[--type=codex,missing-login,rejected]", func(t *testing.T) {
-			t.Setenv("TAXIWAY_AUTH_DIR", t.TempDir())
-			_, _, err := execDockerRoot(t, root, tb, "up", lab, "--type", orch, "--set", "model="+expectations.model)
-			runE2EAssert(t, "assert:missing-login-rejected", func(t *testing.T) {
-				require.ErrorContains(t, err, "Codex credentials are not configured")
-			})
-			runE2EAssert(t, "assert:lab-and-state-absent", func(t *testing.T) {
-				exists, err := state.Driver.Exists(context.Background(), id)
-				require.NoError(t, err)
-				require.False(t, exists, "a missing login must not create a lab")
-				require.NoDirExists(t, filepath.Join(stateDir, lab), "a missing login must not write lab state")
-			})
-		})
-	}
 	dryRunLabels := e2eSemanticDryRunLabels(orch)
 
 	runE2EStep(t, fmt.Sprintf("taxiway:create[--type=%s,--dry-run]", orch), func(t *testing.T) {
@@ -402,6 +390,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 	})
 
+	// Docker's own pause, which no Taxiway command does: Taxiway must report it as it is.
 	runE2EStep(t, "docker:pause[owned-lab-inspection-fixture]", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -520,6 +509,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			require.Equal(t, gatewayApplied, e2eGatewayGeneration(t, state, ref))
 		})
 	})
+	// The next commands use the catalog of the scenario. The gateway still serves the added model.
 	runE2EStep(t, "fixture:restore-catalog", func(t *testing.T) { restoreCatalog(t) })
 
 	// Exercise late observability startup with the real gateway created above.
@@ -588,6 +578,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			require.True(t, labMarker, "the lab's own Git must have run the hook")
 		})
 	})
+	// Stands for an agent that pushes its work: the lab's own Git pushes a branch.
 	runE2EStep(t, "fixture:push-a-branch-to-the-mirror", func(t *testing.T) {
 		pushE2EMirrorBranch(t, state, id, "taxiway-e2e-result")
 		runE2EAssert(t, "assert:host-can-fetch-what-the-lab-pushed", func(t *testing.T) {
@@ -604,6 +595,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	})
 
 	if orch != "codex" {
+		// Claude asks its first-run questions at the start that follows; they are answered here.
 		runE2EStep(t, "fixture:complete-native-onboarding", func(t *testing.T) {
 			configureE2ECompletedClaudeOnboarding(t, state, id, orch)
 		})
@@ -666,6 +658,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 		runE2EStep(t, "fixture:restore-catalog@after-start", func(t *testing.T) { restoreCatalog(t) })
 
+		// A gateway serves a deprecated model only when the lab selects it, so --set must add it.
 		runE2EStep(t, "fixture:add-deprecated-model-to-catalog", func(fixtureT *testing.T) {
 			addedModel, restoreCatalog = addE2ECatalogModel(fixtureT, state, orch, "deprecated")
 			restore := restoreCatalog
@@ -746,6 +739,9 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		})
 	}
 
+	// A dry run must change no file, and a live agent writes its own at any time. For
+	// Codex and Claude Code, each preview of a running lab below runs with the agent
+	// frozen; it goes on right after.
 	var downFrozen bool
 	var downResume func(*testing.T)
 	if expectations.readinessActions == nil {
@@ -776,6 +772,8 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2EStep(t, "fixture:resume-owned-agent-after-down-preview", func(t *testing.T) { downResume(t) })
 	}
 
+	// Prepares down's hardest case: the proxy still has the route of another lab whose
+	// network is gone, and has lost the observability network, which down must reconnect.
 	scenarioT := t
 	var restoreRemovedPeerRoute func()
 	runE2EStep(t, "fixture:remove-owned-peer-network-before-down", func(t *testing.T) {
@@ -822,6 +820,7 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			require.True(t, waitForLangfuseViaProxy(state.proxyRuntime(), 30*time.Second), "proxy must still serve the unaffected observability route")
 		})
 	})
+	// Removes the route that the fixture added, so that the next commands do not meet it.
 	runE2EStep(t, "fixture:restore-owned-peer-route", func(t *testing.T) { restoreRemovedPeerRoute() })
 
 	runE2EStep(t, e2eCommandStepAt("after-down", "up", "--type="+orch, "--skip-auth-check", "--dry-run"), func(t *testing.T) {
@@ -889,8 +888,15 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	runE2ERecordScenario(t, root, tb, state, lab, orch)
 
 	restartSidecar := e2eLabLiteLLMContainer(state, config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()})
+	manifest, err := config.LoadOrchManifest(state.RepoDir, orch)
+	require.NoError(t, err)
 	downLabAndGateway := func(t *testing.T) {
-		runE2ECommand(t, root, tb, "down", lab)
+		_, errOut, err := execDockerRoot(t, root, tb, "down", lab)
+		require.NoError(t, err, errOut)
+		runE2EAssert(t, "assert:agents-stopped-before-lab", func(t *testing.T) {
+			require.Equal(t, manifest.StopBeforeDown, strings.Contains(errOut, "Stopping its agents first"), errOut)
+			require.NotContains(t, errOut, "stopping the lab anyway")
+		})
 		runE2EAssert(t, "assert:gateway-stopped-with-lab", func(t *testing.T) {
 			require.NotEqual(t, "running", e2eDockerContainerState(t, restartSidecar))
 		})
@@ -905,6 +911,11 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		runE2EAssert(t, "assert:shell-target-ready", func(t *testing.T) {
 			assertE2EShellCheck(t, root, tb, lab, orch)
 		})
+		if expectations.assertRestarted != nil {
+			runE2EAssert(t, "assert:no-agent-held-after-restarts", func(t *testing.T) {
+				expectations.assertRestarted(t, state, id)
+			})
+		}
 	}
 	runE2EStep(t, "taxiway:down@before-create", downLabAndGateway)
 	runE2EStep(t, "taxiway:create[stopped-lab]", func(t *testing.T) {
@@ -1017,6 +1028,9 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 				expectations.assertServicesStopped(t, state, id)
 			})
 		}
+		runE2EAssert(t, "assert:no-orphan-zombies", func(t *testing.T) {
+			assertE2ENoOrphanZombies(t, state, id)
+		})
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "degraded", "-")
 		})
@@ -1052,7 +1066,6 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 	cleanupE2EOrchestratorLab(t, state, id, lab, orch)
 	configureE2ELiteLLMModelCatalog(t, state, fakeUpstream.baseURL)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	runE2EInvalidModelSelections(t, root, tb, state, id, lab, orch)
 
 	runE2EStep(t, "taxiway:init", func(t *testing.T) {
 		ensureE2ERuntimeInitialized(t, root, tb)
@@ -1060,6 +1073,27 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 			assertE2EObservabilityRunning(t, state)
 		})
 	})
+
+	// Once per orchestrator is enough: `up` refuses the model before it creates or starts anything.
+	runE2EInvalidModelSelections(t, root, tb, state, id, lab, orch)
+	if orch == "codex" {
+		runE2EStep(t, "taxiway:up[--type=codex,missing-login,rejected]", func(t *testing.T) {
+			t.Setenv("TAXIWAY_AUTH_DIR", t.TempDir())
+			_, _, err := execDockerRoot(t, root, tb, "up", lab, "--type", orch, "--set", "model="+expectations.model)
+			runE2EAssert(t, "assert:missing-login-rejected", func(t *testing.T) {
+				require.ErrorContains(t, err, "Codex credentials are not configured")
+			})
+			runE2EAssert(t, "assert:lab-and-state-absent", func(t *testing.T) {
+				exists, err := state.Driver.Exists(context.Background(), id)
+				require.NoError(t, err)
+				require.False(t, exists, "a missing login must not create a lab")
+				// The first folder holds the lab's Git copy and recordings; the second, ref.json,
+				// created_at and the phase markers.
+				require.NoDirExists(t, filepath.Join(stateDir, lab), "a missing login must not write lab state")
+				require.NoDirExists(t, filepath.Join(stateDir, config.LabDirOf(id)), "a missing login must not write lab state")
+			})
+		})
+	}
 
 	runE2EStep(t, fmt.Sprintf("taxiway:up[--type=%s,--repo=<fixture>,--skip-auth-check]", orch), func(t *testing.T) {
 		args := []string{"up", lab, "--type", orch, "--repo", e2eFixtureRepoURL, "--skip-auth-check", "--set", "auth_mode=api-key", "--set", "model=" + expectations.model, "--set", e2eHarnessPin(orch)}
@@ -1126,7 +1160,9 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 		})
 	}
 	if orch != "codex" {
-		runE2EStep(t, "fixture:pause-before-native-onboarding", func(t *testing.T) {
+		// Up started the agents in their first-run dialog. Stop them, so that they read the
+		// completed onboarding when `taxiway start` starts them again.
+		runE2EStep(t, "fixture:stop-agents-before-native-onboarding", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			script := "tmux kill-session -t claude-code"
@@ -1164,6 +1200,10 @@ timeout 120 gc supervisor stop --wait`
 	if expectations.readinessActions != nil {
 		expectations.readinessActions(t, state, id, "after-start")
 	} else {
+		runE2EInteractiveShell(t, state, id, lab, orch)
+	}
+	if orch == "codex" {
+		// Also checks that a rejected request does not complete, which the shell does not.
 		runE2EStep(t, "agent:send[controlled-readiness-probe]", func(t *testing.T) {
 			observation := runE2EInteractiveProbe(t, state, id, "", orch)
 			runE2EAssert(t, "assert:interactive-response-completed", func(t *testing.T) {
@@ -1726,7 +1766,11 @@ func runE2EInvalidModelSelections(t *testing.T, root *cobra.Command, tb *dockerT
 				exists, err := state.Driver.Exists(context.Background(), id)
 				require.NoError(t, err)
 				require.False(t, exists, "invalid selection must not create a lab")
-				require.NoDirExists(t, filepath.Join(config.StateDir(state.Flags.StateDir, state.RepoDir), lab), "invalid selection must not write lab state")
+				// The first folder holds the lab's Git copy and recordings; the second, ref.json,
+				// created_at and the phase markers.
+				stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+				require.NoDirExists(t, filepath.Join(stateDir, lab), "invalid selection must not write lab state")
+				require.NoDirExists(t, filepath.Join(stateDir, config.LabDirOf(id)), "invalid selection must not write lab state")
 			})
 		})
 	}
@@ -1998,6 +2042,9 @@ func assertE2EStartedAgents(t *testing.T, state *RootState, id, orch string) {
 			assertE2EGascityContainerSupervisor(t, state, id)
 		})
 	}
+	runE2EAssert(t, "assert:no-orphan-zombies", func(t *testing.T) {
+		assertE2ENoOrphanZombies(t, state, id)
+	})
 	runE2EAssert(t, "assert:lab-work-trusted", func(t *testing.T) {
 		assertE2EAgentsWorkspaceTrusted(t, state, id, orch, LabWorkRoot)
 	})
@@ -2037,6 +2084,9 @@ func assertE2EAgentVersions(t *testing.T, state *RootState, id, orch string) {
 	}
 }
 
+// Writes the state that a person leaves after answering Claude's first-run questions,
+// so that no test types into them. It proves nothing about Taxiway: the scenarios check
+// the start and the responses that follow.
 // Only these public flags came from a manually completed native first run.
 // No account, OAuth, gateway, preferences or workspace trust is copied.
 func configureE2ECompletedClaudeOnboarding(t *testing.T, state *RootState, id, orch string) {
@@ -2246,6 +2296,203 @@ func assertE2EShellCheck(t *testing.T, root *cobra.Command, tb *dockerTestBuf, l
 	out := runE2ECommand(t, root, tb, "shell", lab, "--check")
 	require.Contains(t, out, "Shell target ready:")
 	require.Contains(t, out, orch)
+}
+
+// runE2EInteractiveShell uses the agent as a person does: taxiway shell in a terminal,
+// a prompt typed key by key, the answer read on that terminal, then a detach. The
+// terminal shows the response. The lab's tmux says when the agent can take the next key,
+// when its turn has ended, and whether a terminal is attached.
+func runE2EInteractiveShell(t *testing.T, state *RootState, id, lab, orch string) {
+	t.Helper()
+	nonce := fmt.Sprintf("taxiway-readiness-%x", time.Now().UnixNano())
+	// The prompt does not hold the digest: only the controlled upstream computes it.
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(nonce)))
+	prompt := "Reply only with the SHA256 hex digest of this nonce: " + nonce
+	withoutSpace := func(text string) string { return strings.Join(strings.Fields(text), "") }
+	tmux := func(argv ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var stdout bytes.Buffer
+		res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: append([]string{"tmux"}, argv...), Stdout: &stdout})
+		if err == nil && res.ExitCode != 0 {
+			err = fmt.Errorf("tmux %v: exit code %d", argv, res.ExitCode)
+		}
+		return strings.TrimSpace(stdout.String()), err
+	}
+	attached := func() string {
+		clients, err := tmux("display-message", "-p", "-t", orch, "#{session_attached}")
+		if err != nil {
+			return err.Error()
+		}
+		return clients
+	}
+	sign := "❯"
+	if orch == "codex" {
+		sign = "›"
+	}
+	// The agent wraps a long prompt itself, so the box is compared without white space.
+	inputBox := func() (string, bool) {
+		screen, err := tmux("capture-pane", "-p", "-J", "-t", orch)
+		start := strings.LastIndex(screen, sign)
+		if err != nil || start < 0 || strings.Contains(strings.ToLower(screen), "esc to interrupt") {
+			return "", false
+		}
+		return withoutSpace(screen[start+len(sign):]), true
+	}
+
+	runE2EStep(t, "taxiway:shell[interactive]", func(t *testing.T) {
+		require.Equal(t, "0", attached(), "nobody may be attached before the shell")
+		terminal := startE2ETerminal(t, state, "shell", lab)
+		runE2EAssert(t, "assert:terminal-attached-to-the-agent-session", func(t *testing.T) {
+			terminal.waitFor(t, 30*time.Second, "taxiway shell did not attach to the session "+orch, func() bool { return attached() == "1" })
+		})
+
+		terminal.waitFor(t, 80*time.Second, "the agent shows no input box", func() bool {
+			_, ready := inputBox()
+			return ready
+		})
+		terminal.press(t, prompt)
+		// An agent that still starts can read the text and Enter together, and then
+		// takes Enter for a new line. Enter is pressed once: a person would not repeat it.
+		terminal.waitFor(t, 20*time.Second, "the typed prompt did not appear in the input box", func() bool {
+			box, ready := inputBox()
+			return ready && strings.Contains(box, withoutSpace(prompt))
+		})
+		time.Sleep(300 * time.Millisecond)
+		terminal.press(t, "\r")
+
+		shown := func() bool { return strings.Contains(terminal.text(), digest) }
+		// An agent may write only the cells that change. This tmux key draws the whole
+		// screen again, so that the response comes in one piece.
+		for redraws := 0; redraws < 40 && !shown(); redraws++ {
+			terminal.press(t, e2eTmuxPrefix+"r")
+			time.Sleep(2 * time.Second)
+		}
+		runE2EAssert(t, "assert:completed-response-shown-on-the-terminal", func(t *testing.T) {
+			require.True(t, shown(), "the terminal does not show the controlled response\n%s", terminal.tail())
+			// The text can come before the end of the turn.
+			terminal.waitFor(t, 30*time.Second, "the agent shows the response but does not end its turn", func() bool {
+				_, ready := inputBox()
+				return ready
+			})
+		})
+
+		terminal.press(t, e2eTmuxPrefix+"d")
+		runE2EAssert(t, "assert:detach-ends-the-shell-and-keeps-the-session", func(t *testing.T) {
+			select {
+			case <-terminal.exited:
+			case <-time.After(15 * time.Second):
+				require.Fail(t, "taxiway shell did not end after the detach", terminal.tail())
+			}
+			require.NoError(t, terminal.err, terminal.tail())
+			require.True(t, strings.Contains(terminal.text(), "detached (from session "+orch+")"), "tmux must say that it detached from the agent's session\n%s", terminal.tail())
+			require.Equal(t, "0", attached(), "the session must still run, without a client")
+		})
+	})
+}
+
+// e2eTmuxPrefix is the tmux default: Taxiway's labs do not change it.
+const e2eTmuxPrefix = "\x02"
+
+// e2eTerminalEscapes matches what moves the cursor or styles the text.
+var e2eTerminalEscapes = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[0-~])`)
+
+// e2eTerminal is a taxiway command that runs in a terminal of its own.
+type e2eTerminal struct {
+	keys   io.Writer
+	exited chan struct{}
+	err    error // how the command ended, once exited is closed
+	mu     sync.Mutex
+	output bytes.Buffer
+}
+
+func startE2ETerminal(t *testing.T, state *RootState, args ...string) *e2eTerminal {
+	t.Helper()
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	// Go's library opens no pseudo-terminal. Python's does, and passes on the keys, the
+	// output and the exit code. The size is set before the command can read it.
+	cmd := exec.CommandContext(ctx, "python3", append([]string{"-c", `import fcntl, os, pty, select, struct, sys, termios
+pid, terminal = pty.fork()
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 160, 0, 0))
+    os.execv(sys.argv[1], ['taxiway'] + sys.argv[2:])
+sources = [terminal, 0]
+while True:
+    for source in select.select(sources, [], [])[0]:
+        try:
+            data = os.read(source, 65536)
+        except OSError:  # Linux: the command closed its terminal
+            data = b''
+        if data:
+            os.write(1 if source == terminal else terminal, data)
+        elif source == terminal:
+            status = os.waitpid(pid, 0)[1]
+            sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status))
+        else:
+            sources.remove(0)
+`, executable}, args...)...)
+	cmd.Env = append(os.Environ(), e2eRunAsCLIEnv+"=1", "TERM=xterm-256color", "LAB_DRIVER="+state.Driver.Name(),
+		"TAXIWAY_RUNTIME_DIR="+state.RepoDir, "TAXIWAY_LAB_STATE_DIR="+state.Flags.StateDir)
+	cmd.WaitDelay = 5 * time.Second
+	terminal := &e2eTerminal{exited: make(chan struct{})}
+	cmd.Stdout, cmd.Stderr = terminal, terminal
+	terminal.keys, err = cmd.StdinPipe()
+	require.NoError(t, err)
+	t.Logf("running in a terminal: taxiway %s", strings.Join(args, " "))
+	require.NoError(t, cmd.Start())
+	go func() {
+		terminal.err = cmd.Wait()
+		close(terminal.exited)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-terminal.exited
+	})
+	return terminal
+}
+
+func (e *e2eTerminal) Write(data []byte) (int, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.output.Write(data)
+}
+
+// text returns what the terminal received, without the escape sequences.
+func (e *e2eTerminal) text() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e2eTerminalEscapes.ReplaceAllString(e.output.String(), "")
+}
+
+// tail returns the end of the redacted text, for a failure message.
+func (e *e2eTerminal) tail() string {
+	text := redactE2EDiagnosticSecrets(e.text())
+	return text[max(0, len(text)-2400):]
+}
+
+// press sends keys at the pace of a fast typist: tmux and Codex take faster input for
+// a paste, in which a prefix key or Enter has another meaning.
+func (e *e2eTerminal) press(t *testing.T, keys string) {
+	t.Helper()
+	for _, key := range keys {
+		_, err := io.WriteString(e.keys, string(key))
+		require.NoError(t, err, e.tail())
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (e *e2eTerminal) waitFor(t *testing.T, timeout time.Duration, failure string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(timeout); !done(); time.Sleep(200 * time.Millisecond) {
+		select {
+		case <-e.exited:
+			require.Fail(t, failure+": the command ended", "%v\n%s", e.err, e.tail())
+		default:
+		}
+		require.True(t, time.Now().Before(deadline), "%s\n%s", failure, e.tail())
+	}
 }
 
 func assertE2EClaudeCodeSession(t *testing.T, state *RootState, id string) {
@@ -2731,15 +2978,41 @@ test -z "$out" || { echo "systemctl --user wrote to stdout" >&2; exit 1; }`}, St
 	require.Zero(t, res.ExitCode, "container guest contract: %s", stderr.String())
 }
 
+// The init of a container guest must reap the orphans, which are the processes
+// reparented to it, of the services that stop and start again in the lab. Zombies of
+// live parents are their parents' to reap.
+func assertE2ENoOrphanZombies(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"python3", "-c", `import pathlib, time
+deadline = time.monotonic() + 5
+while True:
+    orphans = []
+    for stat in pathlib.Path('/proc').glob('[0-9]*/stat'):
+        try:
+            name, fields = stat.read_text().rsplit(')', 1)
+        except OSError:
+            continue
+        if fields.split()[:2] == ['Z', '1']:
+            orphans.append(name + ')')
+    if not orphans:
+        break
+    assert time.monotonic() < deadline, 'the init left orphan zombies: %s' % orphans
+    time.sleep(0.5)
+`}, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "%s", stderr.String())
+}
+
 // In a container guest, Gas City's supervisor is the detached canonical loop
-// reparented to the init, no systemd unit is installed, and no orphan (a
-// process reparented to the init) is left as a zombie after the city's
-// stop/start cycles. Zombies of live parents are their parents' to reap.
+// reparented to the init, and no systemd unit is installed.
 func assertE2EGascityContainerSupervisor(t *testing.T, state *RootState, id string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	runE2EGascity(t, ctx, state, id, "python3", "-c", `import pathlib, time
+	runE2EGascity(t, ctx, state, id, "python3", "-c", `import pathlib
 def processes():
     rows = []
     for stat in pathlib.Path('/proc').glob('[0-9]*/stat'):
@@ -2757,14 +3030,20 @@ assert supervisors[0][1] == 1, 'supervisor must be detached under the init, pare
 for unit_dir in ('.local/share/systemd/user', '.config/systemd/user'):
     units = list((pathlib.Path.home() / unit_dir).glob('gascity*'))
     assert not units, 'container guest must not install a Gas City unit: %s' % units
-deadline = time.monotonic() + 5
-while True:
-    orphans = [pid for pid, ppid, state, args in processes() if state == 'Z' and ppid == 1]
-    if not orphans:
-        break
-    assert time.monotonic() < deadline, 'the init left orphan zombies: %s' % orphans
-    time.sleep(0.5)
 `)
+}
+
+// Without it, services that ended before reset would pass for services that reset
+// stopped. Agents also work in the HQ, so the daemon and the database are named.
+func assertE2EGastownServicesRunning(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, service := range []string{"^[^ ]*gt daemon run", "^[^ ]*dolt sql-server"} {
+		res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"pgrep", "-f", service}})
+		require.NoError(t, err)
+		require.Zero(t, res.ExitCode, "Gas Town must run %q before reset", service)
+	}
 }
 
 // assertE2EGastownStopped requires Taxiway's sessions to be closed and no process to
@@ -2840,6 +3119,16 @@ func assertE2EGascityStopped(t *testing.T, state *RootState, id string) {
 		`pgrep -f '^[^ ]*gc (supervisor run|nudge poll)' && exit 1 || exit 0`}, Stdout: &stdout, Stderr: &stderr})
 	require.NoError(t, err)
 	require.Zero(t, res.ExitCode, "Gas City processes still running after reset: %s", stdout.String())
+}
+
+// assertE2EGascityNoAgentHeld follows several restarts in a few minutes, two of them in
+// the recording scenario. Gas City takes agents cut off with their lab for failed ones,
+// and after three such restarts holds them asleep for five minutes.
+func assertE2EGascityNoAgentHeld(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	require.NotContains(t, runE2EGascity(t, ctx, state, id, "gc", "session", "list"), "context-churn")
 }
 
 // Gas City names its tmux socket after the city directory (/lab/work/gc).
@@ -3100,8 +3389,15 @@ func e2eGascityFixtureWorkspace(t *testing.T) e2eFixtureWorkspace {
 			"test -f '" + e2eGascityCityDir + "/city.toml'",
 			"git -C '" + e2eGascityRepo + "' rev-parse --is-inside-work-tree >/dev/null",
 			`cd '` + e2eGascityCityDir + `' && PATH="$HOME/.local/bin:$PATH" gc rig list --json 2>/dev/null | jq -e '.rigs[] | select(.name == "e2e-fixture" and .path == "` + e2eGascityRepo + `")' >/dev/null`,
+			// `gc rig add` changes the clone, as docs/orchestrators/gascity.md says: one
+			// commit, and no other tracked file than .gitignore and those under .beads/.
+			`cd '` + e2eGascityRepo + `' && git rev-parse '@{upstream}' >/dev/null`,
+			`commits="$(git log --format=%s '@{upstream}..HEAD')"`,
+			`{ [ "$commits" = 'bd init: initialize beads issue tracking' ] || { printf 'local commits in the rig checkout:\n%s\n' "$commits"; false; }; }`,
+			`other="$(git diff --name-only '@{upstream}' -- ':(top,exclude).beads' ':(top,exclude).gitignore')"`,
+			`{ [ -z "$other" ] || { printf 'other tracked files changed in the rig checkout:\n%s\n' "$other"; false; }; }`,
 		}, " && "),
-		description: e2eGascityCityDir + "/city.toml, git workspace " + e2eGascityRepo + " and its e2e-fixture rig",
+		description: e2eGascityCityDir + "/city.toml, git workspace " + e2eGascityRepo + " and its e2e-fixture rig, changed by Gas City only as documented",
 		repository:  e2eGascityRepo,
 	}
 }
@@ -3273,6 +3569,7 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 			require.FileExists(t, first.CastPathHost)
 		})
 	})
+	// The lab can write the index. Point it outside the recordings, as a lab must not be able to.
 	runE2EStep(t, "fixture:poison-recording-index[outside,symlink]", func(t *testing.T) {
 		store := recording.NewStore(config.StateDir(state.Flags.StateDir, state.RepoDir), lab)
 		indexPath := filepath.Join(store.Dir(), "recordings.json")
@@ -3324,6 +3621,7 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 			require.Contains(t, prompt, string(captured))
 		})
 	})
+	// Another lab's index is unreadable: the global list must still show this lab's recordings.
 	runE2EStep(t, "fixture:corrupt-index-and-record-list[global]", func(t *testing.T) {
 		bad := recording.NewStore(config.StateDir(state.Flags.StateDir, state.RepoDir), "e2e-corrupt-index")
 		require.NoError(t, bad.Save(recording.Index{}))
