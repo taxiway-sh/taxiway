@@ -94,6 +94,11 @@ after a usage limit. An agent can also ask for a hold with `gc runtime heartbeat
 if it is asleep, Gas City starts it again only after that time, unless it has
 assigned work.
 
+Gas City can also pause a temporary agent for about 5 minutes when its start is
+interrupted about five times in a row, for example by repeated `taxiway start`.
+It then starts the agent by itself: wait until the agent has been active for a
+minute before you run `taxiway start` again.
+
 When no agent of the city is active, the start fails after 240 seconds, unless
 the city has no permanent agent to wait for: run `taxiway up` again after the
 hold. There is one exception: when an agent was active and none was being created
