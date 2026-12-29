@@ -1578,7 +1578,7 @@ func inspectRecorder(ctx context.Context, d driver.Driver, id string, target she
 		return options, fmt.Errorf("cannot check setpriv: %w", err)
 	}
 	if res.ExitCode != 0 {
-		return options, fmt.Errorf("recording with asciinema 3 requires setpriv --pdeathsig in the lab, from the util-linux package: exit code %d", res.ExitCode)
+		return options, fmt.Errorf("cannot run setpriv --pdeathsig in the lab: exit code %d. Recording with asciinema 3 needs it, from the util-linux package", res.ExitCode)
 	}
 	if !target.RequiresTmux || target.SessionName == "" {
 		return options, nil

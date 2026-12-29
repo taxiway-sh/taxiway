@@ -252,7 +252,7 @@ func TestRecordStartSavesNothingWhenARecorderCouldOutliveItsSession(t *testing.T
 		return driver.MockExecResponse{}
 	}
 	_, _, err := execRoot(t, root, stdout, stderr, "record", "start", "demo", "--name", "size")
-	require.ErrorContains(t, err, "requires setpriv --pdeathsig in the lab, from the util-linux package: exit code 127")
+	require.ErrorContains(t, err, "cannot run setpriv --pdeathsig in the lab: exit code 127. Recording with asciinema 3 needs it, from the util-linux package")
 	require.NotContains(t, err.Error(), "bootstrap", "another bootstrap does not install setpriv")
 	idx, err := recording.NewStore(state.Flags.StateDir, "demo").Load()
 	require.NoError(t, err)

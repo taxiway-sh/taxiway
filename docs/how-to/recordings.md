@@ -13,9 +13,11 @@ Before starting a recording:
 
 - the lab must exist;
 - the lab session target must be running;
-- `asciinema` and `tmux` must be available inside the lab runtime.
+- `asciinema` and `tmux` must be available inside the lab runtime;
+- with asciinema 3.x, `setpriv` must be available too. It is part of util-linux,
+  which Ubuntu includes.
 
-If recording dependencies are missing, run `taxiway bootstrap <lab>`.
+If `asciinema` or `tmux` is missing, run `taxiway bootstrap <lab>`.
 
 Bootstrap installs asciinema 3.2.1, on `x86_64` and `aarch64`. When it cannot
 download that version, when the file does not match its pinned digest, when the
