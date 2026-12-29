@@ -630,9 +630,14 @@ func resolveLabModels(state *RootState, ref config.LabRef) (modelcatalog.Catalog
 		}
 		if err := model.SelectionError(modelNow()); err != nil {
 			if !selectable {
-				return catalog, nil, fmt.Errorf("%w\n  This Taxiway release still uses it: upgrade Taxiway", err)
+				return catalog, nil, retiredInThisReleaseError(name)
 			}
-			return catalog, nil, fmt.Errorf("%w\n  Run: %s", err, upCommand(ref, "--set", "model="+cmp.Or(model.Replacement, "<model>")))
+			choice := "model=" + cmp.Or(model.Replacement, "<model>")
+			_, saved, refErr := config.ReadLabRef(config.StateDir(state.Flags.StateDir, state.RepoDir), idName(ref.Lab))
+			if refErr != nil || !saved {
+				return catalog, nil, fmt.Errorf("%w\n  Run the same command with --set %s", err, choice)
+			}
+			return catalog, nil, fmt.Errorf("%w\n  Run: %s", err, upCommand(taxiwayCommand(state), ref, "--set", choice))
 		}
 	}
 

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
+	"github.com/taxiway-sh/taxiway/internal/modelcatalog"
 	"github.com/taxiway-sh/taxiway/internal/phases"
 )
 
@@ -144,12 +146,13 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 			printNoPhaseScript(stdout, phase, ref.Orch, "start.sh")
 			return nil
 		}
-		if err := retiredModelError(state.RepoDir, ref); err != nil {
+		if err := retiredModelError(state, ref); err != nil {
 			return err
 		}
 		return planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts)
 	case phases.PhaseGateway:
-		if err := retiredModelError(state.RepoDir, ref); err != nil {
+		// The gateway only checks the selected models, not the defaults of the aliases.
+		if _, err := labLiteLLMModelNames(state, ref); errors.Is(err, modelcatalog.ErrRetired) {
 			return err
 		}
 		return planGateway(state, ref, &dryRunPlan{out: stdout})
