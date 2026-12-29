@@ -91,7 +91,8 @@ dogs; it names the temporary ones still being created.
 
 Gas City holds an agent for about 5 minutes after early ends, or about 30 minutes
 after a usage limit. An agent can also ask for a hold with `gc runtime heartbeat`:
-if it is asleep, Gas City starts it again only after that time.
+if it is asleep, Gas City starts it again only after that time, unless it has
+assigned work.
 
 When no agent of the city is active, the start fails after 240 seconds, unless
 the city has no permanent agent to wait for: run `taxiway up` again after the

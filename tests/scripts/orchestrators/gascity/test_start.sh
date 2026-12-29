@@ -509,6 +509,7 @@ _assert_line "says that the agents are active" "$out" "Gas City agent sessions a
 
 wait_case "an on-demand agent is not waited for" passes \
   GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions "${up3[@]}" demo/gastown.refinery=asleep)"
+_assert_not_contains "does not name it as missing" "$out" "WARN:"
 
 wait_case "a permanent agent that stays in creation fails the start" fails \
   GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=asleep demo/gastown.witness=start-pending gastown.dog=active)"
@@ -652,10 +653,13 @@ echo "=== gascity start does not wait for suspended agents ==="
 two_up="$(sessions gastown.mayor=active gastown.deacon=active demo/gastown.witness=asleep)"
 wait_case "a suspended rig does not fail the start" passes GC_CONFIG="$gastown_config" GC_SESSIONS="$two_up" \
   GC_STATUS='{"suspended":false,"rigs":[{"name":"demo","suspended":true}],"agents":[]}'
+_assert_not_contains "does not name the agent of the suspended rig" "$out" "WARN:"
 wait_case "a suspended agent does not fail the start" passes GC_CONFIG="$gastown_config" GC_SESSIONS="$two_up" \
   GC_STATUS='{"suspended":false,"rigs":[],"agents":[{"qualified_name":"demo/gastown.witness","suspended":true}]}'
+_assert_not_contains "does not name the suspended agent" "$out" "WARN:"
 wait_case "a suspended session does not fail the start" passes GC_CONFIG="$gastown_config" \
   GC_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=active demo/gastown.witness=suspended)"
+_assert_not_contains "does not name the suspended session" "$out" "WARN:"
 
 echo ""
 echo "=== gascity start does not wait for the sessions that the user suspended ==="
