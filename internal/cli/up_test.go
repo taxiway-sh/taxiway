@@ -296,14 +296,15 @@ func indexOf(items []string, want string) int {
 	return -1
 }
 
-func agentEnvValues(logs []map[string]string) []string {
-	var values []string
-	for _, env := range logs {
-		if agent := env["TAXIWAY_AGENT"]; agent != "" {
-			values = append(values, agent)
+// agentsOfScripts returns the agent of each agents/<agent>/<script> path.
+func agentsOfScripts(paths []string) []string {
+	var agents []string
+	for _, path := range paths {
+		if dir := filepath.Dir(path); filepath.Base(filepath.Dir(dir)) == "agents" {
+			agents = append(agents, filepath.Base(dir))
 		}
 	}
-	return values
+	return agents
 }
 
 // ---- taxiway up tests ----
@@ -598,8 +599,7 @@ func TestUp_AuthRunsBeforeStartByDefault(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, mock.InteractiveExecLog, 1)
-	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "auth.sh")
-	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "TAXIWAY_AGENT=claude-code")
+	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "/agents/claude-code/auth.sh")
 	require.Equal(t, LabWorkRoot, mock.InteractiveExecLog[0].Workdir)
 
 	authOrder := indexOf(mock.CallLog, "interactive:auth.sh")
@@ -621,8 +621,8 @@ func TestUp_AuthRunsMultipleAgentsBeforeStartByDefault(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, mock.InteractiveExecLog, 2)
-	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "TAXIWAY_AGENT=claude-code")
-	require.Contains(t, strings.Join(mock.InteractiveExecLog[1].Argv, " "), "TAXIWAY_AGENT=codex")
+	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "/agents/claude-code/auth.sh")
+	require.Contains(t, strings.Join(mock.InteractiveExecLog[1].Argv, " "), "/agents/codex/auth.sh")
 
 	firstAuthOrder := indexOf(mock.CallLog, "interactive:auth.sh")
 	startOrder := indexOf(mock.CallLog, "exec:start.sh")
@@ -738,7 +738,7 @@ func TestUp_InstallAndVerifyRunDeclaredAgentLifecycle(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	require.ElementsMatch(t, []string{"claude-code", "codex", "claude-code", "codex"}, agentEnvValues(mock.ExecEnvLog))
+	require.ElementsMatch(t, []string{"claude-code", "codex", "claude-code", "codex"}, agentsOfScripts(mock.ExecPathLog))
 }
 
 // TestUp_DoctorNotInPipeline: up never calls lab-doctor.sh regardless of state.
@@ -1330,7 +1330,7 @@ func TestPrepareKeepsTheTypeOfAnExistingLab(t *testing.T) {
 			require.Equal(t, tc.installs, countStr(mock.ExecLog, "install.sh"))
 			for i, script := range mock.ExecLog {
 				if script == "install.sh" {
-					require.Equal(t, "gastown", mock.ExecEnvLog[i]["TAXIWAY_ORCH"])
+					require.Contains(t, mock.ExecPathLog[i], "/orchestrators/gastown/")
 				}
 			}
 		})

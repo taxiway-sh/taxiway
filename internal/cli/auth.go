@@ -152,11 +152,7 @@ func runAuth(ctx context.Context, state *RootState, ref config.LabRef, requireAu
 			return fmt.Errorf("auth agent %q has no agents/%s/auth.sh", agent, agent)
 		}
 
-		agentEnv := make(map[string]string, len(env)+1)
-		for k, v := range env {
-			agentEnv[k] = v
-		}
-		agentEnv["TAXIWAY_AGENT"] = agent
+		agentEnv := maps.Clone(env)
 		authMode, err := injectAgentAuthEnv(state.RepoDir, agent, agentEnv)
 		if err != nil {
 			return err
@@ -238,9 +234,6 @@ func injectAgentAuthEnv(repoDir, agent string, env map[string]string) (*config.A
 			agent, strings.Join(slices.Sorted(maps.Keys(manifest.Auth.Modes)), ", "), authModeSetting)
 	}
 	env["TAXIWAY_AUTH_MODE"] = mode
-	if cfg.Scope != "" {
-		env["TAXIWAY_AUTH_SCOPE"] = cfg.Scope
-	}
 	return &cfg, nil
 }
 
@@ -277,7 +270,7 @@ func checkHostLogins(state *RootState, ref config.LabRef) error {
 		return err
 	}
 	for _, agent := range manifestAgents(manifest) {
-		env := agentEnv(baseEnv, agent)
+		env := maps.Clone(baseEnv)
 		authMode, err := injectAgentAuthEnv(state.RepoDir, agent, env)
 		if err != nil {
 			return err

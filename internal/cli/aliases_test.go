@@ -308,7 +308,7 @@ func TestFlatVerbs_Doctor(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, containsStr(mock.ExecLog, "doctor.sh"), "expected doctor.sh in ExecLog, got %v", mock.ExecLog)
 	require.NotEmpty(t, mock.ExecEnvLog)
-	require.Equal(t, "gastown", mock.ExecEnvLog[len(mock.ExecEnvLog)-1]["TAXIWAY_ORCH"])
+	require.Equal(t, "gastown", mock.ExecEnvLog[len(mock.ExecEnvLog)-1]["TAXIWAY_LAB"])
 	require.NotContains(t, mock.ExecEnvLog[len(mock.ExecEnvLog)-1], "TAXIWAY_DOCTOR_FIX")
 	require.NotContains(t, mock.ExecEnvLog[len(mock.ExecEnvLog)-1], "ORCH")
 }
@@ -343,7 +343,7 @@ func TestFlatVerbs_DoctorRunsOrchestratorAndAgentDoctors(t *testing.T) {
 	_, _, err := execAlias(t, root, stdout, stderr, "doctor", "gastown")
 	require.NoError(t, err)
 	require.Equal(t, 4, countStr(mock.ExecLog, "doctor.sh"))
-	require.ElementsMatch(t, []string{"claude-code", "codex"}, agentEnvValues(mock.ExecEnvLog))
+	require.ElementsMatch(t, []string{"claude-code", "codex"}, agentsOfScripts(mock.ExecPathLog))
 }
 
 func TestFlatVerbs_Reset_ClearsPhases(t *testing.T) {
