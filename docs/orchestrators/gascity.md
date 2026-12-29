@@ -76,18 +76,20 @@ login, as with the other Claude Code adapters.
 then starts them again with Gas City's official method for the lab's
 environment type (`TAXIWAY_GUEST_KIND`), so the supervisor carries the current
 lab environment and fragment. Unless the city is
-[suspended](#pause-the-city), it then waits (bounded, 240 seconds by default)
-until every permanent agent of the city is active: the named sessions with
-`mode = "always"` in its configuration, and the agents with
-`min_active_sessions`. If one does not start in time, the start fails and names
-it. The start does not wait for suspended agents, or for temporary ones such as
-Gas Town's dogs; it names those still being created.
+[suspended](#pause-the-city), it then waits for the permanent agents of the city:
+the named sessions with `mode = "always"` in its configuration, and the agents
+with `min_active_sessions`. It does not wait for suspended agents, or for
+temporary ones such as Gas Town's dogs; it names those still being created.
 
-Gas City can hold an agent asleep: for about 5 minutes after early ends, or about
-30 minutes after a usage limit. The start names such agents, with the time when
-the hold ends, and does not wait for them. It fails only when no permanent agent
-is active, for example while the single one of the `minimal` template is held.
-Run `taxiway up` again after that time.
+| Permanent agent | What the start does |
+|---|---|
+| Being created | Waits, for up to 240 seconds by default, then fails and names it |
+| Asleep, or without a session | Waits for 60 seconds, then names it and succeeds if another agent is active |
+| Held asleep by Gas City | Names it, with the time when the hold ends, and succeeds if another agent is active |
+
+Gas City holds an agent for about 5 minutes after early ends, or about 30 minutes
+after a usage limit. When no agent of the city is active, the start fails after
+240 seconds: run `taxiway up` again after the hold.
 
 It then opens the `gascity` tmux session used by `taxiway shell` and
 `taxiway record`.
