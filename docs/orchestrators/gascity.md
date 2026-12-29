@@ -55,37 +55,47 @@ Gas City keeps the task store of a rig in the repository itself, under `.beads/`
 not make. This is expected, and nothing is pushed: `origin` is the
 [lab's own copy](../reference/concepts.md#workspace-repositories) of your repository.
 
-In the `gastown` template, polecats write code and the refinery merges it. They do not
-start from this checkout, but from the repository's default branch on `origin`, or from
-the target set on the task, even when `--repo-ref` checks out another branch. The commit
-is therefore not in their work, unless someone pushes it there. What they deliver goes
-to that branch on `origin`, and this checkout does not follow: run `git fetch`, then
-look at `origin/<default-branch>`.
+What this means for the work of the agents depends on the agent:
 
-The Mayor is different: its instructions let it edit code in this checkout, and tell it
-to commit and push. It can then push Gas City's commit too. Ask it to give code changes
-to a polecat, or to use a worktree as below.
+- **Polecats and refinery** (`gastown` template) do not start from this checkout, but
+  from the repository's default branch on `origin`, or from the target set on the task,
+  even when `--repo-ref` checks out another branch. The commit is therefore not in their
+  work, unless someone pushes it there. What they deliver goes to that branch on
+  `origin`, and this checkout does not follow: run `git fetch`, then look at
+  `origin/HEAD`, which is the default branch, or at `origin/<target>`.
+- **`<repo>/claude` agents** (both templates; the only workers for the repository in a
+  new `minimal` city) work in this checkout. Their default instructions are to commit
+  there, and do not include a push: their commits stay on top of Gas City's. Take them
+  out with `git cherry-pick`, as below.
+- **The `gastown` Mayor** may edit code in this checkout, and its instructions tell it to
+  commit and push. It can then push Gas City's commit too. Ask it to give code changes to
+  a polecat, or to use a worktree as below.
 
 Do not push from this checkout yourself: the commit would go to `origin`, and from there
-it can get into the agents' work. To add a change of your own, use another worktree that
-starts from `origin`:
+it can get into the work of the polecats. To add a change of your own, use another
+worktree that starts from `origin`:
 
 ```bash
 cd /lab/work/<repo>
 git fetch origin
-git worktree add --no-track -b my-change /lab/work/my-change origin/<default-branch>
+git worktree add --no-track -b my-change /lab/work/my-change origin/HEAD
 cd /lab/work/my-change
 # edit and commit, then:
 git push origin my-change
 ```
 
-Agents see your change only once it is in the branch that they start from. To take it
-out of the lab, see [Read what a lab pushed](../reference/concepts.md#read-what-a-lab-pushed).
+For commits that are already in the rig checkout, yours or an agent's, run
+`git cherry-pick <commit>` in the new worktree before you push. Leave out Gas City's
+commit, and first check with `git show --stat <commit>` that the others do not touch
+`.beads/` or `.gitignore`: `git commit -a` in the rig checkout also takes Gas City's
+changes.
 
-If you already committed in the rig checkout, run `git cherry-pick <commit>` in the new
-worktree, with your own commits only. Do not remove Gas City's commit from the rig
-checkout with `git reset --hard`: that also deletes files under `.beads/` that Gas City
-uses.
+Polecats and the refinery see your change only once it is in the branch that they start
+from; `<repo>/claude` agents see what is in the rig checkout. To take a change out of
+the lab, see [Read what a lab pushed](../reference/concepts.md#read-what-a-lab-pushed).
+
+Do not remove Gas City's commit from the rig checkout with `git reset --hard`: that also
+deletes files under `.beads/` that Gas City uses.
 
 ## Gateway Routing
 
