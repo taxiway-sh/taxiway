@@ -937,8 +937,13 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 		before, err := os.ReadDir(phases.Dir(stateDir, id))
 		require.NoError(t, err)
 		require.NotEmpty(t, before)
+		answerPrompt(t, "")
 		_, _, err = execDockerRoot(t, root, tb, "reset", lab)
 		require.ErrorContains(t, err, "--yes")
+		answerPrompt(t, "n\n")
+		refused, _, err := execDockerRoot(t, root, tb, "reset", lab)
+		require.NoError(t, err)
+		require.Contains(t, refused, "Aborted.")
 		for _, input := range []string{"printf 'n\\n' |", "true |"} {
 			var output bytes.Buffer
 			result, err := state.Driver.Exec(context.Background(), id, driver.ExecRequest{

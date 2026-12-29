@@ -529,6 +529,9 @@ func newDoctorCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
+// resetScope says what reset does: see stop.sh and infra/commands/reset.sh.
+const resetScope = "stop the agent or orchestrator, delete everything in /lab/work, uncommitted and unpushed work included, except its .gitkeep and .taxiway-* files, and clear phase markers."
+
 // newResetCmd: taxiway reset <lab>
 func newResetCmd(state *RootState) *cobra.Command {
 	var yes bool
@@ -544,9 +547,6 @@ func newResetCmd(state *RootState) *cobra.Command {
 			ctx := context.Background()
 			id := idName(a[0])
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-			if !state.Flags.DryRun && !yes {
-				return fmt.Errorf("reset requires --yes: interactive confirmation is not supported")
-			}
 			ref, err := loadLabRef(ctx, state, id)
 			if err != nil {
 				return err
@@ -567,6 +567,19 @@ func newResetCmd(state *RootState) *cobra.Command {
 				plan.Step("reset", "Clearing lifecycle phase markers")
 				plan.Finish()
 				return nil
+			}
+			if !yes {
+				fmt.Fprintf(cmd.OutOrStdout(), "Reset lab %q? This will %s [y/N] ", ref.Lab, resetScope)
+				scanner := bufio.NewScanner(os.Stdin)
+				if !scanner.Scan() {
+					// A script that forgot --yes must not go on as if the lab was reset.
+					fmt.Fprintln(cmd.OutOrStdout())
+					return fmt.Errorf("reset got no answer, and changed nothing: answer y, or pass --yes")
+				}
+				if strings.ToLower(strings.TrimSpace(scanner.Text())) != "y" {
+					fmt.Fprintln(cmd.OutOrStdout(), "Aborted.")
+					return nil
+				}
 			}
 			if hasStop {
 				if err := execScriptWithRef(ctx, state, ref, stopScript, stopEnv); err != nil {
