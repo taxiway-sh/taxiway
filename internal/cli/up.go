@@ -111,8 +111,8 @@ By default, taxiway up runs prepare then run.
 
 ` + labNameHelpText() + `
 
---type <orch>   required when creating a new lab (defaults to claude-code)
-                ignored when resuming — type is read from ref.json instead
+--type <orch>   orchestrator of a new lab (defaults to claude-code)
+                an existing lab keeps its type; another one is refused
 
 auth            checks the auth mode and a required host login before
                 creating a lab, then checks declared agent authentication
