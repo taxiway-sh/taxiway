@@ -1164,6 +1164,10 @@ timeout 120 gc supervisor stop --wait`
 	if expectations.readinessActions != nil {
 		expectations.readinessActions(t, state, id, "after-start")
 	} else {
+		runE2EInteractiveShell(t, state, id, lab, orch)
+	}
+	if orch == "codex" {
+		// Also checks that a rejected request does not complete, which the shell does not.
 		runE2EStep(t, "agent:send[controlled-readiness-probe]", func(t *testing.T) {
 			observation := runE2EInteractiveProbe(t, state, id, "", orch)
 			runE2EAssert(t, "assert:interactive-response-completed", func(t *testing.T) {
@@ -2246,6 +2250,201 @@ func assertE2EShellCheck(t *testing.T, root *cobra.Command, tb *dockerTestBuf, l
 	out := runE2ECommand(t, root, tb, "shell", lab, "--check")
 	require.Contains(t, out, "Shell target ready:")
 	require.Contains(t, out, orch)
+}
+
+// runE2EInteractiveShell uses the agent as a person does: taxiway shell in a terminal,
+// a prompt typed key by key, the answer read on that terminal, then a detach. The
+// terminal gives the proof; the lab is only asked when the agent can take the next key.
+func runE2EInteractiveShell(t *testing.T, state *RootState, id, lab, orch string) {
+	t.Helper()
+	nonce := fmt.Sprintf("taxiway-readiness-%x", time.Now().UnixNano())
+	// The prompt does not hold the digest: only the controlled upstream computes it.
+	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(nonce)))
+	prompt := "Reply only with the SHA256 hex digest of this nonce: " + nonce
+	withoutSpace := func(text string) string { return strings.Join(strings.Fields(text), "") }
+	tmux := func(argv ...string) (string, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		var stdout bytes.Buffer
+		res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: append([]string{"tmux"}, argv...), Stdout: &stdout})
+		if err == nil && res.ExitCode != 0 {
+			err = fmt.Errorf("tmux %v: exit code %d", argv, res.ExitCode)
+		}
+		return strings.TrimSpace(stdout.String()), err
+	}
+	attached := func() string {
+		clients, err := tmux("display-message", "-p", "-t", orch, "#{session_attached}")
+		if err != nil {
+			return err.Error()
+		}
+		return clients
+	}
+	sign := "❯"
+	if orch == "codex" {
+		sign = "›"
+	}
+	// The agent wraps a long prompt itself, so the box is compared without white space.
+	inputBox := func() (string, bool) {
+		screen, err := tmux("capture-pane", "-p", "-J", "-t", orch)
+		start := strings.LastIndex(screen, sign)
+		if err != nil || start < 0 || strings.Contains(strings.ToLower(screen), "esc to interrupt") {
+			return "", false
+		}
+		return withoutSpace(screen[start+len(sign):]), true
+	}
+
+	runE2EStep(t, "taxiway:shell[interactive]", func(t *testing.T) {
+		require.Equal(t, "0", attached(), "nobody may be attached before the shell")
+		terminal := startE2ETerminal(t, state, "shell", lab)
+		runE2EAssert(t, "assert:terminal-attached-to-the-agent-session", func(t *testing.T) {
+			terminal.waitFor(t, 30*time.Second, "taxiway shell did not attach to the session "+orch, func() bool { return attached() == "1" })
+		})
+
+		terminal.waitFor(t, 80*time.Second, "the agent shows no input box", func() bool {
+			_, ready := inputBox()
+			return ready
+		})
+		terminal.press(t, prompt)
+		// An agent that still starts can read the text and Enter together, and then
+		// takes Enter for a new line. Enter is pressed once: a person would not repeat it.
+		terminal.waitFor(t, 20*time.Second, "the typed prompt did not appear in the input box", func() bool {
+			box, ready := inputBox()
+			return ready && strings.Contains(box, withoutSpace(prompt))
+		})
+		time.Sleep(300 * time.Millisecond)
+		terminal.press(t, "\r")
+
+		runE2EAssert(t, "assert:response-shown-on-the-terminal", func(t *testing.T) {
+			redrawn := time.Now()
+			terminal.waitFor(t, 80*time.Second, "the terminal does not show the controlled response", func() bool {
+				if strings.Contains(terminal.text(), digest) {
+					return true
+				}
+				if time.Since(redrawn) > 2*time.Second {
+					// An agent may write only the cells that change. This tmux key draws
+					// the whole screen again, so that the response comes in one piece.
+					terminal.press(t, e2eTmuxPrefix+"r")
+					redrawn = time.Now()
+				}
+				return false
+			})
+		})
+
+		terminal.press(t, e2eTmuxPrefix+"d")
+		runE2EAssert(t, "assert:detach-ends-the-shell-and-keeps-the-session", func(t *testing.T) {
+			select {
+			case <-terminal.exited:
+			case <-time.After(15 * time.Second):
+				require.Fail(t, "taxiway shell did not end after the detach", terminal.tail())
+			}
+			require.NoError(t, terminal.err, terminal.tail())
+			require.Contains(t, terminal.text(), "detached (from session "+orch+")")
+			require.Equal(t, "0", attached(), "the session must still run, without a client")
+		})
+	})
+}
+
+// e2eTmuxPrefix is the tmux default: Taxiway's labs do not change it.
+const e2eTmuxPrefix = "\x02"
+
+// e2eTerminalEscapes matches what moves the cursor or styles the text.
+var e2eTerminalEscapes = regexp.MustCompile(`\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[ -/]*[0-~])`)
+
+// e2eTerminal is a taxiway command that runs in a terminal of its own.
+type e2eTerminal struct {
+	keys   io.Writer
+	exited chan struct{}
+	err    error // how the command ended, once exited is closed
+	mu     sync.Mutex
+	output bytes.Buffer
+}
+
+func startE2ETerminal(t *testing.T, state *RootState, args ...string) *e2eTerminal {
+	t.Helper()
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	// Go's library opens no pseudo-terminal. Python's does, and passes on the keys, the
+	// output and the exit code. The size is set before the command can read it.
+	cmd := exec.CommandContext(ctx, "python3", append([]string{"-c", `import fcntl, os, pty, select, struct, sys, termios
+pid, terminal = pty.fork()
+if pid == 0:
+    fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 50, 160, 0, 0))
+    os.execv(sys.argv[1], ['taxiway'] + sys.argv[2:])
+sources = [terminal, 0]
+while True:
+    for source in select.select(sources, [], [])[0]:
+        try:
+            data = os.read(source, 65536)
+        except OSError:  # Linux: the command closed its terminal
+            data = b''
+        if data:
+            os.write(1 if source == terminal else terminal, data)
+        elif source == terminal:
+            status = os.waitpid(pid, 0)[1]
+            sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status))
+        else:
+            sources.remove(0)
+`, executable}, args...)...)
+	cmd.Env = append(os.Environ(), e2eRunAsCLIEnv+"=1", "TERM=xterm-256color", "LAB_DRIVER="+state.Driver.Name(),
+		"TAXIWAY_RUNTIME_DIR="+state.RepoDir, "TAXIWAY_LAB_STATE_DIR="+state.Flags.StateDir)
+	cmd.WaitDelay = 5 * time.Second
+	terminal := &e2eTerminal{exited: make(chan struct{})}
+	cmd.Stdout, cmd.Stderr = terminal, terminal
+	terminal.keys, err = cmd.StdinPipe()
+	require.NoError(t, err)
+	t.Logf("running in a terminal: taxiway %s", strings.Join(args, " "))
+	require.NoError(t, cmd.Start())
+	go func() {
+		terminal.err = cmd.Wait()
+		close(terminal.exited)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-terminal.exited
+	})
+	return terminal
+}
+
+func (e *e2eTerminal) Write(data []byte) (int, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.output.Write(data)
+}
+
+// text returns what the terminal received, without the escape sequences.
+func (e *e2eTerminal) text() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e2eTerminalEscapes.ReplaceAllString(e.output.String(), "")
+}
+
+func (e *e2eTerminal) tail() string {
+	text := e.text()
+	return redactE2EDiagnosticSecrets(text[max(0, len(text)-2400):])
+}
+
+// press sends keys at the pace of a fast typist: tmux and Codex take faster input for
+// a paste, in which a prefix key or Enter has another meaning.
+func (e *e2eTerminal) press(t *testing.T, keys string) {
+	t.Helper()
+	for _, key := range keys {
+		_, err := io.WriteString(e.keys, string(key))
+		require.NoError(t, err, e.tail())
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func (e *e2eTerminal) waitFor(t *testing.T, timeout time.Duration, failure string, done func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(timeout); !done(); time.Sleep(200 * time.Millisecond) {
+		select {
+		case <-e.exited:
+			require.Fail(t, failure+": the command ended", "%v\n%s", e.err, e.tail())
+		default:
+		}
+		require.True(t, time.Now().Before(deadline), "%s\n%s", failure, e.tail())
+	}
 }
 
 func assertE2EClaudeCodeSession(t *testing.T, state *RootState, id string) {
