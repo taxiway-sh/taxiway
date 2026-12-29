@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
-	"github.com/taxiway-sh/taxiway/internal/event"
 )
 
 // LimaDriver wraps limactl for production use.
@@ -454,23 +453,8 @@ func (l *LimaDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 	start := time.Now()
 
 	if req.Events != nil {
-		pr, pw, err := os.Pipe()
-		if err != nil {
-			return ExecResult{}, err
-		}
-		cmd.Stdout = pw
 		cmd.Stderr = stderr
-
-		errCh := make(chan error, 1)
-		go func() {
-			event.SplitOutput(ctx, pr, stdout, req.Events, "stdout")
-			errCh <- pr.Close()
-		}()
-
-		runErr := cmd.Run()
-		pw.Close()
-		<-errCh
-
+		runErr := runWithEvents(ctx, cmd, stdout, req.Events)
 		return execResult(ctx, "limactl shell", runErr, time.Since(start))
 	}
 
