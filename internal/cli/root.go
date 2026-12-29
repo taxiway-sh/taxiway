@@ -55,8 +55,14 @@ type RootState struct {
 
 // Execute builds the root command and runs it.
 func Execute() {
-	state := &RootState{}
+	if err := newRootCommand(&RootState{}).Execute(); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
 
+// newRootCommand builds the whole command tree.
+func newRootCommand(state *RootState) *cobra.Command {
 	root := &cobra.Command{
 		Use:           "taxiway",
 		Short:         "Taxiway lab operations CLI",
@@ -117,11 +123,7 @@ func Execute() {
 	)
 	configureCommandGroups(root)
 	configureCompletion(root)
-
-	if err := root.Execute(); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
-	}
+	return root
 }
 
 func addDryRunFlag(cmd *cobra.Command, state *RootState) {
