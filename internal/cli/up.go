@@ -648,17 +648,6 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 			continue
 		}
 
-		if phase == phases.PhaseStart {
-			script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "start.sh")
-			if err != nil {
-				return fmt.Errorf("phase %s: %w", phase, err)
-			}
-			if script == "" {
-				printNoPhaseScript(opts.out, phase, ref.Orch, "start.sh")
-				continue
-			}
-		}
-
 		profileMustRun := opts.profileChanged && (phase == phases.PhaseWorkspace || phase == phases.PhaseStart)
 		settingsMustRun := opts.settingsChanged && phase != phases.PhaseCreate
 		phaseDone := phases.Done(stateDir, id, phase)
@@ -696,6 +685,16 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 			}
 			fmt.Fprintf(opts.out, "  ✓  %-20s (cached)\n", phase)
 			continue
+		}
+		if phase == phases.PhaseStart {
+			script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "start.sh")
+			if err != nil {
+				return fmt.Errorf("phase %s: %w", phase, err)
+			}
+			if script == "" {
+				printNoPhaseScript(opts.out, phase, ref.Orch, "start.sh")
+				continue
+			}
 		}
 		if opts.dryRun {
 			fmt.Fprintf(opts.out, "  ⏵  %-20s …\n", phase)
