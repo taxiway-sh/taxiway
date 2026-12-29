@@ -28,6 +28,22 @@ func TestValidateAgentName(t *testing.T) {
 	require.EqualError(t, ValidateAgentName("bad!"), `invalid agent name "bad!" — must match ^[a-zA-Z0-9_-]+$`)
 }
 
+func TestManifestsNameTheInvalidAgent(t *testing.T) {
+	repoDir := t.TempDir()
+	for path, content := range map[string]string{
+		"orchestrators/demo/manifest.yaml": "name: demo\nagents: [\"bad!\"]\n",
+		"agents/demo/manifest.yaml":        "name: \"bad!\"\n",
+	} {
+		path = filepath.Join(repoDir, filepath.FromSlash(path))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+	_, err := LoadOrchManifest(repoDir, "demo")
+	require.ErrorContains(t, err, `invalid agent name "bad!"`)
+	_, err = LoadAgentManifest(repoDir, "demo")
+	require.ErrorContains(t, err, `invalid agent name "bad!"`)
+}
+
 func TestIDOf(t *testing.T) {
 	require.Equal(t, "taxiway-mon-lab", IDOf("mon-lab"))
 	require.Equal(t, "taxiway-gastown", IDOf("gastown"))
