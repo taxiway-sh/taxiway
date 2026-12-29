@@ -315,73 +315,146 @@ report_suspended_city() {
     echo "In 'taxiway shell ${TAXIWAY_LAB:-<lab>}', run: cd $GASCITY_CITY_DIR && gc resume"
 }
 
-# name_waited_sessions <report> says, from the last report of the sessions, which ones
-# the wait was for.
-name_waited_sessions() {
-    GASCITY_SESSIONS="$1" python3 - 2>/dev/null <<'PY' || echo "Gas City did not report its agent sessions at the last check"
-import json, os
-sessions = json.loads(os.environ["GASCITY_SESSIONS"])["sessions"] or []  # an error has no such key
-named = [(str(s.get("state", "")).lower(), s.get("template") or s.get("session_name") or "?") for s in sessions]
-def names(rows):
-    return ", ".join(f"{name} ({state or 'unknown'})" for state, name in rows) or "none exists"
-created = [row for row in named if row[0] in ("creating", "start-pending")]
+# wait_for_permanent_agents waits until every agent that the city keeps running is active.
+# The city's own configuration names them: its named sessions with mode "always", and its
+# agents with min_active_sessions. It does not wait for other agents, for an agent that
+# the user suspended, or for one that Gas City holds asleep for a time.
+wait_for_permanent_agents() {
+    (cd "$GASCITY_CITY_DIR" && python3 - "$READY_TIMEOUT") <<'PY'
+import datetime, json, subprocess, sys, time, tomllib
+from collections import Counter
+
+HOLDS = ("context-churn", "quarantine", "rate_limit")  # early ends, or a usage limit
+
+def gc(*args):
+    """Returns the output of a gc command, or None when it failed."""
+    try:
+        done = subprocess.run(["gc", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+def gc_json(*args):
+    try:
+        return json.loads(gc(*args, "--json") or "null")
+    except ValueError:
+        return None
+
+def permanent_agents():
+    """Counts the sessions that the city keeps running, by (rig, agent)."""
+    try:
+        config = tomllib.loads(gc("config", "show") or "")
+    except tomllib.TOMLDecodeError:
+        return None
+    if not config:
+        return None
+    named = Counter((s.get("dir", ""), s["template"]) for s in config.get("named_session", [])
+                    if s.get("mode") == "always")
+    agents = config.get("agent", [])
+    pools = Counter({(a.get("dir", ""), a["name"]): a.get("min_active_sessions", 0) for a in agents})
+    paused = {(a.get("dir", ""), a["name"]) for a in agents if a.get("suspended")}
+    return {agent: count for agent, count in (named | pools).items() if agent not in paused}
+
+def is_agent(qualified_name, agent):
+    # The configuration leaves out the pack: "mayor" there is "gastown.mayor" in a session.
+    rig, _, name = qualified_name.rpartition("/")
+    return rig == agent[0] and (name == agent[1] or name.endswith("." + agent[1]))
+
+def state_of(session):
+    return str(session.get("state") or "unknown").lower()
+
+def name_of(session):
+    return session.get("template") or session.get("session_name") or "?"
+
+def hold_of(session):
+    """Returns why and until when Gas City holds a session asleep, or None."""
+    record = gc_json("bd", "show", str(session.get("id")))
+    record = record[0] if isinstance(record, list) and record else record
+    metadata = record.get("metadata") if isinstance(record, dict) else None
+    if not isinstance(metadata, dict):
+        return None
+    until = str(metadata.get("quarantined_until") or "")
+    try:
+        if datetime.datetime.fromisoformat(until.replace("Z", "+00:00")) <= datetime.datetime.now(datetime.timezone.utc):
+            return None
+    except (TypeError, ValueError):
+        return None
+    reason = metadata.get("sleep_reason")
+    return f"{reason}, until {until}" if reason in HOLDS else f"until {until}"
+
+def is_suspended(status, agent):
+    return (any(r.get("name") == agent[0] and r.get("suspended") for r in status.get("rigs") or [])
+            or any(is_agent(a.get("qualified_name", ""), agent) and a.get("suspended") for a in status.get("agents") or []))
+
+deadline = time.monotonic() + int(sys.argv[1])
+permanent = status = None
+was_active = set()  # an agent can end normally, and start again, while others start
+while True:
+    problem = "Gas City did not report its configuration"
+    permanent = permanent_agents() if permanent is None else permanent
+    if permanent is not None:
+        problem = "Gas City did not report its agent sessions at the last check"
+        report = gc_json("session", "list")
+        sessions = report.get("sessions", ()) if isinstance(report, dict) else ()
+        if sessions != ():  # an error has no such key
+            sessions = sessions or []
+            was_active |= {s.get("id") for s in sessions if state_of(s) == "active"}
+            missing, held, active = [], [], 0
+            for agent, count in permanent.items():
+                known = [s for s in sessions if is_agent(name_of(s), agent)]
+                count -= sum(state_of(s) == "suspended" for s in known)
+                started = [s for s in known if state_of(s) == "active" or s.get("id") in was_active]
+                active += len(started)
+                if len(started) >= count:
+                    continue
+                if status is None:
+                    status = gc_json("status")
+                if isinstance(status, dict) and is_suspended(status, agent):
+                    continue
+                others = [s for s in known if s not in started and state_of(s) != "suspended"]
+                holds = [(s, hold_of(s)) for s in others if state_of(s) not in ("creating", "start-pending")]
+                holds = [f"{name_of(s)} ({hold})" for s, hold in holds if hold]
+                held += holds
+                if len(started) + len(holds) < count:
+                    name = "/".join(part for part in agent if part)
+                    missing += [f"{name_of(s)} ({state_of(s)})" for s in others] or [f"{name} (no session)"]
+            if not missing:
+                break
+            problem = "These permanent agents are not active: " + ", ".join(missing)
+    if time.monotonic() >= deadline:
+        print(f"ERROR: timed out after {sys.argv[1]}s waiting for Gas City agent sessions", file=sys.stderr)
+        sys.exit(problem)
+    time.sleep(3)
+
+if held:
+    print("WARN: Gas City holds these agents asleep for a time, then starts them again: " + ", ".join(held), flush=True)
+    if not active:
+        sys.exit("ERROR: no permanent agent of the city is active")
+if active:
+    print("Gas City agent sessions are active")
+else:
+    print("The city has no permanent agent to wait for")
+created = [f"{name_of(s)} ({state_of(s)})" for s in sessions if state_of(s) in ("creating", "start-pending")]
 if created:
-    print("Still being created: " + names(created))
-if not any(state == "active" for state, _ in named):
-    print("No agent session is active: " + names(named))
+    print("Still being created, not waited for: " + ", ".join(created))
 PY
-}
-
-# list_sessions prints the sessions, and names the agents that Gas City holds asleep for
-# a time: after early ends (context-churn, quarantine) or a usage limit (rate_limit).
-list_sessions() {
-    local list held
-    list="$(cd "$GASCITY_CITY_DIR" && timeout 30 gc session list)" || return 0
-    printf '%s\n' "$list"
-    held="$(awk '$3 == "asleep" && $4 ~ /^(context-churn|quarantine|rate_limit)$/ {
-        printf "%s%s (%s)", sep, $2, $4; sep = ", " }' <<<"$list")"
-    if [[ -n "$held" ]]; then
-        echo "WARN: Gas City holds these agents asleep for a time, then starts them again: $held"
-    fi
-}
-
-# wait_for_sessions waits until the city reports active agent sessions and no
-# session is still pending creation.
-wait_for_sessions() {
-    local deadline=$((SECONDS + READY_TIMEOUT)) report=""
-    while (( SECONDS < deadline )); do
-        if report="$(cd "$GASCITY_CITY_DIR" && timeout 30 gc session list --json 2>/dev/null)" \
-            && GASCITY_SESSIONS="$report" python3 - <<'PY'
-import json, os, sys
-sessions = json.loads(os.environ["GASCITY_SESSIONS"]).get("sessions") or []
-states = [str(s.get("state", "")).lower() for s in sessions]
-pending = {"creating", "start-pending"}
-sys.exit(0 if "active" in states and not pending.intersection(states) else 1)
-PY
-        then
-            echo "Gas City agent sessions are active"
-            list_sessions
-            return 0
-        fi
-        sleep 3
-    done
-    # The first check may have failed or timed out while the city was starting.
-    if city_is_suspended; then
-        report_suspended_city
-        return 0
-    fi
-    echo "ERROR: timed out after ${READY_TIMEOUT}s waiting for Gas City agent sessions" >&2
-    name_waited_sessions "$report" >&2
-    list_sessions >&2
-    tail -n 40 "$HOME/.gc/supervisor.log" >&2 2>/dev/null || true
-    return 1
 }
 
 if city_is_suspended; then
     report_suspended_city
 else
     log "Waiting for Gas City agent sessions"
-    wait_for_sessions
+    if wait_for_permanent_agents; then
+        (cd "$GASCITY_CITY_DIR" && timeout 30 gc session list) || true
+    # The first check may have failed or timed out while the city was starting.
+    elif city_is_suspended; then
+        report_suspended_city
+    else
+        (cd "$GASCITY_CITY_DIR" && timeout 30 gc session list) >&2 || true
+        tail -n 40 "$HOME/.gc/supervisor.log" >&2 2>/dev/null || true
+        exit 1
+    fi
 fi
 # Only Lima labs forward the dashboard to the host; Docker labs do not publish it.
 if [[ "${TAXIWAY_GUEST_KIND:-}" == vm && -n "${TAXIWAY_DASHBOARD_HOST_PORT:-}" ]]; then
