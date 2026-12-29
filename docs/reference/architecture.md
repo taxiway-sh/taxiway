@@ -38,7 +38,7 @@ inside the lab.
 | `internal/config` | Runtime paths, state paths, lab metadata, orchestrator validation |
 | `internal/phases` | Canonical phase names, ordering, and phase marker files |
 | `internal/driver` | Driver interface shared by Lima, Docker, and dry-run execution |
-| `internal/event` | `LAB_AGENT_EVENT` parsing and formatting |
+| `internal/event` | `LAB_AGENT_EVENT` parsing and the lab's `events.jsonl` file |
 | `internal/cli/proxy.go` | Shared Caddy proxy runtime, route registry, and generated Caddyfile |
 | `internal/cli/lab_gateway.go` | Per-lab LiteLLM sidecar, Postgres, route, and gateway environment generation |
 | `orchestrators/<type>` | Adapter scripts for install, verify, workspace, auth, start, doctor |
@@ -191,9 +191,9 @@ granted, while each agent owns its native configuration format.
 
 ## Events and Observability
 
-Adapter and agent scripts can emit `LAB_AGENT_EVENT {json}` lines. The driver
-execution path parses those lines and writes structured events to a local JSONL
-file for lab debugging.
+Adapter and agent scripts can print `LAB_AGENT_EVENT {json}` lines on their
+standard output. The driver execution path parses those lines and adds them to
+the lab's `events.jsonl` file. On standard error, such a line is ordinary output.
 
 ```mermaid
 flowchart LR
@@ -201,6 +201,19 @@ flowchart LR
   eventLine --> parser[internal/event parser]
   parser --> jsonl[Local JSONL events]
 ```
+
+The file is a local trace to read by hand, for example to see which step a failed
+command had reached. Taxiway never reads it back. Each line is one JSON object:
+
+| Key | Value |
+|---|---|
+| `type` | `phase` when a step starts or ends, `agent-version` when an installed agent is checked |
+| `source` | `stdout` for a line printed by a script in the lab, `taxiway` for an event of Taxiway itself |
+| `ts` | Time of the event, in UTC |
+| `lab_name` | The lab's id, only in the events of an agent login |
+| `fields` | The rest of the event: `phase` (`start` or `done`), and `agent` for a login; `agent`, `requested`, `actual` and `executable` for `agent-version` |
+
+The file grows with each command; lines written by an earlier release keep their form.
 
 Langfuse traces come from LiteLLM model traffic, not from Taxiway's internal
 phase events.

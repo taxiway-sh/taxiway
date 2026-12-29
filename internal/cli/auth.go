@@ -180,9 +180,9 @@ func runAuth(ctx context.Context, state *RootState, ref config.LabRef, requireAu
 		_ = sink.Handle(ctx, event.Event{
 			Type:      event.TypePhase,
 			LabName:   id,
-			Source:    agent,
+			Source:    "taxiway",
 			Timestamp: time.Now().UTC(),
-			Fields:    map[string]any{"phase": "start"},
+			Fields:    map[string]any{"phase": "start", "agent": agent},
 		})
 
 		d, err := driverForRef(state, ref)
@@ -202,9 +202,9 @@ func runAuth(ctx context.Context, state *RootState, ref config.LabRef, requireAu
 		_ = sink.Handle(ctx, event.Event{
 			Type:      event.TypePhase,
 			LabName:   id,
-			Source:    agent,
+			Source:    "taxiway",
 			Timestamp: time.Now().UTC(),
-			Fields:    map[string]any{"phase": "done"},
+			Fields:    map[string]any{"phase": "done", "agent": agent},
 		})
 		closeSink()
 
