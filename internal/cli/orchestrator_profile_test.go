@@ -61,6 +61,7 @@ func TestPrepareOrchestratorProfileRuntimeCopiesProfileAndInjectsEnv(t *testing.
 		},
 	}
 	env := map[string]string{}
+	require.NoError(t, mock.Create(context.Background(), idName(ref.Lab), driver.CreateOptions{}))
 
 	err := prepareOrchestratorProfileRuntime(context.Background(), state, ref, env, false)
 
