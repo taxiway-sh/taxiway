@@ -570,6 +570,24 @@ wait_case "an unreadable session list fails the start" fails GC_SESSIONS='not js
 _assert_line "says when the sessions are unknown" "$out" "Gas City did not report its agent sessions at the last check"
 wait_case "an error is not taken for an empty city" fails GC_SESSIONS='{"ok":false,"error":{"code":"store_open_failed"}}'
 _assert_line "says so after an error too" "$out" "Gas City did not report its agent sessions at the last check"
+wait_case "a session list that fails later does not fail a city that was ready" passes \
+  GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=asleep)" GC_LATER_SESSIONS='not json'
+_assert_line "says that the last list is missing" "$out" "WARN: Gas City did not report its agent sessions at the last check"
+_assert_not_contains "does not show the former list as the last one" "$out" "these permanent agents are not active"
+wait_case "a session list that fails later fails a city that was not ready" fails \
+  GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions gastown.mayor=creating)" GC_LATER_SESSIONS='not json'
+
+for unexpected in $'[[named_session]]\nmode = "always"' $'[[named_session]]\ntemplate = 1\nmode = "always"' \
+  $'[[agent]]\nmin_active_sessions = 1' $'[[agent]]\nname = "worker"\nmin_active_sessions = "two"' \
+  $'[agent]\nname = "worker"' 'agent = 1' 'not = toml = at all'; do
+  wait_case "an unexpected configuration does not fail a city that is ready: ${unexpected//$'\n'/, }" passes GC_CONFIG="$unexpected"
+  _assert_line "takes it for an unknown one" "$out" \
+    "WARN: Gas City did not report its configuration: its permanent agents are not known"
+done
+wait_case "an unexpected status does not fail a city that is ready" passes GC_CONFIG="$gastown_config" GC_SESSIONS="$two_up" \
+  GC_STATUS='{"suspended":false,"rigs":["demo"],"agents":[null]}'
+wait_case "nor does an unexpected record" passes GC_CONFIG="$gastown_config" GC_SESSIONS="$two_up" GC_RECORD='"text"'
+
 wait_case "an unreadable configuration does not fail a city that is ready" passes GC_CONFIG_FAILS=1
 _assert_line "says that the permanent agents are unknown" "$out" \
   "WARN: Gas City did not report its configuration: its permanent agents are not known"
