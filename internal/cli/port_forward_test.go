@@ -59,7 +59,10 @@ func TestPortForwardIsPerLabAndPersistent(t *testing.T) {
 
 	require.NotEmpty(t, alpha)
 	require.NotEqual(t, alpha, beta)
-	require.Equal(t, alpha, forward("alpha"))
+	saved := filepath.Join(state.Flags.StateDir, "alpha", "dashboard.port")
+	require.FileExists(t, saved)
+	require.NoError(t, os.WriteFile(saved, []byte("23456\n"), 0o644))
+	require.Equal(t, "23456", forward("alpha"), "the lab keeps its saved port")
 	log, err := os.ReadFile(calls)
 	require.NoError(t, err)
 	require.Contains(t, string(log), "127.0.0.1:"+alpha+":127.0.0.1:9100")
@@ -84,7 +87,7 @@ func TestUpAndStartGiveTheForwardedPortToTheStartScript(t *testing.T) {
 		return ""
 	}
 
-	port := startPort("up", "demo", "--type", "gastown")
+	port := startPort("up", "demo", "--type", "gastown", "--skip-gateway")
 
 	require.NotEmpty(t, port)
 	require.Equal(t, port, startPort("start", "demo"))
