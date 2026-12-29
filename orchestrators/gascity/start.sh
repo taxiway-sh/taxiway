@@ -341,7 +341,7 @@ list_sessions() {
     held="$(awk '$3 == "asleep" && $4 ~ /^(context-churn|quarantine|rate_limit)$/ {
         printf "%s%s (%s)", sep, $2, $4; sep = ", " }' <<<"$list")"
     if [[ -n "$held" ]]; then
-        echo "WARN: Gas City holds these agents asleep for some minutes, then starts them again: $held"
+        echo "WARN: Gas City holds these agents asleep for a time, then starts them again: $held"
     fi
 }
 

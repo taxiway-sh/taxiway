@@ -79,10 +79,11 @@ lab environment and fragment. Unless the city is
 [suspended](#pause-the-city), it then waits (bounded, 240 seconds by default)
 until the city reports active agent sessions and none is still being created.
 If that takes too long, it names the sessions it waited for and their state.
-Gas City can hold an agent asleep for some minutes, after early ends or a usage
-limit. The start names such agents. It does not wait for them while another agent
-is active; the `minimal` template has one permanent agent only, so the start fails
-while that one is held. Run `taxiway up` again some minutes later.
+Gas City can hold an agent asleep: for about 5 minutes after early ends, or about
+30 minutes after a usage limit. The start names such agents, with the reason. It
+does not wait for them while another agent is active; the `minimal` template has
+one permanent agent only, so the start fails while that one is held. Run
+`taxiway up` again after that time.
 It then opens the `gascity` tmux session used by `taxiway shell` and
 `taxiway record`.
 
