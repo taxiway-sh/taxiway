@@ -2354,7 +2354,7 @@ func runE2EInteractiveShell(t *testing.T, state *RootState, id, lab, orch string
 				require.Fail(t, "taxiway shell did not end after the detach", terminal.tail())
 			}
 			require.NoError(t, terminal.err, terminal.tail())
-			require.Contains(t, terminal.text(), "detached (from session "+orch+")")
+			require.True(t, strings.Contains(terminal.text(), "detached (from session "+orch+")"), "tmux must say that it detached from the agent's session\n%s", terminal.tail())
 			require.Equal(t, "0", attached(), "the session must still run, without a client")
 		})
 	})
@@ -2435,9 +2435,10 @@ func (e *e2eTerminal) text() string {
 	return e2eTerminalEscapes.ReplaceAllString(e.output.String(), "")
 }
 
+// tail returns the end of the redacted text, for a failure message.
 func (e *e2eTerminal) tail() string {
-	text := e.text()
-	return redactE2EDiagnosticSecrets(text[max(0, len(text)-2400):])
+	text := redactE2EDiagnosticSecrets(e.text())
+	return text[max(0, len(text)-2400):]
 }
 
 // press sends keys at the pace of a fast typist: tmux and Codex take faster input for
