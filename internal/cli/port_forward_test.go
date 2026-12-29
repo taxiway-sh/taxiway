@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -55,14 +56,16 @@ func TestPortForwardIsPerLabAndPersistent(t *testing.T) {
 		require.NoError(t, mock.Start(testCtx(t), idName(lab)))
 	}
 
-	alpha, beta := forward("alpha"), forward("beta")
-
+	alpha := forward("alpha")
 	require.NotEmpty(t, alpha)
-	require.NotEqual(t, alpha, beta)
 	saved := filepath.Join(state.Flags.StateDir, "alpha", "dashboard.port")
 	require.FileExists(t, saved)
-	require.NoError(t, os.WriteFile(saved, []byte("23456\n"), 0o644))
-	require.Equal(t, "23456", forward("alpha"), "the lab keeps its saved port")
+	betaFirst := strconv.Itoa(portForwardCandidate("beta", 0))
+	require.NoError(t, os.WriteFile(saved, []byte(betaFirst+"\n"), 0o644))
+	require.Equal(t, betaFirst, forward("alpha"), "the lab keeps its saved port")
+	beta := forward("beta")
+	require.NotEmpty(t, beta)
+	require.NotEqual(t, betaFirst, beta, "the port of another lab")
 	log, err := os.ReadFile(calls)
 	require.NoError(t, err)
 	require.Contains(t, string(log), "127.0.0.1:"+alpha+":127.0.0.1:9100")
