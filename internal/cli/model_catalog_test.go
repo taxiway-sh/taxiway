@@ -334,61 +334,110 @@ models:
 		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
 		require.NoError(t, os.WriteFile(path, []byte(data), 0644))
 	}
-	_, err := buildBaseEnv(state.RepoDir, config.LabRef{Orch: "claude-code"})
+	_, err := labModelEnv(state, config.LabRef{Orch: "claude-code"})
 	require.NoError(t, err)
 	modelNow = func() time.Time { return boundary }
 	models, err := labLiteLLMModelNames(state, config.LabRef{Orch: "codex"})
 	require.NoError(t, err)
 	_, err = renderLiteLLMConfig(state, true, false, models)
 	require.NoError(t, err)
-	_, err = buildBaseEnv(state.RepoDir, config.LabRef{Orch: "codex"})
+	_, err = labModelEnv(state, config.LabRef{Orch: "codex"})
 	require.NoError(t, err)
-	err = retiredModelError(state.RepoDir, config.LabRef{Orch: "claude-code"})
-	require.ErrorContains(t, err, "new-sonnet")
+	err = retiredModelError(state, config.LabRef{Orch: "claude-code"})
+	require.ErrorContains(t, err, `default anthropic.sonnet: model "old-sonnet" is retired`)
 	require.ErrorContains(t, err, "upgrade Taxiway")
+	require.NotContains(t, err.Error(), "new-sonnet", "nobody can select it for an alias")
 }
 
-func TestRetiredModelStopsOnlyTheCommandsThatUseIt(t *testing.T) {
-	const remedy = "taxiway up gastown --type gastown --set model=new"
+func TestOnlyARetiredModelLetsTheCommandsWithoutAModelRun(t *testing.T) {
+	const catalog = `models:
+  - {name: old, provider: anthropic, upstream: old, status: retired, replacement: new}
+  - {name: new, provider: anthropic, upstream: new}
+  - {name: codex, provider: chatgpt, upstream: codex}
+`
 	for _, tc := range []struct {
-		args            []string
-		refused, warned bool
+		args   []string
+		runs   string // with the retired model; empty when it is refused
+		warned bool
 	}{
-		{args: []string{"bootstrap", "gastown"}},
-		{args: []string{"install", "gastown"}},
-		{args: []string{"verify", "gastown"}},
-		{args: []string{"auth", "gastown"}},
-		{args: []string{"doctor", "gastown"}, warned: true},
-		{args: []string{"prepare", "gastown", "--type", "gastown"}, warned: true},
-		{args: []string{"up", "gastown", "--type", "gastown"}, refused: true},
-		{args: []string{"gateway", "gastown", "--dry-run"}, refused: true},
-		{args: []string{"start", "gastown"}, refused: true},
-		{args: []string{"start", "gastown", "--dry-run"}, refused: true},
+		{args: []string{"bootstrap", "gastown"}, runs: "bootstrap.sh"},
+		{args: []string{"install", "gastown"}, runs: "install.sh"},
+		{args: []string{"verify", "gastown"}, runs: "verify.sh"},
+		{args: []string{"auth", "gastown"}, runs: "auth.sh"},
+		{args: []string{"doctor", "gastown"}, runs: "doctor.sh", warned: true},
+		{args: []string{"prepare", "gastown", "--type", "gastown"}, runs: "install.sh", warned: true},
+		{args: []string{"up", "gastown", "--type", "gastown"}},
+		{args: []string{"gateway", "gastown", "--dry-run"}},
+		{args: []string{"start", "gastown"}},
+		{args: []string{"start", "gastown", "--dry-run"}},
 	} {
-		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+		run := func(t *testing.T, model string) (output, ran, remedy string, err error) {
 			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 			root.AddCommand(newPrepareCmd(state))
 			createAliasLab(t, state, "gastown")
-			setClaudeModels(t, state, `models:
+			setClaudeModels(t, state, catalog)
+			require.NoError(t, state.Driver.WriteLabRef(context.Background(), idName("gastown"), config.LabRef{
+				Lab: "gastown", Orch: "gastown", Driver: "mock", Settings: map[string]string{"model": model},
+			}))
+			out, errOut, err := execAlias(t, root, stdout, stderr, tc.args...)
+			ran = strings.Join(mock.ExecLog, " ")
+			for _, request := range mock.InteractiveExecLog {
+				ran += " " + strings.Join(request.Argv, " ")
+			}
+			remedy = "taxiway --state-dir " + shellQuote(state.Flags.StateDir) + " up gastown --type gastown --set model=new"
+			return out + errOut, ran, remedy, err
+		}
+		t.Run(strings.Join(tc.args, " "), func(t *testing.T) {
+			output, ran, remedy, err := run(t, "old")
+			if tc.runs == "" {
+				require.ErrorContains(t, err, `model "old" is retired`)
+				require.ErrorContains(t, err, remedy)
+				require.Empty(t, ran, "nothing must run before the refusal")
+			} else {
+				require.NoError(t, err)
+				require.Contains(t, ran, tc.runs)
+			}
+			if tc.warned {
+				require.Contains(t, output, "WARN this lab cannot start with its models")
+				require.Contains(t, output, remedy)
+			}
+
+			_, ran, _, err = run(t, "codex")
+			require.ErrorContains(t, err, `model "codex" uses provider "chatgpt", unsupported by gastown`)
+			require.Empty(t, ran, "nothing must run before the refusal")
+		})
+	}
+}
+
+func TestRetiredModelOfANewLabAsksForTheSameCommand(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	setClaudeModels(t, state, `models:
   - {name: old, provider: anthropic, upstream: old, status: retired, replacement: new}
   - {name: new, provider: anthropic, upstream: new}
 `)
-			require.NoError(t, state.Driver.WriteLabRef(context.Background(), idName("gastown"), config.LabRef{
-				Lab: "gastown", Orch: "gastown", Driver: "mock", Settings: map[string]string{"model": "old"},
-			}))
 
-			out, errOut, err := execAlias(t, root, stdout, stderr, tc.args...)
+	_, _, err := execAlias(t, root, stdout, stderr, "up", "gastown", "--type", "gastown", "--set", "model=old")
 
-			if tc.refused {
-				require.ErrorContains(t, err, `model "old" is retired`)
-				require.ErrorContains(t, err, remedy)
-				require.Empty(t, mock.ExecLog, "nothing must run before the refusal")
-				return
-			}
-			require.NoError(t, err)
-			if tc.warned {
-				require.Contains(t, out+errOut, "WARN this lab cannot start with its models")
-				require.Contains(t, out+errOut, remedy)
+	require.ErrorContains(t, err, "Run the same command with --set model=new")
+}
+
+func TestExpiredAliasDoesNotStopTheGateway(t *testing.T) {
+	for command, want := range map[string]string{"gateway": "", "start": "default anthropic.sonnet"} {
+		t.Run(command, func(t *testing.T) {
+			root, state, _, stdout, stderr := buildAliasTestRoot(t)
+			createAliasLab(t, state, "gastown")
+			setClaudeModels(t, state, `defaults: {anthropic: {sonnet: old}}
+models:
+  - {name: old, provider: anthropic, upstream: old, status: deprecated, retirement_date: '2000-01-01'}
+  - {name: new, provider: anthropic, upstream: new}
+`)
+
+			_, _, err := execAlias(t, root, stdout, stderr, command, "gastown", "--dry-run")
+
+			if want == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, want)
 			}
 		})
 	}
@@ -484,7 +533,7 @@ models:
 func TestShippedManifestModelsAreSelectableToday(t *testing.T) {
 	repo := filepath.Join("..", "..")
 	for _, orch := range []string{"codex", "claude-code", "gastown", "gascity"} {
-		_, err := labModelEnv(repo, config.LabRef{Orch: orch})
+		_, err := labModelEnv(&RootState{RepoDir: repo}, config.LabRef{Orch: orch})
 		require.NoError(t, err, "shipped %s defaults need explicit migration", orch)
 	}
 }
