@@ -442,6 +442,7 @@ exit 7
 }
 
 func TestLimaStartHonorsDeadline(t *testing.T) {
+	setInterruptWait(t, 200*time.Millisecond) // for a run whose children ignore the interrupt
 	// exec avoids leaving a shell child holding the output pipe open.
 	installFakeLimactl(t, "#!/bin/sh\nexec /bin/sleep 30\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -453,6 +454,7 @@ func TestLimaStartHonorsDeadline(t *testing.T) {
 }
 
 func TestLimaStartHonorsConfiguredTimeout(t *testing.T) {
+	setInterruptWait(t, 200*time.Millisecond) // for a run whose children ignore the interrupt
 	installFakeLimactl(t, "#!/bin/sh\nexec /bin/sleep 30\n")
 	t.Setenv("TAXIWAY_LIMA_START_TIMEOUT", "100ms")
 	started := time.Now()
