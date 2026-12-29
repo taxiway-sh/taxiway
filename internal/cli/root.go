@@ -131,7 +131,8 @@ func newRootCommand(state *RootState) *cobra.Command {
 
 // acceptHelpArgument makes "<command> help" the same as "<command> --help". Cobra
 // checks the arguments before it selects a driver, and answers ErrHelp with the
-// help page and exit code 0. "help" is a reserved lab name.
+// help page and exit code 0. "help" is a reserved lab name. For a command with
+// subcommands, "help" can also come before the name of one.
 func acceptHelpArgument(parent *cobra.Command) {
 	for _, cmd := range parent.Commands() {
 		validate := cmd.Args
@@ -139,7 +140,7 @@ func acceptHelpArgument(parent *cobra.Command) {
 			validate = cobra.ArbitraryArgs
 		}
 		cmd.Args = func(cmd *cobra.Command, args []string) error {
-			if len(args) == 1 && args[0] == "help" {
+			if len(args) > 0 && args[0] == "help" && (len(args) == 1 || cmd.HasSubCommands()) {
 				return pflag.ErrHelp
 			}
 			return validate(cmd, args)

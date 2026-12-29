@@ -18,7 +18,13 @@ import (
 // execTree runs the real command tree on a machine with neither Docker nor Lima.
 func execTree(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	t.Setenv("PATH", t.TempDir())
+	return execTreeWithPath(t, t.TempDir(), args...)
+}
+
+// execTreeWithPath runs the real command tree with the programs of one folder.
+func execTreeWithPath(t *testing.T, path string, args ...string) (string, error) {
+	t.Helper()
+	t.Setenv("PATH", path)
 	t.Setenv("LAB_DRIVER", "")
 	root := newRootCommand(&RootState{})
 	var out bytes.Buffer
@@ -54,13 +60,16 @@ func TestHelpArgumentWithFlags(t *testing.T) {
 		{"--driver", "docker", "up", "help"},
 		{"up", "help", "--state-dir", t.TempDir()},
 		{"rm", "help", "--yes"},
+		{"record", "help", "stop"},
+		{"observe", "help", "up"},
+		{"completion", "help", "bash"},
 	} {
 		out, err := execTree(t, args...)
 		require.NoError(t, err, args)
 		require.Contains(t, out, "Usage:", args)
 	}
 
-	// Only a lone "help" asks for the page: a lab cannot have that name.
+	// Without subcommands, only a lone "help" asks for the page: a lab cannot have that name.
 	_, err := execTree(t, "--driver", "docker", "up", "help", "other")
 	require.ErrorContains(t, err, "accepts 1 arg(s), received 2")
 }
@@ -117,6 +126,16 @@ func TestReadOnlyCommandsNeedNoDriver(t *testing.T) {
 		require.Contains(t, out, "walkthrough", args)
 		require.Contains(t, out, " recording ", args)
 	}
+
+	// With Docker, the lab answers that it is stopped, so the recording has ended.
+	binDir := t.TempDir()
+	docker := "#!/bin/sh\n[ \"$*\" = 'inspect --format={{.State.Running}} " + idName("demo") + "' ] || exit 1\necho false\n"
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "docker"), []byte(docker), 0o755))
+	for _, args := range [][]string{{"record", "list"}, {"record", "list", "demo"}} {
+		out, err := execTreeWithPath(t, binDir, append(args, "--state-dir", stateDir)...)
+		require.NoError(t, err, args)
+		require.Regexp(t, `walkthrough\s+ended\s`, out, args)
+	}
 }
 
 func TestLabCommandsStillNeedADriver(t *testing.T) {
@@ -135,6 +154,10 @@ func TestFlagsWithAKnownListOfValuesComplete(t *testing.T) {
 	for _, profile := range []string{"budget", "large"} {
 		addOrchestratorProfileDir(t, runtimeDir, "gastown", profile)
 	}
+	// The flag refuses the first name and accepts the link.
+	profiles := profilesDir(runtimeDir, "gastown")
+	require.NoError(t, os.Mkdir(filepath.Join(profiles, "my.profile"), 0o755))
+	require.NoError(t, os.Symlink("budget", filepath.Join(profiles, "linked")))
 	require.NoError(t, config.WriteLabRef(stateDir, "town", config.LabRef{Lab: "town", Orch: "gastown", Driver: "docker"}))
 
 	for _, tc := range []struct {
@@ -146,9 +169,9 @@ func TestFlagsWithAKnownListOfValuesComplete(t *testing.T) {
 		{"record analyze town --detail", []string{"summary", "full"}},
 		{"list --driver", []string{"lima", "docker"}},
 		{"up new --type", []string{"claude-code", "gastown"}},
-		{"up town --profile", []string{"budget", "large"}},
-		{"run town --profile", []string{"budget", "large"}},
-		{"prepare new --type gastown --profile", []string{"budget", "large"}},
+		{"up town --profile", []string{"budget", "large", "linked"}},
+		{"run town --profile", []string{"budget", "large", "linked"}},
+		{"prepare new --type gastown --profile", []string{"budget", "large", "linked"}},
 		{"prepare new --profile", nil}, // the default type has no profile
 		{"run new --profile", nil},     // no such lab, so no type
 	} {
