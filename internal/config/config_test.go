@@ -449,3 +449,22 @@ func TestLoadOrchManifest_RejectsUnusablePorts(t *testing.T) {
 		require.ErrorContains(t, err, want, ports)
 	}
 }
+
+func TestLoadAgentManifest_RejectsAModelsVariableThatCouldReplaceAnother(t *testing.T) {
+	for name, wantErr := range map[string]bool{
+		"TAXIWAY_DEMO_AVAILABLE_MODELS": false, "TAXIWAY_LAB": true, "PATH": true, "bad-name": true,
+	} {
+		dir := t.TempDir()
+		agentDir := filepath.Join(dir, "agents", "demo")
+		require.NoError(t, os.MkdirAll(agentDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(agentDir, "manifest.yaml"), []byte("name: demo\nlitellm: {models_env: "+name+"}\n"), 0o644))
+
+		_, err := LoadAgentManifest(dir, "demo")
+
+		if wantErr {
+			require.ErrorContains(t, err, "litellm.models_env", name)
+		} else {
+			require.NoError(t, err, name)
+		}
+	}
+}

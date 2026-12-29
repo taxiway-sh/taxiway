@@ -27,6 +27,7 @@ const (
 
 var orchNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 var portNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+var modelsEnvRe = regexp.MustCompile(`^TAXIWAY_[A-Z0-9_]+_AVAILABLE_MODELS$`)
 var labHostSlugRe = regexp.MustCompile(`[^a-z0-9-]+`)
 
 // reservedLabNames are words that Cobra treats as built-in sub-commands or
@@ -330,9 +331,15 @@ type AgentManifest struct {
 	LiteLLM *AgentLiteLLMManifest `yaml:"litellm,omitempty"`
 }
 
-// AgentLiteLLMManifest declares the LiteLLM providers an agent can consume.
+// AgentLiteLLMManifest declares what an agent needs from the lab's LiteLLM gateway.
 type AgentLiteLLMManifest struct {
 	Providers []string `yaml:"providers,omitempty"`
+	// Callbacks names files of infra/gateway/litellm/callbacks, without their suffix,
+	// among those that the gateway mounts.
+	Callbacks []string `yaml:"callbacks,omitempty"`
+	// ModelsEnv is the variable in which the scripts get the lab's models, as JSON:
+	// TAXIWAY_<AGENT>_AVAILABLE_MODELS.
+	ModelsEnv string `yaml:"models_env,omitempty"`
 }
 
 // AgentAuthManifest declares how an agent authenticates before start.
@@ -502,6 +509,9 @@ func LoadAgentManifest(repoDir, agent string) (*AgentManifest, error) {
 			if err := ValidateOrchName(provider); err != nil {
 				return nil, fmt.Errorf("config: agents/%s/manifest.yaml: invalid litellm provider %q: %w", agent, provider, err)
 			}
+		}
+		if name := m.LiteLLM.ModelsEnv; name != "" && !modelsEnvRe.MatchString(name) {
+			return nil, fmt.Errorf("config: agents/%s/manifest.yaml: litellm.models_env %q must match %s", agent, name, modelsEnvRe)
 		}
 	}
 

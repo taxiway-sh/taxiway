@@ -11,7 +11,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -933,7 +932,11 @@ func labModelEnv(state *RootState, ref config.LabRef) (map[string]string, error)
 		return nil, err
 	}
 	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
-	if err != nil || !slices.Contains(manifestAgents(manifest), "claude-code") {
+	if err != nil {
+		return nil, err
+	}
+	providers, err := orchestratorModelProviders(state, manifest)
+	if err != nil {
 		return nil, err
 	}
 	byName := map[string]modelcatalog.Model{}
@@ -941,17 +944,27 @@ func labModelEnv(state *RootState, ref config.LabRef) (map[string]string, error)
 		byName[model.Name] = model
 	}
 	env := map[string]string{}
-	for alias, name := range catalog.Defaults["anthropic"] {
-		if byName[name].SelectionError(modelNow()) != nil {
-			return nil, fmt.Errorf("default anthropic.%s: %w", alias, retiredInThisReleaseError(name))
+	for provider := range providers {
+		for alias, name := range catalog.Defaults[provider] {
+			if byName[name].SelectionError(modelNow()) != nil {
+				return nil, fmt.Errorf("default %s.%s: %w", provider, alias, retiredInThisReleaseError(name))
+			}
+			env[strings.ToUpper(provider)+"_DEFAULT_"+strings.ToUpper(alias)+"_MODEL"] = name
 		}
-		env["ANTHROPIC_DEFAULT_"+strings.ToUpper(alias)+"_MODEL"] = name
 	}
 	encoded, err := json.Marshal(models)
 	if err != nil {
 		return nil, err
 	}
-	env["TAXIWAY_CLAUDE_AVAILABLE_MODELS"] = string(encoded)
+	for _, agent := range manifestAgents(manifest) {
+		agentManifest, err := config.LoadAgentManifest(state.RepoDir, agent)
+		if err != nil {
+			return nil, err
+		}
+		if agentManifest != nil && agentManifest.LiteLLM != nil && agentManifest.LiteLLM.ModelsEnv != "" {
+			env[agentManifest.LiteLLM.ModelsEnv] = string(encoded)
+		}
+	}
 	return env, nil
 }
 

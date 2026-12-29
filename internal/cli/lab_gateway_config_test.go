@@ -24,7 +24,11 @@ const (
 )
 
 func renderLiteLLMConfig(state *RootState, includeCodexModels, enableCodexSessionMapper bool, models []string) ([]byte, error) {
-	generated, err := generateLiteLLMConfig(state, includeCodexModels, enableCodexSessionMapper, models)
+	var agentCallbacks []string
+	if enableCodexSessionMapper {
+		agentCallbacks = []string{"codex_session_mapper"}
+	}
+	generated, err := generateLiteLLMConfig(state, includeCodexModels, agentCallbacks, models)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +410,7 @@ func TestStartCommandChecksTheGateway(t *testing.T) {
 func gatewayHashOf(t *testing.T, catalog string) string {
 	t.Helper()
 	state := modelCatalogState(t, catalog)
-	generated, err := generateLiteLLMConfig(state, false, false, nil)
+	generated, err := generateLiteLLMConfig(state, false, nil, nil)
 	if err != nil {
 		t.Fatal("the fixture catalog does not render")
 	}
@@ -462,7 +466,7 @@ func TestLabGatewayHashCoversNoCredential(t *testing.T) {
 func TestLabGatewayHashFollowsTheCallbacksInUse(t *testing.T) {
 	state := modelCatalogState(t, gatewayCatalogOne)
 	hash := func() string {
-		generated, err := generateLiteLLMConfig(state, false, false, nil)
+		generated, err := generateLiteLLMConfig(state, false, nil, nil)
 		require.NoError(t, err)
 		fingerprint, err := newLabGatewayFingerprint(generated, map[string]string{
 			"anthropic_protocol":   liteLLMAnthropicProtocolAssetPath(state),

@@ -757,8 +757,8 @@ func TestObserveLiteLLMAssets_MapCodexSessionBeforeLangfuse(t *testing.T) {
 	config, err := renderLiteLLMConfig(&RootState{RepoDir: repoDir}, true, true, nil)
 	require.NoError(t, err)
 	configText := string(config)
-	require.Contains(t, configText, `codex_session_mapper.proxy_handler_instance`)
-	require.Contains(t, configText, `langfuse_otel`)
+	mapper := requireSubstringIndex(t, configText, `codex_session_mapper.proxy_handler_instance`)
+	requireSubstringIndexAfter(t, configText, `langfuse_otel`, mapper)
 
 	callbacks, err := os.ReadFile(filepath.Join(repoDir, "infra", "gateway", "litellm", "callbacks", "codex_session_mapper.py"))
 	require.NoError(t, err)
