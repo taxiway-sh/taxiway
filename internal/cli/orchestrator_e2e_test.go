@@ -102,6 +102,7 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceTrustedBeforeStart: false, assertSessions: assertE2EGastownSessions,
 			checkHandoff: runE2EGastownHandoff, readinessActions: runE2EGastownReadinessActions,
 			resetStopLabel:        "Stopping Gas Town services when present",
+			assertServicesRunning: assertE2EGastownServicesRunning,
 			assertServicesStopped: assertE2EGastownStopped,
 		}
 	case "gascity":
@@ -1027,6 +1028,9 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 				expectations.assertServicesStopped(t, state, id)
 			})
 		}
+		runE2EAssert(t, "assert:no-orphan-zombies", func(t *testing.T) {
+			assertE2ENoOrphanZombies(t, state, id)
+		})
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "degraded", "-")
 		})
@@ -2038,6 +2042,9 @@ func assertE2EStartedAgents(t *testing.T, state *RootState, id, orch string) {
 			assertE2EGascityContainerSupervisor(t, state, id)
 		})
 	}
+	runE2EAssert(t, "assert:no-orphan-zombies", func(t *testing.T) {
+		assertE2ENoOrphanZombies(t, state, id)
+	})
 	runE2EAssert(t, "assert:lab-work-trusted", func(t *testing.T) {
 		assertE2EAgentsWorkspaceTrusted(t, state, id, orch, LabWorkRoot)
 	})
@@ -2971,15 +2978,41 @@ test -z "$out" || { echo "systemctl --user wrote to stdout" >&2; exit 1; }`}, St
 	require.Zero(t, res.ExitCode, "container guest contract: %s", stderr.String())
 }
 
+// The init of a container guest must reap the orphans, which are the processes
+// reparented to it, of the services that stop and start again in the lab. Zombies of
+// live parents are their parents' to reap.
+func assertE2ENoOrphanZombies(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var stderr bytes.Buffer
+	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"python3", "-c", `import pathlib, time
+deadline = time.monotonic() + 5
+while True:
+    orphans = []
+    for stat in pathlib.Path('/proc').glob('[0-9]*/stat'):
+        try:
+            name, fields = stat.read_text().rsplit(')', 1)
+        except OSError:
+            continue
+        if fields.split()[:2] == ['Z', '1']:
+            orphans.append(name + ')')
+    if not orphans:
+        break
+    assert time.monotonic() < deadline, 'the init left orphan zombies: %s' % orphans
+    time.sleep(0.5)
+`}, Stderr: &stderr})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "%s", stderr.String())
+}
+
 // In a container guest, Gas City's supervisor is the detached canonical loop
-// reparented to the init, no systemd unit is installed, and no orphan (a
-// process reparented to the init) is left as a zombie after the city's
-// stop/start cycles. Zombies of live parents are their parents' to reap.
+// reparented to the init, and no systemd unit is installed.
 func assertE2EGascityContainerSupervisor(t *testing.T, state *RootState, id string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	runE2EGascity(t, ctx, state, id, "python3", "-c", `import pathlib, time
+	runE2EGascity(t, ctx, state, id, "python3", "-c", `import pathlib
 def processes():
     rows = []
     for stat in pathlib.Path('/proc').glob('[0-9]*/stat'):
@@ -2997,14 +3030,20 @@ assert supervisors[0][1] == 1, 'supervisor must be detached under the init, pare
 for unit_dir in ('.local/share/systemd/user', '.config/systemd/user'):
     units = list((pathlib.Path.home() / unit_dir).glob('gascity*'))
     assert not units, 'container guest must not install a Gas City unit: %s' % units
-deadline = time.monotonic() + 5
-while True:
-    orphans = [pid for pid, ppid, state, args in processes() if state == 'Z' and ppid == 1]
-    if not orphans:
-        break
-    assert time.monotonic() < deadline, 'the init left orphan zombies: %s' % orphans
-    time.sleep(0.5)
 `)
+}
+
+// Without it, services that ended before reset would pass for services that reset
+// stopped. Agents also work in the HQ, so the daemon and the database are named.
+func assertE2EGastownServicesRunning(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, service := range []string{"^[^ ]*gt daemon run", "^[^ ]*dolt sql-server"} {
+		res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"pgrep", "-f", service}})
+		require.NoError(t, err)
+		require.Zero(t, res.ExitCode, "Gas Town must run %q before reset", service)
+	}
 }
 
 // assertE2EGastownStopped requires Taxiway's sessions to be closed and no process to
