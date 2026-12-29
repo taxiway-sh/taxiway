@@ -55,23 +55,32 @@ Gas City keeps the task store of a rig in the repository itself, under `.beads/`
 not make. This is expected, and nothing is pushed: `origin` is the
 [lab's own copy](../reference/concepts.md#workspace-repositories) of your repository.
 
-In the `gastown` template, the agents that write and merge code (polecats and refinery)
-start from the branch on `origin`, not from this checkout, so the commit is not in
-their work. What they deliver goes to `origin`, and this checkout does not follow: run
-`git fetch`, then look at `origin/<branch>`.
+In the `gastown` template, polecats write code and the refinery merges it. They do not
+start from this checkout, but from the repository's default branch on `origin`, or from
+the target set on the task, even when `--repo-ref` checks out another branch. The commit
+is therefore not in their work, unless someone pushes it there. What they deliver goes
+to that branch on `origin`, and this checkout does not follow: run `git fetch`, then
+look at `origin/<default-branch>`.
 
-Do not push from this checkout: the commit would go to `origin`, and from there into
-the agents' work. To add a change of your own, use another worktree that starts from
-`origin`:
+The Mayor is different: its instructions let it edit code in this checkout, and tell it
+to commit and push. It can then push Gas City's commit too. Ask it to give code changes
+to a polecat, or to use a worktree as below.
+
+Do not push from this checkout yourself: the commit would go to `origin`, and from there
+it can get into the agents' work. To add a change of your own, use another worktree that
+starts from `origin`:
 
 ```bash
 cd /lab/work/<repo>
 git fetch origin
-git worktree add --no-track -b my-change /lab/work/my-change origin/<branch>
+git worktree add --no-track -b my-change /lab/work/my-change origin/<default-branch>
 cd /lab/work/my-change
 # edit and commit, then:
 git push origin my-change
 ```
+
+Agents see your change only once it is in the branch that they start from. To take it
+out of the lab, see [Read what a lab pushed](../reference/concepts.md#read-what-a-lab-pushed).
 
 If you already committed in the rig checkout, run `git cherry-pick <commit>` in the new
 worktree, with your own commits only. Do not remove Gas City's commit from the rig
