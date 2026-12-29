@@ -78,7 +78,7 @@ or `broken` are shown under their own name instead of `stopped`.
 
 | Flag | Description |
 |---|---|
-| `--driver <name>` | Force a driver: `lima` or `docker` |
+| `--driver <name>` | Driver of a new lab: `lima` or `docker` |
 | `--dry-run` | Preview lab lifecycle operations without changing runtime or state |
 | `--state-dir <path>` | Override state directory |
 | `-v`, `--verbose` | Enable verbose logging |

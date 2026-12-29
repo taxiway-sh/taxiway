@@ -40,7 +40,7 @@ Taxiway supports:
 | `lima` | `limactl` available on `PATH` |
 | `docker` | `docker` on `PATH` and daemon |
 
-Force a driver for one command:
+Choose the driver of a new lab:
 
 ```bash
 taxiway up mylab --driver docker
@@ -53,11 +53,14 @@ export LAB_DRIVER=docker
 taxiway up mylab
 ```
 
-Driver resolution order is:
+Driver resolution order for a new lab is:
 
 1. `--driver <name>`
 2. `LAB_DRIVER`
 3. auto-detection: Lima when `limactl` is available, then Docker
+
+An existing lab keeps the driver it was created with, and `taxiway create` refuses
+another `--driver` for it.
 
 See [Drivers](../README.md#drivers) for Lima and Docker details.
 

@@ -1788,6 +1788,247 @@ func TestLabUp_ResumesStoppedLabWithRecordedDriver(t *testing.T) {
 	require.Contains(t, string(log), "start taxiway-gastown")
 }
 
+// Docker holds the lab, while Lima is selected, as it is by default when both are
+// installed.
+func TestCreateUsesTheSavedDriver(t *testing.T) {
+	for _, dryRun := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dry run %t", dryRun), func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			id := idName("gastown")
+			saved := config.LabRef{
+				Lab:                 "gastown",
+				Orch:                "gastown",
+				Driver:              "docker",
+				Workspace:           &config.Workspace{Repo: "https://github.com/org/proj", Ref: "main"},
+				OrchestratorProfile: &config.OrchestratorProfile{Name: "budget"},
+				Settings:            map[string]string{"model": "test-model"},
+			}
+			require.NoError(t, mock.WriteLabRef(testCtx(t), id, saved))
+			dockerLog := installFakeDockerForStoppedLab(t)
+			absent := false
+			selected := &namedTestDriver{MockDriver: mock, name: "lima", exists: &absent}
+			state.Driver = selected
+
+			out, _, err := execUpRoot(t, root, stdout, stderr, "create", "gastown", fmt.Sprintf("--dry-run=%t", dryRun))
+
+			require.NoError(t, err)
+			require.Empty(t, selected.createCalls)
+			got, _, err := mock.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.Equal(t, saved, got)
+			if dryRun {
+				require.Contains(t, out, "Starting existing Docker lab runtime")
+			}
+			log, err := os.ReadFile(dockerLog)
+			require.NoError(t, err)
+			if dryRun {
+				require.NotContains(t, string(log), "start taxiway-gastown")
+			} else {
+				require.Contains(t, string(log), "start taxiway-gastown")
+			}
+		})
+	}
+}
+
+// The container is gone, and what is saved is left.
+func TestCreateKeepsWhatIsSavedForARemovedLab(t *testing.T) {
+	saved := config.LabRef{
+		Lab:                 "mylab",
+		Orch:                "gastown",
+		Driver:              "docker",
+		Workspace:           &config.Workspace{Repo: "https://github.com/org/proj", Ref: "main"},
+		OrchestratorProfile: &config.OrchestratorProfile{Name: "budget"},
+		Settings:            map[string]string{"model": "test-model"},
+	}
+	for _, tc := range []struct {
+		name       string
+		driverFlag string
+		args       []string
+		wantErr    string
+		wantAdvice string
+	}{
+		{name: "no flag"},
+		{name: "same driver and type", driverFlag: "docker", args: []string{"--type", "gastown"}},
+		{
+			name: "another type", args: []string{"--type", "codex"},
+			wantErr:    `lab "mylab" already exists with orchestrator type "gastown" (requested "codex")`,
+			wantAdvice: "   For another type, create another lab; this one stays as it is: taxiway up <new-lab> --type <type>\n",
+		},
+		{
+			name: "another driver", driverFlag: "lima",
+			wantErr:    `lab "mylab" already exists with driver "docker" (requested "lima")`,
+			wantAdvice: "   Omit --driver to re-use it, or create another lab: taxiway up <new-lab> --driver lima --type <type>\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			id := idName("mylab")
+			require.NoError(t, mock.WriteLabRef(testCtx(t), id, saved))
+			// The next creation clears this marker, and may fail.
+			require.NoError(t, phases.Mark(state.Flags.StateDir, id, phases.PhaseCreate))
+			require.NoError(t, phases.Clear(state.Flags.StateDir, id, phases.PhaseCreate))
+			absent := false
+			selected := &namedTestDriver{MockDriver: mock, name: "docker", exists: &absent}
+			if tc.driverFlag != "" {
+				selected.name = tc.driverFlag
+			}
+			state.Driver = selected
+			state.Flags.DriverName = tc.driverFlag
+			// Docker answers that the container is gone.
+			installFakeDocker(t, "echo 'Error: No such object: taxiway-mylab' >&2; exit 1")
+
+			_, errOut, err := execUpRoot(t, root, stdout, stderr, append([]string{"create", "mylab"}, tc.args...)...)
+
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				require.Contains(t, errOut, tc.wantAdvice)
+				require.Contains(t, errOut, "`taxiway rm mylab` would delete this lab")
+				require.Empty(t, selected.createCalls)
+			} else {
+				require.NoError(t, err)
+				require.Equal(t, []string{id}, selected.createCalls)
+			}
+			got, _, err := mock.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.Equal(t, saved, got)
+		})
+	}
+}
+
+// The reported fault: nothing on the command line, a lab on Docker without its
+// container, and Lima as the default.
+func TestCreateMakesARemovedLabAgainWithItsDriver(t *testing.T) {
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	id := idName("mylab")
+	saved := config.LabRef{Lab: "mylab", Orch: "gastown", Driver: "docker", Settings: map[string]string{"model": "test-model"}}
+	require.NoError(t, mock.WriteLabRef(testCtx(t), id, saved))
+	require.NoError(t, phases.Mark(state.Flags.StateDir, id, phases.PhaseCreate))
+	installFakeDocker(t, `[ "$1" = inspect ] && echo "Error: No such object: taxiway-mylab" >&2 || echo refused >&2; exit 1`)
+	absent := false
+	selected := &namedTestDriver{MockDriver: mock, name: "lima", exists: &absent}
+	state.Driver = selected
+
+	_, _, err := execUpRoot(t, root, stdout, stderr, "create", "mylab")
+
+	// The fake Docker refuses the creation: only its driver matters here.
+	require.Error(t, err)
+	require.Empty(t, selected.createCalls)
+	got, _, err := mock.ReadLabRef(testCtx(t), id)
+	require.NoError(t, err)
+	require.Equal(t, saved, got)
+}
+
+// installFakeDocker puts a docker on PATH that runs body for every command.
+func installFakeDocker(t *testing.T, body string) {
+	t.Helper()
+	binDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(binDir, "docker"), []byte("#!/bin/sh\n"+body+"\n"), 0o755))
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// The first creation, on Docker, never succeeded.
+func TestCreateChangesOnlyTheTypeAndWhenNothingWasCreated(t *testing.T) {
+	const (
+		gone       = "echo 'Error: No such object: taxiway-mylab' >&2; exit 1"
+		wantDriver = `lab "mylab" already exists with driver "docker" (requested "lima")`
+		wantType   = `lab "mylab" already exists with orchestrator type "gastown" (requested "codex")`
+	)
+	for _, tc := range []struct {
+		name        string
+		docker      string
+		driverFlag  string
+		args        []string
+		settings    map[string]string
+		profile     *config.OrchestratorProfile
+		afterReset  bool
+		wantErr     string
+		wantMessage string
+	}{
+		{name: "another type", docker: gone, args: []string{"--type", "codex"}},
+		{name: "container left", docker: "echo taxiway-mylab", args: []string{"--type", "codex"}, wantErr: wantType},
+		{
+			name: "Docker does not answer", docker: "echo 'daemon unavailable' >&2; exit 1", args: []string{"--type", "codex"},
+			wantErr: wantType, wantMessage: "daemon unavailable",
+		},
+		{
+			name: "after a reset", docker: gone, args: []string{"--type", "codex"}, afterReset: true,
+			wantErr: wantType, wantMessage: "   To create or start it with its own type, omit --type.\n   `taxiway rm mylab` would delete this lab",
+		},
+		{name: "saved settings", docker: gone, args: []string{"--type", "codex"}, settings: map[string]string{"model": "test-model"}, wantErr: wantType},
+		{name: "saved profile", docker: gone, args: []string{"--type", "codex"}, profile: &config.OrchestratorProfile{Name: "budget"}, wantErr: wantType},
+		{name: "dry run", docker: "echo taxiway-mylab", args: []string{"--type", "codex", "--dry-run"}, wantErr: wantType},
+		{name: "another driver", docker: gone, driverFlag: "lima", wantErr: wantDriver},
+		{name: "another driver and type", docker: gone, driverFlag: "lima", args: []string{"--type", "codex"}, wantErr: wantDriver},
+		{name: "another driver, dry run", docker: gone, driverFlag: "lima", args: []string{"--dry-run"}, wantErr: wantDriver},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			id := idName("mylab")
+			saved := config.LabRef{
+				Lab: "mylab", Orch: "gastown", Driver: "docker",
+				Workspace: &config.Workspace{Repo: "https://github.com/org/proj", Ref: "main"},
+				Settings:  tc.settings, OrchestratorProfile: tc.profile,
+			}
+			require.NoError(t, mock.WriteLabRef(testCtx(t), id, saved))
+			if tc.afterReset {
+				require.NoError(t, phases.Mark(state.Flags.StateDir, id, phases.PhaseCreate))
+				require.NoError(t, phases.ClearAll(state.Flags.StateDir, id))
+				require.NoError(t, os.WriteFile(driver.EventsJSONLPath(state.Flags.StateDir, id), []byte("{}\n"), 0o600))
+			}
+			installFakeDocker(t, tc.docker)
+			absent := false
+			selected := &namedTestDriver{MockDriver: mock, name: "lima", exists: &absent}
+			if tc.wantErr == "" {
+				// The creation itself runs on the mock.
+				selected.name = "docker"
+			}
+			state.Driver = selected
+			state.Flags.DriverName = tc.driverFlag
+
+			_, errOut, err := execUpRoot(t, root, stdout, stderr, append([]string{"create", "mylab"}, tc.args...)...)
+
+			want := saved
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				require.Equal(t, []string{id}, selected.createCalls)
+				want.Orch = "codex"
+			} else {
+				require.ErrorContains(t, err, tc.wantErr)
+				require.Contains(t, errOut, tc.wantMessage)
+				require.Empty(t, selected.createCalls)
+			}
+			got, _, err := mock.ReadLabRef(testCtx(t), id)
+			require.NoError(t, err)
+			require.Equal(t, want, got)
+		})
+	}
+}
+
+func TestCreateLeavesAnUnreadableSavedLabUntouched(t *testing.T) {
+	for content, wantErr := range map[string]string{
+		"{damaged": "read lab ref for gastown",
+		"{}":       filepath.Join("gastown", "ref.json") + `; add it: "driver": "docker" or "lima"`,
+	} {
+		t.Run(content, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			require.NoError(t, mock.WriteLabRef(testCtx(t), idName("gastown"), config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "docker"}))
+			path := filepath.Join(state.Flags.StateDir, "gastown", "ref.json")
+			require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+			absent := false
+			selected := &namedTestDriver{MockDriver: mock, name: "docker", exists: &absent}
+			state.Driver = selected
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, "create", "gastown")
+
+			require.ErrorContains(t, err, wantErr)
+			require.Empty(t, selected.createCalls)
+			data, err := os.ReadFile(path)
+			require.NoError(t, err)
+			require.Equal(t, content, string(data))
+		})
+	}
+}
+
 // TestCreate_Createslab: taxiway create gastown calls Create + Start.
 func TestCreate_CreatesLab(t *testing.T) {
 	root, state, _, stdout, stderr := buildUpTestRoot(t)

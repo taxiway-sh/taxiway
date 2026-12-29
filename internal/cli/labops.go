@@ -661,16 +661,7 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 			return fmt.Errorf("lab %q is missing ref.json", ref.Lab)
 		}
 		if existing.Orch != "" && ref.Orch != "" && existing.Orch != ref.Orch {
-			fmt.Fprintf(logW,
-				"⚠  Lab %q already exists with --type=%s\n"+
-					"   Use: taxiway up %s --type=%s to re-use it, or create another lab: taxiway up <new-lab> --type <type>\n"+
-					"   "+labDeletionWarning+"\n",
-				ref.Lab, existing.Orch, ref.Lab, existing.Orch, ref.Lab,
-			)
-			return fmt.Errorf(
-				"lab %q already exists with orchestrator type %q (requested %q)",
-				ref.Lab, existing.Orch, ref.Orch,
-			)
+			return refuseOtherType(logW, ref.Lab, existing.Orch, ref.Orch, "")
 		}
 
 		running, err := d.Running(ctx, id)
