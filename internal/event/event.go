@@ -18,26 +18,22 @@ import (
 // Type is the value of the "type" field in an event payload.
 type Type string
 
-const (
-	TypePhase Type = "phase"
-	TypeLog   Type = "log"
-	TypeExit  Type = "exit"
-)
+// TypePhase is the type of an event that marks the start or the end of a step.
+const TypePhase Type = "phase"
 
 const prefix = "LAB_AGENT_EVENT"
 
 // Event represents a single parsed event.
 type Event struct {
-	Type      Type            `json:"type"`
-	LabName   string          `json:"lab_name,omitempty"`
-	Source    string          `json:"-"` // "stdout": a lab script; "taxiway": Taxiway itself
-	Timestamp time.Time       `json:"ts"`
-	Raw       json.RawMessage `json:"-"` // original payload
-	Fields    map[string]any  `json:"-"` // payload without the type, lab name and time
+	Type      Type           `json:"type"`
+	LabName   string         `json:"lab_name,omitempty"`
+	Source    string         `json:"-"` // "stdout": a lab script; "taxiway": Taxiway itself
+	Timestamp time.Time      `json:"ts"`
+	Fields    map[string]any `json:"-"` // payload without the values read into the fields above
 }
 
 // Parse returns (event, true) if line starts with "LAB_AGENT_EVENT", else (_, false).
-// Unknown type values are stored in Fields; never returns an error for valid JSON.
+// Any type is accepted. A type, lab_name or ts that cannot be read stays in Fields.
 func Parse(line string) (Event, bool) {
 	line = strings.TrimSpace(line)
 	if !strings.HasPrefix(line, prefix) {
@@ -60,26 +56,23 @@ func Parse(line string) (Event, bool) {
 	}
 
 	ev := Event{
-		Raw:    json.RawMessage(rest),
-		Fields: fields,
+		Timestamp: time.Now().UTC(),
+		Fields:    fields,
 	}
 
 	if t, ok := fields["type"].(string); ok {
 		ev.Type = Type(t)
+		delete(fields, "type")
 	}
 	if labName, ok := fields["lab_name"].(string); ok {
 		ev.LabName = labName
+		delete(fields, "lab_name")
 	}
 	if tsStr, ok := fields["ts"].(string); ok {
 		if t, err := time.Parse(time.RFC3339, tsStr); err == nil {
 			ev.Timestamp = t
+			delete(fields, "ts")
 		}
-	}
-	if ev.Timestamp.IsZero() {
-		ev.Timestamp = time.Now().UTC()
-	}
-	for _, key := range []string{"type", "lab_name", "ts"} {
-		delete(fields, key)
 	}
 
 	return ev, true
