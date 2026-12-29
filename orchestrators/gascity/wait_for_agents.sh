@@ -24,6 +24,7 @@ from collections import Counter
 
 PENDING = ("creating", "start-pending")
 CITY_SUSPENDED = 3  # exit code
+BY_USER = "suspended by the user"
 HOLDS = ("context-churn", "quarantine", "rate_limit")  # early ends, or a usage limit
 
 
@@ -45,12 +46,14 @@ def gc_json(*args, **limit):
 
 
 def city_is_suspended():
-    city = gc_json("status")
+    # As long as the first check of start.sh: a slow answer must not fail a suspended city.
+    city = gc_json("status", seconds=60)
     return isinstance(city, dict) and city.get("suspended") is True
 
 
 def permanent_agents():
-    """Counts the sessions that the city keeps running, by (rig, agent): 0 for a suspended agent.
+    """Counts the sessions that the city keeps running, by (rig, agent): those of its named
+    sessions, and the minimum of its pool. Both are 0 for a suspended agent.
 
     Returns None when the configuration cannot be read, or has another shape than expected."""
     def key(entry, name):
@@ -73,7 +76,8 @@ def permanent_agents():
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
         return None
     paused = Counter({agent: count for agent, count in suspended.items() if agent not in pools})
-    return {agent: 0 if agent in paused else count for agent, count in (named | pools | paused).items()}
+    return {agent: (0, 0) if agent in paused else (named[agent], pools[agent])
+            for agent in named | pools | paused}
 
 
 def agent_sessions():
@@ -108,18 +112,26 @@ def described(session):
     return f"{name_of(session)} ({state_of(session)})"
 
 
+def is_future(moment):
+    try:
+        return datetime.datetime.fromisoformat(str(moment).replace("Z", "+00:00")) > datetime.datetime.now(datetime.timezone.utc)
+    except (TypeError, ValueError):
+        return False
+
+
 def hold_of(session):
-    """Returns why and until when Gas City holds a session asleep, or None."""
+    """Returns why and until when Gas City holds a session asleep, BY_USER, or None."""
     record = gc_json("bd", "show", id_of(session))
     record = record[0] if isinstance(record, list) and record else record
     metadata = record.get("metadata") if isinstance(record, dict) else None
     if not isinstance(metadata, dict):
         return None
-    until = str(metadata.get("quarantined_until") or "")
-    try:
-        if datetime.datetime.fromisoformat(until.replace("Z", "+00:00")) <= datetime.datetime.now(datetime.timezone.utc):
-            return None
-    except (TypeError, ValueError):
+    # `gc session suspend` sets held_until. The session is listed as suspended, then as asleep
+    # once its process has ended; Gas City does not start it before that time.
+    if is_future(metadata.get("held_until")):
+        return BY_USER
+    until = metadata.get("quarantined_until")
+    if not is_future(until):
         return None
     reason = metadata.get("sleep_reason")
     return f"{reason}, until {until}" if reason in HOLDS else f"until {until}"
@@ -139,6 +151,7 @@ class Wait:
         self.hold = hold
         self.read_status = read_status
         self.status = None
+        self.status_is_due = True
         self.was_active = set()
         self.settled = False  # once, a session was active and none was being created
         self.active, self.coming, self.stopped, self.ended = 0, [], [], []
@@ -146,7 +159,7 @@ class Wait:
     def look(self, permanent, sessions):
         """Sorts the permanent agents; permanent is None when it could not be read."""
         now_active = {id_of(s) for s in sessions if state_of(s) == "active"}
-        self.created = [described(s) for s in sessions if state_of(s) in PENDING]
+        self.created = {id_of(s): described(s) for s in sessions if state_of(s) in PENDING}
         self.settled = self.settled or bool(now_active and not self.created)
         self.was_active |= now_active
         self.any_active = bool(now_active)
@@ -155,27 +168,29 @@ class Wait:
         # Held asleep by Gas City; being created; not started; active at an earlier look only.
         self.held, self.coming, self.stopped, self.ended = [], [], [], []
         status_was_read = False
-        for agent, count in (permanent or {}).items():
+        for agent, (named, pool) in (permanent or {}).items():
             ours = [s for s in sessions if is_agent(name_of(s), agent)]
-            count -= sum(state_of(s) == "suspended" for s in ours)
+            # Gas City starts another session in place of a suspended one in a pool, but not in
+            # place of a named session.
+            paused = sum(state_of(s) == "suspended" for s in ours)
             active = sum(id_of(s) in now_active for s in ours)
-            if 0 < count and active < count:
-                if self.status is None and not status_was_read:
-                    self.status, status_was_read = self.read_status(), True
+            if active < max(named - paused, pool):
+                if self.status_is_due and not status_was_read:
+                    answer, status_was_read = self.read_status(), True
+                    if answer is not None:
+                        self.status, self.status_is_due = answer, False
                 if is_suspended(self.status, agent):
                     continue
-            if count <= 0:
-                continue
-            self.expected += count
-            self.active += active
-            count -= active
-            stopped = []
+            found, stopped = active, []
             for s in ours:
-                if count <= 0:
+                if found >= max(named - paused, pool):
                     break
                 if id_of(s) in now_active or state_of(s) == "suspended":
                     continue
                 hold = None if state_of(s) in PENDING else self.hold(s)
+                if hold == BY_USER:
+                    paused += 1
+                    continue
                 if hold:
                     self.held.append(f"{name_of(s)} ({hold})")
                 elif id_of(s) in self.was_active:
@@ -185,8 +200,14 @@ class Wait:
                 else:
                     stopped.append(described(s))
                     continue
-                count -= 1
-            if count > 0:
+                self.created.pop(id_of(s), None)
+                found += 1
+            count = max(named - paused, pool)
+            if count <= 0:
+                continue
+            self.expected += count
+            self.active += active
+            if found < count:
                 name = "/".join(part for part in agent if part)
                 self.stopped += stopped or [f"{name} (no session)"]
 
@@ -215,12 +236,15 @@ class Wait:
 
 def main(seconds):
     began = time.monotonic()
-    wait, permanent, told = Wait(), None, False
+    wait, permanent, told, asked_again = Wait(), None, False, False
     while True:
         # The clock first, then the sessions: other answers that are slow must not hide a ready
         # city, and the start only fails on sessions that were listed after the limit.
         elapsed = time.monotonic() - began
         long_enough, out_of_time = elapsed >= seconds / 4, elapsed >= seconds
+        if long_enough and not asked_again:
+            # The user may have suspended an agent since the first look.
+            wait.status_is_due = asked_again = True
         sessions = agent_sessions()
         permanent = permanent_agents() if permanent is None else permanent
         if sessions is not None:
@@ -266,9 +290,8 @@ def main(seconds):
         print("WARN: no permanent agent of the city is active")
     if wait.any_active and (wait.active or not wait.expected):
         print("Gas City agent sessions are active")
-    others = [name for name in wait.created if name not in wait.coming + wait.ended]
-    if others:
-        print("Still being created, not waited for: " + ", ".join(others))
+    if wait.created:
+        print("Still being created, not waited for: " + ", ".join(wait.created.values()))
     return 0
 
 

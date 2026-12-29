@@ -78,8 +78,9 @@ environment type (`TAXIWAY_GUEST_KIND`), so the supervisor carries the current
 lab environment and fragment. Unless the city is
 [suspended](#pause-the-city), it then waits for the permanent agents of the city:
 the named sessions with `mode = "always"` in its configuration, and the agents
-with `min_active_sessions`. It does not wait for suspended agents, or for
-temporary ones such as Gas Town's dogs; it names those still being created.
+with `min_active_sessions`. It does not wait for suspended agents, including those
+suspended with `gc session suspend`, or for temporary ones such as Gas Town's
+dogs; it names the temporary ones still being created.
 
 | Permanent agent | What the start does |
 |---|---|
@@ -93,10 +94,11 @@ after a usage limit. When no agent of the city is active, the start fails after
 240 seconds, unless the city has no permanent agent to wait for: run `taxiway up`
 again after the hold. There is one exception: when
 an agent was active and none was being created at some point of the wait, the
-start succeeds in the end and names the agents that are missing. It then ends
-after 60 seconds if a permanent agent is active, or after 240 seconds if none is
-and one can still start. After the first 60 seconds, a line names the agents that
-the start still waits for.
+start succeeds in the end. It names the agents that are missing, or says that Gas
+City no longer lists its sessions. The start then ends after 60 seconds if a
+permanent agent is active, or after 240 seconds if none is and one can still
+start. After the first 60 seconds, a line names the agents that the start still
+waits for.
 
 A city with no permanent agent to wait for starts at once. The start then says
 why: the city's configuration has none, or all are suspended.
