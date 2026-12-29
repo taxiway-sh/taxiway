@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/spf13/cobra"
@@ -39,7 +40,8 @@ func completeProfiles(state *RootState) cobra.CompletionFunc {
 		if orch == "" {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
-		entries, err := os.ReadDir(profilesDir(state.RepoDir, orch))
+		dir := profilesDir(state.RepoDir, orch)
+		entries, err := os.ReadDir(dir)
 		if os.IsNotExist(err) {
 			return nil, cobra.ShellCompDirectiveNoFileComp
 		}
@@ -48,8 +50,13 @@ func completeProfiles(state *RootState) cobra.CompletionFunc {
 		}
 		var names []string
 		for _, entry := range entries {
-			if entry.IsDir() {
-				names = append(names, entry.Name())
+			name := entry.Name()
+			if config.ValidateOrchName(name) != nil {
+				continue // --profile refuses it
+			}
+			// A link to a folder is a profile too.
+			if info, err := os.Stat(filepath.Join(dir, name)); err == nil && info.IsDir() {
+				names = append(names, name)
 			}
 		}
 		return names, cobra.ShellCompDirectiveNoFileComp
