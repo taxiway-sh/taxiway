@@ -76,6 +76,7 @@ func TestLabRuntimeStatusRequiresStartedPhase(t *testing.T) {
 
 func TestAgentVersionEventsPersistActualExecutable(t *testing.T) {
 	root, state, _, out, _ := buildUpTestRoot(t)
+	setManifest(t, state, "codex", "name: codex\nagents: [codex]\n")
 	root.SetArgs([]string{"create", "pinned", "--type", "codex"})
 	require.NoError(t, root.Execute())
 	ref, err := loadLabRef(context.Background(), state, idName("pinned"))
@@ -89,12 +90,14 @@ func TestAgentVersionEventsPersistActualExecutable(t *testing.T) {
 	script := filepath.Join(state.RepoDir, "infra", "commands", "version.sh")
 	require.NoError(t, os.WriteFile(script, []byte(`#!/bin/bash
 printf '%s\n' 'LAB_AGENT_EVENT {"type":"agent-version","agent":"codex","requested":"1.0.0","actual":"1.0.0","executable":"/usr/bin/codex"}'
+printf '%s\n' 'LAB_AGENT_EVENT {"type":"agent-version","agent":"other","requested":"1.0.0","actual":"1.0.0","executable":"/usr/bin/other"}'
 `), 0755))
 	require.NoError(t, execScriptWithRef(context.Background(), state, ref, script, nil))
 	raw, err := os.ReadFile(filepath.Join(state.Flags.StateDir, "pinned", "agent-versions.json"))
 	require.NoError(t, err)
 	var versions map[string]map[string]string
 	require.NoError(t, json.Unmarshal(raw, &versions))
+	require.NotContains(t, versions, "other", "not an agent of this lab")
 	require.Equal(t, "1.0.0", versions["codex"]["actual"])
 	require.Equal(t, "/usr/bin/codex", versions["codex"]["executable"])
 	root.SetArgs([]string{"list", "pinned"})

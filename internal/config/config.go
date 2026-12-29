@@ -306,9 +306,13 @@ type AgentManifest struct {
 	LiteLLM *AgentLiteLLMManifest `yaml:"litellm,omitempty"`
 }
 
-// AgentLiteLLMManifest declares the LiteLLM providers an agent can consume.
+// AgentLiteLLMManifest declares what an agent needs from the lab's LiteLLM gateway.
 type AgentLiteLLMManifest struct {
 	Providers []string `yaml:"providers,omitempty"`
+	// Callbacks names files of infra/gateway/litellm/callbacks, without their suffix.
+	Callbacks []string `yaml:"callbacks,omitempty"`
+	// ModelsEnv is the variable in which the scripts get the lab's models, as JSON.
+	ModelsEnv string `yaml:"models_env,omitempty"`
 }
 
 // AgentAuthManifest declares how an agent authenticates before start.

@@ -74,7 +74,7 @@ func printList(ctx context.Context, state *RootState, w io.Writer, onlyLabs ...s
 		return err
 	}
 	if len(onlyLabs) > 0 {
-		return printAgentVersions(w, stateDir, onlyLabs[0])
+		return printAgentVersions(w, state.RepoDir, stateDir, onlyLabs[0])
 	}
 	return nil
 }
@@ -524,7 +524,11 @@ func execScriptToWithRefMode(ctx context.Context, state *RootState, ref config.L
 		}
 	}
 	defer closer()
-	versions := &versionSink{}
+	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
+	if err != nil {
+		return err
+	}
+	versions := &versionSink{agents: manifestAgents(manifest)}
 	evSink = event.NewMultiSink(evSink, versions)
 
 	// Translate host path to lab path (e.g. <repo>/infra/commands/bootstrap.sh → /lab/infra/commands/bootstrap.sh).

@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -458,7 +459,12 @@ func planLabLiteLLMSidecar(state *RootState, labStateDir, authDir string, ref co
 	} else if err != nil && !os.IsNotExist(err) {
 		return labLiteLLMSidecarPlan{}, fmt.Errorf("stat LiteLLM ChatGPT auth: %w", err)
 	}
-	enableCodexSessionMapper, err := labUsesAgent(state, ref, "codex")
+	callbacks := map[string]string{
+		"codex_session_mapper": liteLLMCodexSessionMapperAssetPath(state),
+		"anthropic_protocol":   liteLLMAnthropicProtocolAssetPath(state),
+		"chatgpt_pricing":      liteLLMChatGPTPricingAssetPath(state),
+	}
+	agentCallbacks, err := labAgentCallbacks(state, ref, callbacks)
 	if err != nil {
 		return labLiteLLMSidecarPlan{}, err
 	}
@@ -474,18 +480,13 @@ func planLabLiteLLMSidecar(state *RootState, labStateDir, authDir string, ref co
 	if err != nil {
 		return labLiteLLMSidecarPlan{}, err
 	}
-	generated, err := generateLiteLLMConfig(state, includeCodexModels, enableCodexSessionMapper, models)
+	generated, err := generateLiteLLMConfig(state, includeCodexModels, agentCallbacks, models)
 	if err != nil {
 		return labLiteLLMSidecarPlan{}, fmt.Errorf("lab %q (orchestrator %q): %w", ref.Lab, ref.Orch, err)
 	}
 	liteLLMConfig, err := generated.render()
 	if err != nil {
 		return labLiteLLMSidecarPlan{}, err
-	}
-	callbacks := map[string]string{
-		"codex_session_mapper": liteLLMCodexSessionMapperAssetPath(state),
-		"anthropic_protocol":   liteLLMAnthropicProtocolAssetPath(state),
-		"chatgpt_pricing":      liteLLMChatGPTPricingAssetPath(state),
 	}
 	fingerprint, err := newLabGatewayFingerprint(generated, callbacks)
 	if err != nil {
@@ -752,21 +753,32 @@ func labModelsWithAvailableAuth(state *RootState, ref config.LabRef, selected []
 	return available, nil
 }
 
-func labUsesAgent(state *RootState, ref config.LabRef, agentName string) (bool, error) {
+// labAgentCallbacks returns the LiteLLM callbacks that the manifests of the lab's agents
+// declare. The gateway only mounts the available ones.
+func labAgentCallbacks(state *RootState, ref config.LabRef, available map[string]string) ([]string, error) {
 	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	agents := manifestAgents(manifest)
-	if len(agents) == 0 {
-		agents = []string{ref.Orch}
-	}
-	for _, agent := range agents {
-		if agent == agentName {
-			return true, nil
+	var callbacks []string
+	for _, agent := range manifestAgents(manifest) {
+		agentManifest, err := config.LoadAgentManifest(state.RepoDir, agent)
+		if err != nil {
+			return nil, err
+		}
+		if agentManifest == nil || agentManifest.LiteLLM == nil {
+			continue
+		}
+		for _, callback := range agentManifest.LiteLLM.Callbacks {
+			if available[callback] == "" {
+				return nil, fmt.Errorf("agents/%s/manifest.yaml: unknown LiteLLM callback %q", agent, callback)
+			}
+			if !slices.Contains(callbacks, callback) {
+				callbacks = append(callbacks, callback)
+			}
 		}
 	}
-	return false, nil
+	return callbacks, nil
 }
 
 func readLabGatewayEnv(stateDir string, ref config.LabRef) (map[string]string, error) {

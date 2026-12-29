@@ -214,6 +214,7 @@ phase events.
 | New driver | Implementation of `internal/driver.Driver` and driver selection wiring |
 | New phase behavior | `internal/phases`, corresponding CLI command, and driver/adapter calls |
 | New local event sink | `internal/event` and driver execution wiring |
+| What an agent needs from the lab's gateway | `litellm` in `agents/<agent>/manifest.yaml`: its `providers`, its LiteLLM `callbacks`, and `models_env`, the variable that gives its scripts the lab's models |
 
 The preferred extension path is to add narrow adapters or drivers behind
 existing interfaces rather than expanding the CLI command surface first.
