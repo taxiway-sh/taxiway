@@ -28,27 +28,35 @@ BY_USER = "suspended by the user"
 HOLDS = ("context-churn", "quarantine", "rate_limit")  # early ends, or a usage limit
 
 
-def gc(*args, seconds=10):
-    """Returns the output of a gc command, or None when it failed."""
+def gc(*args, seconds=10, any_exit=False):
+    """Returns the output of a gc command, or None when it failed, unless any_exit is set."""
     try:
         done = subprocess.run(["gc", *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, text=True, timeout=seconds)
-    except (OSError, subprocess.SubprocessError, UnicodeError):
+                              stderr=subprocess.DEVNULL, encoding="utf-8", errors="replace", timeout=seconds)
+    except subprocess.TimeoutExpired as late:
+        return (late.stdout or b"").decode(errors="replace") if any_exit else None
+    except (OSError, subprocess.SubprocessError):
         return None
-    return done.stdout if done.returncode == 0 else None
+    return done.stdout if any_exit or done.returncode == 0 else None
 
 
-def gc_json(*args, **limit):
+def gc_json(*args, **options):
     try:
-        return json.loads(gc(*args, "--json", **limit) or "null")
+        return json.loads(gc(*args, "--json", **options) or "null")
     except ValueError:
         return None
 
 
+def city_status(seconds=10):
+    """Returns the status, or None. gc can print it in full, then exit with 1 because it could
+    not read its sessions, which are not needed here."""
+    status = gc_json("status", seconds=seconds, any_exit=True)
+    return status if isinstance(status, dict) and "suspended" in status else None
+
+
 def city_is_suspended():
     # As long as the first check of start.sh: a slow answer must not fail a suspended city.
-    city = gc_json("status", seconds=60)
-    return isinstance(city, dict) and city.get("suspended") is True
+    return (city_status(seconds=60) or {}).get("suspended") is True
 
 
 def permanent_agents():
@@ -126,15 +134,15 @@ def hold_of(session):
     metadata = record.get("metadata") if isinstance(record, dict) else None
     if not isinstance(metadata, dict):
         return None
-    # `gc session suspend` sets held_until. The session is listed as suspended, then as asleep
-    # once its process has ended; Gas City does not start it before that time.
-    if is_future(metadata.get("held_until")):
+    reason, until, held = (metadata.get(key) for key in ("sleep_reason", "quarantined_until", "held_until"))
+    # `gc session suspend` sets held_until and the intent "user-hold". The session is listed as
+    # suspended, then as asleep once its process has ended; the intent can then be the reason.
+    # `gc runtime heartbeat` sets held_until alone, for a time that the agent chose.
+    if is_future(held) and "user-hold" in (metadata.get("sleep_intent"), reason):
         return BY_USER
-    until = metadata.get("quarantined_until")
-    if not is_future(until):
-        return None
-    reason = metadata.get("sleep_reason")
-    return f"{reason}, until {until}" if reason in HOLDS else f"until {until}"
+    if is_future(until):
+        return f"{reason}, until {until}" if reason in HOLDS else f"until {until}"
+    return f"until {held}" if is_future(held) else None
 
 
 def is_suspended(status, agent):
@@ -147,7 +155,7 @@ def is_suspended(status, agent):
 
 
 class Wait:
-    def __init__(self, hold=hold_of, read_status=lambda: gc_json("status")):
+    def __init__(self, hold=hold_of, read_status=city_status):
         self.hold = hold
         self.read_status = read_status
         self.status = None

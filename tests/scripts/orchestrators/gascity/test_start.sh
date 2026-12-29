@@ -130,7 +130,7 @@ case "$1 ${2:-}" in
     fi
     if [[ -n "${GC_SESSIONS:-}" ]]; then
       printf '%s\n' "$GC_SESSIONS"
-      exit 0
+      exit "${GC_SESSIONS_EXIT:-0}"
     fi
     printf '{"ok":true,"sessions":[{"id":"gc-1","state":"%s","template":"gastown.mayor"}]}\n' "${GC_SESSION_STATE:-active}"
     ;;
@@ -140,7 +140,7 @@ case "$1 ${2:-}" in
       printf 'asked\n' >> "$GC_LOOKED.status"
       if [[ "$(wc -l < "$GC_LOOKED.status")" -ge 3 ]]; then
         printf '%s\n' "$GC_LATER_STATUS"
-        exit 0
+        exit "${GC_STATUS_EXIT:-0}"
       fi
     fi
     if [[ -n "${GC_STATUS_FAILS_ONCE:-}" && ! -e "$GC_STATUS_FAILS_ONCE" ]]; then
@@ -149,7 +149,7 @@ case "$1 ${2:-}" in
     fi
     if [[ -n "${GC_STATUS:-}" ]]; then
       printf '%s\n' "$GC_STATUS"
-      exit 0
+      exit "${GC_STATUS_EXIT:-0}"
     fi
     printf '{"ok":true,"suspended":%s}\n' "${GC_CITY_SUSPENDED:-false}"
     ;;
@@ -659,15 +659,18 @@ wait_case "a suspended session does not fail the start" passes GC_CONFIG="$gasto
 
 echo ""
 echo "=== gascity start does not wait for the sessions that the user suspended ==="
-# What Gas City 1.5.0 keeps of `gc session suspend` once the process has ended, from its source.
-by_user='{"sleep_intent":"user-hold","held_until":"2126-01-01T00:00:00Z"}'
-wait_case "a suspended session that is now asleep does not hold the start" passes GC_CONFIG="$gastown_config" \
-  GC_SESSIONS="$two_up" GC_RECORD="$by_user"
-_assert_line "says that the agents are active" "$out" "Gas City agent sessions are active"
-_assert_not_contains "does not name it as missing" "$out" "WARN:"
-wait_case "a city whose only agent is a suspended session, now asleep, starts" passes \
-  GC_SESSIONS="$(sessions gastown.mayor=asleep)" GC_RECORD="$by_user"
-_assert_line "says that it is suspended" "$out" "No permanent agent to wait for: all are suspended"
+# What Gas City 1.5.0 keeps of `gc session suspend` once the process has ended, from its source:
+# the reason after an orderly end, else the intent.
+for field in sleep_reason sleep_intent; do
+  by_user="{\"$field\":\"user-hold\",\"held_until\":\"2126-01-01T00:00:00Z\"}"
+  wait_case "a suspended session that is now asleep does not hold the start ($field)" passes GC_CONFIG="$gastown_config" \
+    GC_SESSIONS="$two_up" GC_RECORD="$by_user"
+  _assert_line "says that the agents are active ($field)" "$out" "Gas City agent sessions are active"
+  _assert_not_contains "does not name it as missing ($field)" "$out" "WARN:"
+  wait_case "a city whose only agent is a suspended session, now asleep, starts ($field)" passes \
+    GC_SESSIONS="$(sessions gastown.mayor=asleep)" GC_RECORD="$by_user"
+  _assert_line "says that it is suspended ($field)" "$out" "No permanent agent to wait for: all are suspended"
+done
 wait_case "a suspension that has ended is not one" fails GC_SESSIONS="$(sessions gastown.mayor=asleep)" \
   GC_RECORD='{"sleep_intent":"user-hold","held_until":"2026-01-01T00:00:00Z"}'
 _assert_line "waits for that agent too" "$out" "These permanent agents are not active: gastown.mayor (asleep)"
@@ -709,6 +712,14 @@ _assert_line "says that the start waits for it" "$out" \
 _assert_line "names the held agent after a failure too" "$out" \
   "These permanent agents are not active: gastown.mayor (rate_limit, until $later)"
 
+heartbeat="{\"held_until\":\"$later\"}" # what `gc runtime heartbeat` keeps
+wait_case "an agent asleep under its own hold does not fail the start while another one is active" passes \
+  GC_CONFIG="$gastown_config" GC_SESSIONS="$two_up" GC_RECORD="$heartbeat"
+_assert_line "names it with the end of its hold" "$out" \
+  "WARN: Gas City holds these agents asleep for a time, then starts them again: demo/gastown.witness (until $later)"
+wait_case "a start whose only agent is under its own hold fails" fails GC_SESSIONS="$(sessions gastown.mayor=asleep)" GC_RECORD="$heartbeat"
+_assert_line "names that agent too" "$out" "These permanent agents are not active: gastown.mayor (until $later)"
+
 wait_case "a hold that has ended is not a hold" fails GC_SESSIONS="$(sessions gastown.mayor=asleep)" \
   GC_RECORD='{"sleep_reason":"context-churn","quarantined_until":"2026-01-01T00:00:00Z"}'
 _assert_line "waits for that agent" "$out" "These permanent agents are not active: gastown.mayor (asleep)"
@@ -719,6 +730,14 @@ wait_case "an unreadable session list fails the start" fails GC_SESSIONS='not js
 _assert_line "says when the sessions are unknown" "$out" "Gas City did not report its agent sessions at the last check"
 wait_case "an error is not taken for an empty city" fails GC_SESSIONS='{"ok":false,"error":{"code":"store_open_failed"}}'
 _assert_line "says so after an error too" "$out" "Gas City did not report its agent sessions at the last check"
+wait_case "a list from a command that failed is no answer" fails GC_SESSIONS="$(sessions gastown.mayor=active)" GC_SESSIONS_EXIT=1
+_assert_line "says so after that failure too" "$out" "Gas City did not report its agent sessions at the last check"
+wait_case "a city suspended during the wait starts, even if gc status exits with 1" passes GC_STATUS_EXIT=1 \
+  GC_SESSIONS="$(sessions gastown.mayor=asleep)" GC_STATUS='{"suspended":false}' GC_LATER_STATUS='{"suspended":true}'
+_assert_contains "names the suspension of the city" "$out" "The city is suspended: no agent runs"
+wait_case "a suspended agent is recognized then too" passes GC_STATUS_EXIT=1 GC_SESSIONS="$(sessions gastown.mayor=asleep)" \
+  GC_STATUS='{"suspended":false,"agents":[{"qualified_name":"gastown.mayor","suspended":true}]}'
+_assert_line "says that it is suspended as well" "$out" "No permanent agent to wait for: all are suspended"
 wait_case "a session list that fails later does not fail a city that was ready" passes \
   GC_CONFIG="$gastown_config" GC_SESSIONS="$(sessions gastown.mayor=active gastown.deacon=asleep)" GC_LATER_SESSIONS='not json'
 _assert_line "says that the last list is missing" "$out" "WARN: Gas City did not report its agent sessions at the last check"
@@ -740,7 +759,7 @@ echo ""
 echo "=== gascity start fails only where some agent must still start ==="
 sed -n "/<<'PY'\$/,/^PY\$/p" "$SCRIPT_DIR/../../../../orchestrators/gascity/wait_for_agents.sh" | sed '1d;$d' > "$tmp/wait_for_agents.py"
 if python3 - "$tmp/wait_for_agents.py" <<'PY'
-import itertools, pathlib, sys
+import itertools, pathlib, subprocess, sys
 sys.path.insert(0, str(pathlib.Path(sys.argv[1]).parent))
 import wait_for_agents
 from wait_for_agents import BY_USER, Wait
@@ -800,6 +819,7 @@ for first, second in itertools.product(itertools.product(few, repeat=3), repeat=
     held = [name for name, state in zip(NAMES[:2], second) if state == "held"]
     assert wait.held == [f"{name} (until later)" for name in held], (first, second, wait.held)
     checked += 1
+real_gc = wait_for_agents.gc
 # A configuration of an unexpected shape is an unknown one.
 for text in ('[[named_session]]\nmode = "always"', '[[named_session]]\ntemplate = 1\nmode = "always"',
              '[[agent]]\nmin_active_sessions = 1', '[[agent]]\nname = "worker"\nmin_active_sessions = "two"',
@@ -822,8 +842,13 @@ for due, blocked in ((False, 2), (False, 2), (True, 1), (True, 1)):
 assert not answers, answers
 # The city gets as long to say that it is suspended as in start.sh.
 limits = []
-wait_for_agents.gc = lambda *args, seconds=10: limits.append(seconds)
+wait_for_agents.gc = lambda *args, seconds=10, any_exit=False: limits.append(seconds)
 assert not wait_for_agents.city_is_suspended() and limits == [60], limits
+# As in start.sh, a status that was printed counts even if gc does not end in time.
+def never_ends(*args, **options):
+    raise subprocess.TimeoutExpired("gc", 1, output=b'{"suspended":true,"sessions":[]}')
+wait_for_agents.gc, wait_for_agents.subprocess.run = real_gc, never_ends
+assert wait_for_agents.city_is_suspended() and wait_for_agents.agent_sessions() is None
 assert checked > 19000, checked
 PY
 then
