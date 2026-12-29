@@ -15,6 +15,8 @@ export PATH="$HOME/.local/bin:$PATH"
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 # shellcheck source=lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=wait_for_agents.sh
+source "$(dirname "${BASH_SOURCE[0]}")/wait_for_agents.sh"
 
 log() { printf '\n\033[1;34m[gascity-start]\033[0m %s\n' "$*"; }
 
@@ -315,73 +317,22 @@ report_suspended_city() {
     echo "In 'taxiway shell ${TAXIWAY_LAB:-<lab>}', run: cd $GASCITY_CITY_DIR && gc resume"
 }
 
-# name_waited_sessions <report> says, from the last report of the sessions, which ones
-# the wait was for.
-name_waited_sessions() {
-    GASCITY_SESSIONS="$1" python3 - 2>/dev/null <<'PY' || echo "Gas City did not report its agent sessions at the last check"
-import json, os
-sessions = json.loads(os.environ["GASCITY_SESSIONS"])["sessions"] or []  # an error has no such key
-named = [(str(s.get("state", "")).lower(), s.get("template") or s.get("session_name") or "?") for s in sessions]
-def names(rows):
-    return ", ".join(f"{name} ({state or 'unknown'})" for state, name in rows) or "none exists"
-created = [row for row in named if row[0] in ("creating", "start-pending")]
-if created:
-    print("Still being created: " + names(created))
-if not any(state == "active" for state, _ in named):
-    print("No agent session is active: " + names(named))
-PY
-}
-
-# list_sessions prints the sessions, and names the agents that Gas City holds asleep for
-# a time: after early ends (context-churn, quarantine) or a usage limit (rate_limit).
-list_sessions() {
-    local list held
-    list="$(cd "$GASCITY_CITY_DIR" && timeout 30 gc session list)" || return 0
-    printf '%s\n' "$list"
-    held="$(awk '$3 == "asleep" && $4 ~ /^(context-churn|quarantine|rate_limit)$/ {
-        printf "%s%s (%s)", sep, $2, $4; sep = ", " }' <<<"$list")"
-    if [[ -n "$held" ]]; then
-        echo "WARN: Gas City holds these agents asleep for a time, then starts them again: $held"
-    fi
-}
-
-# wait_for_sessions waits until the city reports active agent sessions and no
-# session is still pending creation.
-wait_for_sessions() {
-    local deadline=$((SECONDS + READY_TIMEOUT)) report=""
-    while (( SECONDS < deadline )); do
-        if report="$(cd "$GASCITY_CITY_DIR" && timeout 30 gc session list --json 2>/dev/null)" \
-            && GASCITY_SESSIONS="$report" python3 - <<'PY'
-import json, os, sys
-sessions = json.loads(os.environ["GASCITY_SESSIONS"]).get("sessions") or []
-states = [str(s.get("state", "")).lower() for s in sessions]
-pending = {"creating", "start-pending"}
-sys.exit(0 if "active" in states and not pending.intersection(states) else 1)
-PY
-        then
-            echo "Gas City agent sessions are active"
-            list_sessions
-            return 0
-        fi
-        sleep 3
-    done
-    # The first check may have failed or timed out while the city was starting.
-    if city_is_suspended; then
-        report_suspended_city
-        return 0
-    fi
-    echo "ERROR: timed out after ${READY_TIMEOUT}s waiting for Gas City agent sessions" >&2
-    name_waited_sessions "$report" >&2
-    list_sessions >&2
-    tail -n 40 "$HOME/.gc/supervisor.log" >&2 2>/dev/null || true
-    return 1
-}
-
 if city_is_suspended; then
     report_suspended_city
 else
     log "Waiting for Gas City agent sessions"
-    wait_for_sessions
+    wait_status=0
+    (cd "$GASCITY_CITY_DIR" && wait_for_agents "$READY_TIMEOUT") || wait_status=$?
+    case "$wait_status" in
+        0) (cd "$GASCITY_CITY_DIR" && timeout 30 gc session list) || true ;;
+        # The first check may have failed or timed out while the city was starting.
+        3) report_suspended_city ;;
+        *)
+            (cd "$GASCITY_CITY_DIR" && timeout 30 gc session list) >&2 || true
+            tail -n 40 "$HOME/.gc/supervisor.log" >&2 2>/dev/null || true
+            exit 1
+            ;;
+    esac
 fi
 # Only Lima labs forward the dashboard to the host; Docker labs do not publish it.
 if [[ "${TAXIWAY_GUEST_KIND:-}" == vm && -n "${TAXIWAY_DASHBOARD_HOST_PORT:-}" ]]; then

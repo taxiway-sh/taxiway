@@ -76,14 +76,41 @@ login, as with the other Claude Code adapters.
 then starts them again with Gas City's official method for the lab's
 environment type (`TAXIWAY_GUEST_KIND`), so the supervisor carries the current
 lab environment and fragment. Unless the city is
-[suspended](#pause-the-city), it then waits (bounded, 240 seconds by default)
-until the city reports active agent sessions and none is still being created.
-If that takes too long, it names the sessions it waited for and their state.
-Gas City can hold an agent asleep: for about 5 minutes after early ends, or about
-30 minutes after a usage limit. The start names such agents, with the reason. It
-does not wait for them while another agent is active; the `minimal` template has
-one permanent agent only, so the start fails while that one is held. Run
-`taxiway up` again after that time.
+[suspended](#pause-the-city), it then waits for the permanent agents of the city:
+the named sessions with `mode = "always"` in its configuration, and the agents
+with `min_active_sessions`. It does not wait for suspended agents, including those
+suspended with `gc session suspend`, or for temporary ones such as Gas Town's
+dogs; it names the temporary ones still being created.
+
+| Permanent agent | What the start does |
+|---|---|
+| Being created | Waits, for up to 240 seconds by default, then fails and names it, with the exception below |
+| Asleep, or without a session | Waits for 60 seconds, then names it and succeeds if another permanent agent is active; otherwise waits for up to 240 seconds |
+| Active earlier in the wait, then ended or starting again | Does not wait for it if another permanent agent is active; otherwise waits for up to 240 seconds |
+| Held asleep by Gas City | Names it, with the time when the hold ends, and succeeds if another agent is active |
+
+Gas City holds an agent for about 5 minutes after early ends, or about 30 minutes
+after a usage limit. An agent can also ask for a hold with `gc runtime heartbeat`:
+if it is asleep, Gas City starts it again only after that time, unless it has
+assigned work.
+
+Gas City can also pause a temporary agent for about 5 minutes when its start is
+interrupted about five times in a row, for example by repeated `taxiway start`.
+It then starts the agent by itself: wait until the agent has been active for a
+minute before you run `taxiway start` again.
+
+When no agent of the city is active, the start fails after 240 seconds, unless
+the city has no permanent agent to wait for: run `taxiway up` again after the
+hold. There is one exception: when an agent was active and none was being created
+at one of the looks of the start, the start succeeds in the end. It names the
+agents that are missing, or says that Gas City no longer lists its sessions. The
+start then ends after 60 seconds if a permanent agent is active, or after 240
+seconds if none is and one can still start. After the first 60 seconds, a line
+names the agents that the start still waits for.
+
+A city with no permanent agent to wait for starts at once. The start then says
+why: the city's configuration has none, or all are suspended.
+
 It then opens the `gascity` tmux session used by `taxiway shell` and
 `taxiway record`.
 
