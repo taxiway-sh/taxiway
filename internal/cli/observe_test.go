@@ -308,6 +308,20 @@ func TestObserveEnsureLiteLLMConfig_GeneratesFromModelCatalog(t *testing.T) {
 	assert.Contains(t, config, "database_url: os.environ/DATABASE_URL")
 }
 
+func TestLiteLLMConfigLoadsACallbackOnce(t *testing.T) {
+	state := &RootState{RepoDir: filepath.Join("..", "..")}
+
+	generated, err := generateLiteLLMConfig(state, true, []string{"chatgpt_pricing", "codex_session_mapper", "chatgpt_pricing"}, nil)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"chatgpt_pricing.proxy_handler_instance",
+		"codex_session_mapper.proxy_handler_instance",
+		"langfuse_otel",
+		"anthropic_protocol.proxy_handler_instance",
+	}, generated.LiteLLMSettings.Callbacks)
+}
+
 func TestObserveEnsureLiteLLMConfig_FiltersCodexModelsWhenAuthMissing(t *testing.T) {
 	repoDir := t.TempDir()
 	assetDir := filepath.Join(repoDir, "infra", "gateway")
