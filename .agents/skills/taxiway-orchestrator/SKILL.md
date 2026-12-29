@@ -54,6 +54,8 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
 - `orchestrators/<name>/manifest.yaml`: name, description, `docs_url`,
   supported agents and settings (examples, phases, and either a fixed `default`
   or a `default_note` that says what an omitted setting does).
+  `stop_before_down: true` makes `taxiway down` run `stop.sh` first: set it only
+  when the orchestrator treats agents cut off with their lab as failed.
 - `orchestrators/<name>/install.sh`, `verify.sh`, `workspace.sh`, `start.sh`,
   `doctor.sh`, and `stop.sh` when the adapter starts services; shared helpers
   in `orchestrators/<name>/lib.sh`.

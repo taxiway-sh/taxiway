@@ -192,6 +192,10 @@ func planDown(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 		return err
 	}
 	if exists {
+		running, err := d.Running(context.Background(), idName(ref.Lab))
+		if _, ok := stopScriptBeforeDown(state, ref); ok && err == nil && running {
+			plan.Step("down", fmt.Sprintf("Stopping the agents, for up to %s", stopBeforeDownTimeout))
+		}
 		plan.Step("down", "Stopping lab runtime")
 	}
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
