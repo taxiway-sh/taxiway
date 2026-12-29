@@ -17,7 +17,7 @@ const (
 	PhaseBootstrap Phase = "bootstrap"
 	PhaseInstall   Phase = "install"
 	// PhaseVerify runs orchestrators/<orch>/verify.sh after install to confirm
-	// the binary works before start. Optional: absent verify.sh = silent skip.
+	// the binary works before start. Without verify.sh, only the agents are verified.
 	PhaseVerify Phase = "verify"
 	// PhaseGateway reconciles generated runtime gateway access before workspace/auth/start.
 	// Skippable via --skip-gateway.
