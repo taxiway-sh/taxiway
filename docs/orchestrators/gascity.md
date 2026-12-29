@@ -42,6 +42,42 @@ whole repositories, so `--repo-path` is ignored with a warning. Without
 `gc init` fetches the selected template's pack from GitHub, pinned by commit, so
 the lab needs network access to GitHub when the city is created.
 
+### The Commit in Your Repository
+
+Gas City keeps the task store of a rig in the repository itself, under `.beads/`.
+`gc rig add` therefore changes the lab's clone, `/lab/work/<repo>`:
+
+- one local commit on the checked-out branch, `bd init: initialize beads issue
+  tracking`, with files under `.beads/` and lines in `.gitignore`;
+- then uncommitted changes to `.gitignore` and to files under `.beads/`.
+
+`git status` thus shows a branch that is ahead of `origin`, with changes that you did
+not make. This is expected, and nothing is pushed: `origin` is the
+[lab's own copy](../reference/concepts.md#workspace-repositories) of your repository.
+
+In the `gastown` template, the agents that write and merge code (polecats and refinery)
+start from the branch on `origin`, not from this checkout, so the commit is not in
+their work. What they deliver goes to `origin`, and this checkout does not follow: run
+`git fetch`, then look at `origin/<branch>`.
+
+Do not push from this checkout: the commit would go to `origin`, and from there into
+the agents' work. To add a change of your own, use another worktree that starts from
+`origin`:
+
+```bash
+cd /lab/work/<repo>
+git fetch origin
+git worktree add --no-track -b my-change /lab/work/my-change origin/<branch>
+cd /lab/work/my-change
+# edit and commit, then:
+git push origin my-change
+```
+
+If you already committed in the rig checkout, run `git cherry-pick <commit>` in the new
+worktree, with your own commits only. Do not remove Gas City's commit from the rig
+checkout with `git reset --hard`: that also deletes files under `.beads/` that Gas City
+uses.
+
 ## Gateway Routing
 
 Taxiway edits only two keys of Gas City's own `city.toml`: one
