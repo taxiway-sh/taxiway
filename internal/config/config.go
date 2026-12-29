@@ -255,35 +255,6 @@ func InstallScript(repoDir, orch string) (string, error) {
 	return p, nil
 }
 
-// VerifyScript returns the path to orchestrators/<orch>/verify.sh and verifies it exists.
-func VerifyScript(repoDir, orch string) (string, error) {
-	p := filepath.Join(repoDir, "orchestrators", orch, "verify.sh")
-	if _, err := os.Stat(p); err != nil {
-		return "", fmt.Errorf("no verify.sh for orchestrator %q — expected orchestrators/%s/verify.sh", orch, orch)
-	}
-	return p, nil
-}
-
-// StartScript returns the path to orchestrators/<orch>/start.sh and verifies it exists.
-func StartScript(repoDir, orch string) (string, error) {
-	p := filepath.Join(repoDir, "orchestrators", orch, "start.sh")
-	if _, err := os.Stat(p); err != nil {
-		return "", fmt.Errorf("no start.sh for orchestrator %q — expected orchestrators/%s/start.sh", orch, orch)
-	}
-	return p, nil
-}
-
-// StopScript returns the path to the optional orchestrators/<orch>/stop.sh,
-// which stops the orchestrator's services before a reset, and before `taxiway down`
-// when the manifest sets stop_before_down, and whether it exists.
-func StopScript(repoDir, orch string) (string, bool) {
-	p := filepath.Join(repoDir, "orchestrators", orch, "stop.sh")
-	if _, err := os.Stat(p); err != nil {
-		return "", false
-	}
-	return p, true
-}
-
 // BootstrapScript returns the path to infra/commands/bootstrap.sh.
 func BootstrapScript(repoDir string) string {
 	return filepath.Join(repoDir, "infra", "commands", "bootstrap.sh")

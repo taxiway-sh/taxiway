@@ -661,6 +661,16 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 			fmt.Fprintf(opts.out, "  ✓  %-20s (cached)\n", phase)
 			continue
 		}
+		if phase == phases.PhaseStart {
+			script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "start.sh")
+			if err != nil {
+				return fmt.Errorf("phase %s: %w", phase, err)
+			}
+			if script == "" {
+				printNoPhaseScript(opts.out, phase, ref.Orch, "start.sh")
+				continue
+			}
+		}
 		if opts.dryRun {
 			fmt.Fprintf(opts.out, "  ⏵  %-20s …\n", phase)
 			if err := planPhase(ctx, state, ref, phase, opts.out, opts.out, phasePlanOptions{
@@ -681,7 +691,7 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		if phase == phases.PhaseAuth {
 			err = runAuth(ctx, state, ref, false)
 		} else {
-			err = runPhaseWithProfile(ctx, state, ref, phase, opts.profileClear)
+			err = runPhaseWithProfile(ctx, state, ref, phase, opts.profileClear, opts.out)
 		}
 		if err != nil {
 			return fmt.Errorf("phase %s failed: %w", phase, err)
@@ -1008,6 +1018,20 @@ func orchestratorOptionalScript(repoDir, orch, script string) (string, error) {
 	return p, nil
 }
 
+// optionalPhaseScript is orchestratorOptionalScript for a phase that skips a missing
+// script. An orchestrator that does not exist has no script either: that is an error.
+func optionalPhaseScript(repoDir, orch, script string) (string, error) {
+	p, err := orchestratorOptionalScript(repoDir, orch, script)
+	if err == nil && p == "" {
+		_, err = config.InstallScript(repoDir, orch)
+	}
+	return p, err
+}
+
+func printNoPhaseScript(w io.Writer, phase phases.Phase, orch, script string) {
+	fmt.Fprintf(w, "  ⏭  %-20s (no %s for orchestrator %q)\n", phase, script, orch)
+}
+
 func manifestAgents(manifest *config.OrchManifest) []string {
 	if manifest == nil || len(manifest.Agents) == 0 {
 		return nil
@@ -1031,21 +1055,45 @@ func runAgentScripts(ctx context.Context, state *RootState, ref config.LabRef, s
 		return err
 	}
 	for _, agent := range manifestAgents(manifest) {
-		script, err := agentScript(state.RepoDir, agent, scriptName)
-		if err != nil {
+		if err := runAgentScript(ctx, state, ref, agent, scriptName, baseEnv); err != nil {
 			return err
-		}
-		if script == "" {
-			return fmt.Errorf("agent %q has no agents/%s/%s", agent, agent, scriptName)
-		}
-		if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
-			return fmt.Errorf("agent %q %s: %w", agent, scriptName, err)
 		}
 	}
 	return nil
 }
 
-func runDoctor(ctx context.Context, state *RootState, ref config.LabRef, fix bool) error {
+func runAgentScript(ctx context.Context, state *RootState, ref config.LabRef, agent, scriptName string, baseEnv map[string]string) error {
+	script, err := agentScript(state.RepoDir, agent, scriptName)
+	if err != nil {
+		return err
+	}
+	if script == "" {
+		return fmt.Errorf("agent %q has no agents/%s/%s", agent, agent, scriptName)
+	}
+	if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
+		return fmt.Errorf("agent %q %s: %w", agent, scriptName, err)
+	}
+	return nil
+}
+
+// verifyLab runs the verify script of the orchestrator, when it has one, then those of
+// its agents.
+func verifyLab(ctx context.Context, state *RootState, ref config.LabRef, baseEnv map[string]string, out io.Writer) error {
+	script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "verify.sh")
+	if err != nil {
+		return err
+	}
+	if script == "" {
+		printNoPhaseScript(out, phases.PhaseVerify, ref.Orch, "verify.sh")
+	} else if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
+		return err
+	}
+	return runAgentScripts(ctx, state, ref, "verify.sh", baseEnv)
+}
+
+// runDoctor runs every diagnostic, also after one that fails, and returns all their
+// errors. The doctor.sh of an orchestrator or of an agent is optional.
+func runDoctor(ctx context.Context, state *RootState, ref config.LabRef, fix bool, out io.Writer) error {
 	state.checksLab = true
 	baseEnv, err := buildBaseEnv(state.RepoDir, ref)
 	if err != nil {
@@ -1054,29 +1102,75 @@ func runDoctor(ctx context.Context, state *RootState, ref config.LabRef, fix boo
 	if fix {
 		baseEnv["TAXIWAY_DOCTOR_FIX"] = "true"
 	}
-	if err := execScriptWithRef(ctx, state, ref, config.DoctorScript(state.RepoDir), baseEnv); err != nil {
-		return err
-	}
-
-	script, err := orchestratorOptionalScript(state.RepoDir, ref.Orch, "doctor.sh")
+	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
 	if err != nil {
 		return err
 	}
-	if script != "" {
-		if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
-			return err
-		}
+
+	diagnostics := []func() error{
+		func() error {
+			if err := execScriptWithRef(ctx, state, ref, config.DoctorScript(state.RepoDir), baseEnv); err != nil {
+				return fmt.Errorf("lab doctor.sh: %w", err)
+			}
+			return nil
+		},
+		func() error {
+			script, err := orchestratorOptionalScript(state.RepoDir, ref.Orch, "doctor.sh")
+			if err != nil {
+				return err
+			}
+			if script == "" {
+				fmt.Fprintf(out, "  ⏭  orchestrator %q has no doctor.sh\n", ref.Orch)
+				return nil
+			}
+			if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
+				return fmt.Errorf("orchestrator %q doctor.sh: %w", ref.Orch, err)
+			}
+			return nil
+		},
+	}
+	for _, agent := range manifestAgents(manifest) {
+		diagnostics = append(diagnostics,
+			func() error { return runAgentScript(ctx, state, ref, agent, "verify.sh", baseEnv) },
+			func() error {
+				script, err := agentScript(state.RepoDir, agent, "doctor.sh")
+				if err != nil {
+					return err
+				}
+				if script == "" {
+					fmt.Fprintf(out, "  ⏭  agent %q has no doctor.sh\n", agent)
+					return nil
+				}
+				return runAgentScript(ctx, state, ref, agent, "doctor.sh", baseEnv)
+			},
+		)
 	}
 
-	return runAgentScripts(ctx, state, ref, "doctor.sh", baseEnv)
+	var failures []error
+	for _, diagnose := range diagnostics {
+		if err := diagnose(); err != nil {
+			failures = append(failures, err)
+			if !labRunsScripts(ctx, state, ref) {
+				break // The others would only repeat this error.
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func labRunsScripts(ctx context.Context, state *RootState, ref config.LabRef) bool {
+	if scripts, err := state.labScriptsOnce(ctx, ref); err == nil && scripts.missing() {
+		return false
+	}
+	return labRuns(ctx, state, ref)
 }
 
 // runPhase dispatches to the appropriate driver/exec call for each phase.
 func runPhase(ctx context.Context, state *RootState, ref config.LabRef, phase phases.Phase) error {
-	return runPhaseWithProfile(ctx, state, ref, phase, false)
+	return runPhaseWithProfile(ctx, state, ref, phase, false, os.Stdout)
 }
 
-func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRef, phase phases.Phase, clearProfile bool) error {
+func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRef, phase phases.Phase, clearProfile bool, out io.Writer) error {
 	repoDir := state.RepoDir
 	orch := ref.Orch
 
@@ -1094,13 +1188,7 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		return execScriptWithRef(ctx, state, ref, config.BootstrapScript(repoDir), baseEnv)
 
 	case phases.PhaseVerify:
-		script, err := config.VerifyScript(repoDir, orch)
-		if err == nil {
-			if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
-				return err
-			}
-		}
-		return runAgentScripts(ctx, state, ref, "verify.sh", baseEnv)
+		return verifyLab(ctx, state, ref, baseEnv, out)
 
 	case phases.PhaseInstall:
 		script, err := config.InstallScript(repoDir, orch)
@@ -1152,9 +1240,9 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		return nil
 
 	case phases.PhaseStart:
-		script, err := config.StartScript(repoDir, orch)
-		if err != nil {
-			return nil // no start.sh = skip silently
+		script, err := optionalPhaseScript(repoDir, orch, "start.sh")
+		if err != nil || script == "" {
+			return err
 		}
 		if err := retiredModelError(state, ref); err != nil {
 			return err
@@ -1185,7 +1273,8 @@ func stopScriptBeforeDown(state *RootState, ref config.LabRef) (string, bool) {
 	if err != nil || manifest == nil || !manifest.StopBeforeDown {
 		return "", false
 	}
-	return config.StopScript(state.RepoDir, ref.Orch)
+	script, err := orchestratorOptionalScript(state.RepoDir, ref.Orch, "stop.sh")
+	return script, err == nil && script != ""
 }
 
 // stopOrchestratorBeforeDown gives the orchestrator a limited time to stop its agents.
