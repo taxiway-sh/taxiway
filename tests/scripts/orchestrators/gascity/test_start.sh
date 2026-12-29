@@ -101,6 +101,17 @@ case "$1 ${2:-}" in
     touch "$GC_RUNNING"
     ;;
   "session list")
+    if [[ "${3:-}" != --json ]]; then
+      printf 'ID    TEMPLATE         STATE   REASON\n'
+      printf 'gc-1  gastown.mayor    asleep  %s\n' "${GC_MAYOR_REASON:-runtime-missing}"
+      printf 'gc-2  gastown.witness  asleep  %s\n' "${GC_MAYOR_REASON:-runtime-missing}"
+      printf 'gc-3  gastown.deacon   active  session,config\n'
+      exit 0
+    fi
+    if [[ -n "${GC_SESSIONS:-}" ]]; then
+      printf '%s\n' "$GC_SESSIONS"
+      exit 0
+    fi
     printf '{"ok":true,"sessions":[{"state":"%s","session_name":"gastown__mayor"}]}\n' "${GC_SESSION_STATE:-active}"
     ;;
   "status --json")
@@ -181,6 +192,8 @@ _assert_line "opts the gateway variables into the supervisor environment" "$gc_c
   "GC_SUPERVISOR_ENV=TAXIWAY_LITELLM_API_KEY TAXIWAY_LITELLM_BASE_URL"
 _assert_contains "api-key mode exports the native gateway credential" "$gc_calls" "ANTHROPIC_AUTH_TOKEN=set"
 _assert_contains "waits for agent sessions" "$out" "Gas City agent sessions are active"
+_assert_contains "lists the sessions" "$out" "gastown.deacon   active"
+_assert_not_contains "reports no agent as held when none is" "$out" "holds them asleep"
 _assert_contains "opens the workspace shell session" "$(cat "$tmp/tmux.log")" "tmux new-session -d -s gascity -c $rig"
 _assert_order "closes the previous shell session before starting the city" "$gc_calls" "tmux kill-session" "gc start $city"
 if python3 - "$city" "$home" "$rig" <<'PY'
@@ -390,6 +403,37 @@ else
   _fail "returns non-zero after the bounded readiness timeout"
 fi
 _assert_contains "reports the readiness timeout" "$out" "timed out after 4s waiting for Gas City agent sessions"
+_assert_line "names the session it waited for" "$out" "Still being created: gastown__mayor (creating)"
+
+set +e
+out="$(run_start env GC_RIG_PATH="$rig" GC_SESSIONS='{"sessions":[{"state":"active","template":"gastown.mayor"},{"state":"start-pending","template":"gastown.deacon"},{"state":"asleep","template":"gastown.boot"}]}')"
+set -e
+_assert_line "names only the session that is not created yet" "$out" "Still being created: gastown.deacon (start-pending)"
+_assert_not_contains "says nothing of missing active sessions when one is" "$out" "No agent session is active"
+
+set +e
+out="$(run_start env GC_RIG_PATH="$rig" GC_SESSIONS='{"sessions":[{"state":"asleep","template":"gastown.mayor"}]}')"
+set -e
+_assert_line "names the sessions when none is active" "$out" "No agent session is active: gastown.mayor (asleep)"
+
+set +e
+out="$(run_start env GC_RIG_PATH="$rig" GC_SESSIONS='not json')"
+set -e
+_assert_line "says when the sessions are unknown" "$out" "Gas City did not report its agent sessions at the last check"
+
+echo ""
+echo "=== gascity start names the agents that Gas City holds asleep ==="
+set +e
+out="$(run_start env GC_RIG_PATH="$rig" GC_MAYOR_REASON=context-churn)"
+status=$?
+set -e
+if [[ "$status" == 0 ]]; then
+  _pass "held agents do not fail the start"
+else
+  _fail "held agents do not fail the start" "status $status" "$out"
+fi
+_assert_line "names the held agents" "$out" \
+  "WARN: these agents ended early several times, and Gas City holds them asleep for up to 5 minutes: gastown.mayor, gastown.witness"
 
 echo ""
 echo "=== gascity start rejects values Gas City would expand ==="

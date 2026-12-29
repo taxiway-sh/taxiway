@@ -315,6 +315,35 @@ report_suspended_city() {
     echo "In 'taxiway shell ${TAXIWAY_LAB:-<lab>}', run: cd $GASCITY_CITY_DIR && gc resume"
 }
 
+# name_waited_sessions <report> says, from the last report of the sessions, which ones
+# the wait was for.
+name_waited_sessions() {
+    GASCITY_SESSIONS="$1" python3 - 2>/dev/null <<'PY' || echo "Gas City did not report its agent sessions at the last check"
+import json, os
+sessions = json.loads(os.environ["GASCITY_SESSIONS"]).get("sessions") or []
+named = [(str(s.get("state", "")).lower(), s.get("template") or s.get("session_name") or "?") for s in sessions]
+def names(rows):
+    return ", ".join(f"{name} ({state or 'unknown'})" for state, name in rows) or "none exists"
+created = [row for row in named if row[0] in ("creating", "start-pending")]
+if created:
+    print("Still being created: " + names(created))
+if not any(state == "active" for state, _ in named):
+    print("No agent session is active: " + names(named))
+PY
+}
+
+# list_sessions prints the sessions, and names the agents that Gas City holds asleep:
+# the start succeeds without them.
+list_sessions() {
+    local list held
+    list="$(cd "$GASCITY_CITY_DIR" && timeout 30 gc session list)" || return 0
+    printf '%s\n' "$list"
+    held="$(awk '$3 == "asleep" && $4 == "context-churn" { printf "%s%s", sep, $2; sep = ", " }' <<<"$list")"
+    if [[ -n "$held" ]]; then
+        echo "WARN: these agents ended early several times, and Gas City holds them asleep for up to 5 minutes: $held"
+    fi
+}
+
 # wait_for_sessions waits until the city reports active agent sessions and no
 # session is still pending creation.
 wait_for_sessions() {
@@ -330,7 +359,7 @@ sys.exit(0 if "active" in states and not pending.intersection(states) else 1)
 PY
         then
             echo "Gas City agent sessions are active"
-            (cd "$GASCITY_CITY_DIR" && timeout 30 gc session list) || true
+            list_sessions
             return 0
         fi
         sleep 3
@@ -341,6 +370,7 @@ PY
         return 0
     fi
     echo "ERROR: timed out after ${READY_TIMEOUT}s waiting for Gas City agent sessions" >&2
+    name_waited_sessions "$report" >&2
     (cd "$GASCITY_CITY_DIR" && timeout 30 gc session list) >&2 || true
     tail -n 40 "$HOME/.gc/supervisor.log" >&2 2>/dev/null || true
     return 1

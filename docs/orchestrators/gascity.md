@@ -78,6 +78,8 @@ environment type (`TAXIWAY_GUEST_KIND`), so the supervisor carries the current
 lab environment and fragment. Unless the city is
 [suspended](#pause-the-city), it then waits (bounded, 240 seconds by default)
 until the city reports active agent sessions and none is still being created.
+If that takes too long, it names the sessions it waited for and their state. An
+agent that Gas City holds asleep does not delay the start, which names it.
 It then opens the `gascity` tmux session used by `taxiway shell` and
 `taxiway record`.
 
