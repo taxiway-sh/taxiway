@@ -181,7 +181,6 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 	cleanupE2EOrchestratorLab(t, state, id, lab, orch)
 	configureE2ELiteLLMModelCatalog(t, state, fakeUpstream.baseURL)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	runE2EInvalidModelSelections(t, root, tb, state, id, lab, orch)
 
 	runE2EStep(t, "taxiway:init", func(t *testing.T) {
 		ensureE2ERuntimeInitialized(t, root, tb)
@@ -344,7 +343,6 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	cleanupE2EOrchestratorLab(t, state, id, lab, orch)
 	configureE2ELiteLLMModelCatalog(t, state, fakeUpstream.baseURL)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	runE2EInvalidModelSelections(t, root, tb, state, id, lab, orch)
 	if orch == "codex" {
 		runE2EStep(t, "taxiway:up[--type=codex,missing-login,rejected]", func(t *testing.T) {
 			t.Setenv("TAXIWAY_AUTH_DIR", t.TempDir())
@@ -1052,7 +1050,6 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 	cleanupE2EOrchestratorLab(t, state, id, lab, orch)
 	configureE2ELiteLLMModelCatalog(t, state, fakeUpstream.baseURL)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	runE2EInvalidModelSelections(t, root, tb, state, id, lab, orch)
 
 	runE2EStep(t, "taxiway:init", func(t *testing.T) {
 		ensureE2ERuntimeInitialized(t, root, tb)
@@ -1060,6 +1057,9 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 			assertE2EObservabilityRunning(t, state)
 		})
 	})
+
+	// Once per orchestrator is enough: `up` refuses the model before it uses the lab.
+	runE2EInvalidModelSelections(t, root, tb, state, id, lab, orch)
 
 	runE2EStep(t, fmt.Sprintf("taxiway:up[--type=%s,--repo=<fixture>,--skip-auth-check]", orch), func(t *testing.T) {
 		args := []string{"up", lab, "--type", orch, "--repo", e2eFixtureRepoURL, "--skip-auth-check", "--set", "auth_mode=api-key", "--set", "model=" + expectations.model, "--set", e2eHarnessPin(orch)}
