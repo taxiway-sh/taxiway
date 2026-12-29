@@ -326,9 +326,7 @@ func TestLabUp_StartEnvVars(t *testing.T) {
 		}
 	}
 	require.NotNil(t, startEnv, "start.sh should have been executed")
-	require.Equal(t, "gastown", startEnv["TAXIWAY_ORCH"])
 	require.Equal(t, "mon-lab", startEnv["TAXIWAY_LAB"])
-	require.Equal(t, "taxiway-mon-lab", startEnv["TAXIWAY_ID"])
 	require.NotEmpty(t, startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
 	require.NotEqual(t, "8080", startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
 	require.NotContains(t, startEnv, "TAXIWAY_HQ_DIR",
@@ -532,8 +530,8 @@ func TestLabUp_InitializesLabStateBeforeDriverCreate(t *testing.T) {
 
 // ── B-R2: env vars in bootstrap/install/verify ───────────────────────────────
 
-// TestUp_BootstrapReceivesTaxiwayEnvVars: bootstrap.sh reçoit TAXIWAY_ORCH, TAXIWAY_LAB,
-// and TAXIWAY_ID. TAXIWAY_HQ_DIR is intentionally absent unless explicitly overridden.
+// TestUp_BootstrapReceivesTaxiwayEnvVars: bootstrap.sh receives TAXIWAY_LAB.
+// TAXIWAY_HQ_DIR is intentionally absent unless explicitly overridden.
 func TestUp_BootstrapReceivesTaxiwayEnvVars(t *testing.T) {
 	root, state, mock, stdout, stderr := buildUpTestRoot(t)
 
@@ -549,14 +547,12 @@ func TestUp_BootstrapReceivesTaxiwayEnvVars(t *testing.T) {
 		}
 	}
 	require.NotNil(t, bootstrapEnv, "bootstrap.sh should have been executed")
-	require.Equal(t, "gastown", bootstrapEnv["TAXIWAY_ORCH"])
 	require.Equal(t, "mon-lab", bootstrapEnv["TAXIWAY_LAB"])
-	require.Equal(t, "taxiway-mon-lab", bootstrapEnv["TAXIWAY_ID"])
 	require.NotContains(t, bootstrapEnv, "TAXIWAY_HQ_DIR")
 	_ = state
 }
 
-// TestUp_InstallReceivesTaxiwayEnvVars: install.sh reçoit TAXIWAY_ORCH, TAXIWAY_LAB, etc.
+// TestUp_InstallReceivesTaxiwayEnvVars: install.sh receives TAXIWAY_LAB.
 func TestUp_InstallReceivesTaxiwayEnvVars(t *testing.T) {
 	root, state, mock, stdout, stderr := buildUpTestRoot(t)
 
@@ -571,14 +567,12 @@ func TestUp_InstallReceivesTaxiwayEnvVars(t *testing.T) {
 		}
 	}
 	require.NotNil(t, installEnv, "install.sh should have been executed")
-	require.Equal(t, "gastown", installEnv["TAXIWAY_ORCH"])
 	require.Equal(t, "mon-lab", installEnv["TAXIWAY_LAB"])
-	require.Equal(t, "taxiway-mon-lab", installEnv["TAXIWAY_ID"])
 	require.NotContains(t, installEnv, "TAXIWAY_HQ_DIR")
 	_ = state
 }
 
-// TestUp_VerifyReceivesTaxiwayEnvVars: verify.sh reçoit TAXIWAY_ORCH, TAXIWAY_LAB, etc.
+// TestUp_VerifyReceivesTaxiwayEnvVars: verify.sh receives TAXIWAY_LAB.
 func TestUp_VerifyReceivesTaxiwayEnvVars(t *testing.T) {
 	root, state, mock, stdout, stderr := buildUpTestRoot(t)
 
@@ -593,9 +587,7 @@ func TestUp_VerifyReceivesTaxiwayEnvVars(t *testing.T) {
 		}
 	}
 	require.NotNil(t, verifyEnv, "verify.sh should have been executed")
-	require.Equal(t, "gastown", verifyEnv["TAXIWAY_ORCH"])
 	require.Equal(t, "mon-lab", verifyEnv["TAXIWAY_LAB"])
-	require.Equal(t, "taxiway-mon-lab", verifyEnv["TAXIWAY_ID"])
 	require.NotContains(t, verifyEnv, "TAXIWAY_HQ_DIR")
 	_ = state
 }

@@ -843,11 +843,7 @@ var userLookup = func() (string, error) {
 // Returns an error if the host username cannot be resolved (gastown only).
 func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) {
 	orch := ref.Orch
-	env := map[string]string{
-		"TAXIWAY_ORCH": orch,
-		"TAXIWAY_LAB":  ref.Lab,
-		"TAXIWAY_ID":   idName(ref.Lab),
-	}
+	env := map[string]string{"TAXIWAY_LAB": ref.Lab}
 	if hqDir := os.Getenv("TAXIWAY_HQ_DIR"); hqDir != "" {
 		env["TAXIWAY_HQ_DIR"] = hqDir
 	}
@@ -978,15 +974,6 @@ func agentScript(repoDir, agent, script string) (string, error) {
 	return p, nil
 }
 
-func agentEnv(base map[string]string, agent string) map[string]string {
-	env := make(map[string]string, len(base)+1)
-	for k, v := range base {
-		env[k] = v
-	}
-	env["TAXIWAY_AGENT"] = agent
-	return env
-}
-
 func runAgentScripts(ctx context.Context, state *RootState, ref config.LabRef, scriptName string, baseEnv map[string]string) error {
 	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
 	if err != nil {
@@ -1000,7 +987,7 @@ func runAgentScripts(ctx context.Context, state *RootState, ref config.LabRef, s
 		if script == "" {
 			return fmt.Errorf("agent %q has no agents/%s/%s", agent, agent, scriptName)
 		}
-		if err := execScriptWithRef(ctx, state, ref, script, agentEnv(baseEnv, agent)); err != nil {
+		if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
 			return fmt.Errorf("agent %q %s: %w", agent, scriptName, err)
 		}
 	}
