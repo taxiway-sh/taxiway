@@ -42,6 +42,9 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway rm <lab>` | Delete a lab |
 | `taxiway reset <lab> --yes` | Stop the agent or orchestrator, reset a lab and clear phase markers after success; `taxiway up` starts it again |
 
+Every `list` command also answers to `ls`, and every `rm` command, `taxiway observe
+rm` included, to `remove` and `delete`.
+
 A lab that cannot be inspected is listed with the status `unknown`.
 `taxiway list` and `taxiway status` still show every other lab, then print the
 error and exit with a nonzero status. `taxiway list` itself needs the program
