@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"time"
 
@@ -52,12 +53,41 @@ func execResult(ctx context.Context, tool string, runErr error, dur time.Duratio
 // limitOutputWait keeps a child process that outlives a command, and holds its
 // output open, from delaying the answer, whether the command ended or was stopped.
 // It applies when the context can end, by a deadline or a cancellation; without
-// that, a command still waits for all of its output. It does not limit the reader of
-// ExecRequest.Events, which waits for the end of stdout.
+// that, a command still waits for all of its output. runWithEvents has its own limit.
 func limitOutputWait(ctx context.Context, cmd *exec.Cmd) {
 	if ctx.Done() != nil {
 		cmd.WaitDelay = time.Second
 	}
+}
+
+// runWithEvents runs cmd and reads the events in its stdout, until every process that
+// holds it has ended. Once the context is over, a child that outlives the command does
+// not delay the answer any more.
+func runWithEvents(ctx context.Context, cmd *exec.Cmd, stdout io.Writer, sink event.Sink) error {
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	cmd.Stdout = pw
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		event.SplitOutput(ctx, pr, stdout, sink, "stdout")
+	}()
+
+	runErr := cmd.Run()
+	_ = pw.Close()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+		}
+	}
+	_ = pr.Close() // ends a reader that still waits
+	<-done
+	return runErr
 }
 
 // Driver is the central abstraction for lab lifecycle operations.

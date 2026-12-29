@@ -107,21 +107,24 @@ func TestDriverContract(t *testing.T) {
 		// that the command itself was stopped, and not Lima's check of the guest.
 		outliving := []string{"/bin/sh", "-c", "echo started; /bin/sleep 15; true"}
 		t.Run(name+"/deadline", func(t *testing.T) {
-			d := newDriver(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			defer cancel()
-			var out bytes.Buffer
-			started := time.Now()
-			res, err := d.Exec(ctx, id, ExecRequest{Argv: outliving, Stdout: &out})
-			require.ErrorIs(t, err, ErrExecTimeout)
-			require.Equal(t, "started\n", out.String())
-			require.Equal(t, -1, res.ExitCode)
-			require.Less(t, time.Since(started), 10*time.Second)
+			for _, sink := range []event.Sink{nil, &event.CollectorSink{}} {
+				d := newDriver(t)
+				ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+				var out bytes.Buffer
+				started := time.Now()
+				res, err := d.Exec(ctx, id, ExecRequest{Argv: outliving, Stdout: &out, Events: sink})
+				cancel()
+				require.ErrorIs(t, err, ErrExecTimeout)
+				require.Equal(t, "started\n", out.String())
+				require.Equal(t, -1, res.ExitCode)
+				require.Less(t, time.Since(started), 10*time.Second)
+			}
 		})
 		t.Run(name+"/success with a child that holds the output", func(t *testing.T) {
 			for _, sink := range []event.Sink{nil, &event.CollectorSink{}} {
 				d := newDriver(t)
-				// With events, the child holds only stderr: their reader waits for the end of stdout.
+				// With events, the child holds only stderr: until the context ends, their
+				// reader waits for the end of stdout.
 				script := "/bin/sleep 8 & echo done"
 				if sink != nil {
 					script = "/bin/sleep 8 >/dev/null & echo done"
@@ -148,16 +151,20 @@ func TestDriverContract(t *testing.T) {
 			require.Len(t, sink.Events, 1)
 		})
 		t.Run(name+"/cancellation", func(t *testing.T) {
-			d := newDriver(t)
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			onceStarted := writerFunc(func(p []byte) (int, error) {
+			for _, sink := range []event.Sink{nil, &event.CollectorSink{}} {
+				d := newDriver(t)
+				ctx, cancel := context.WithCancel(context.Background())
+				onceStarted := writerFunc(func(p []byte) (int, error) {
+					cancel()
+					return len(p), nil
+				})
+				started := time.Now()
+				_, err := d.Exec(ctx, id, ExecRequest{Argv: outliving, Stdout: onceStarted, Events: sink})
 				cancel()
-				return len(p), nil
-			})
-			_, err := d.Exec(ctx, id, ExecRequest{Argv: outliving, Stdout: onceStarted})
-			require.ErrorIs(t, err, context.Canceled)
-			require.NotErrorIs(t, err, ErrExecTimeout)
+				require.ErrorIs(t, err, context.Canceled)
+				require.NotErrorIs(t, err, ErrExecTimeout)
+				require.Less(t, time.Since(started), 10*time.Second)
+			}
 		})
 		t.Run(name+"/empty argv", func(t *testing.T) {
 			d := newDriver(t)
