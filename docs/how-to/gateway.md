@@ -255,7 +255,8 @@ supports_websockets = false
 
 The gateway uses the ChatGPT authentication cache prepared from the host Codex
 login; the lab client does not need that login file. `x-litellm-api-key`
-authenticates the gateway call. Taxiway deliberately does not send `x-litellm-session-id` for
+authenticates the gateway call, and `x-litellm-agent-id` tells the gateway which
+agent sends it. Taxiway deliberately does not send `x-litellm-session-id` for
 Codex because that header would override the native Codex session. LiteLLM maps
 Codex's `x-codex-turn-metadata.session_id` header into the Langfuse session
 when observability is enabled.

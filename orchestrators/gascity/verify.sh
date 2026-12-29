@@ -6,6 +6,8 @@
 
 set -euo pipefail
 
+# shellcheck source=../../infra/trace/events.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 
@@ -35,6 +37,8 @@ if taxiway_is_plan; then
   exit 0
 fi
 
+lab_emit_phase start
+
 log "binaries"
 for binary in "${REQUIRED_BINARIES[@]}"; do
   path="$(command -v "$binary" || true)"
@@ -50,3 +54,4 @@ for binary in gc bd dolt; do
 done
 
 log "Verify test passed."
+lab_emit_phase done

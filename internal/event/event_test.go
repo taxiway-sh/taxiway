@@ -1,11 +1,15 @@
 package event
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -87,6 +91,25 @@ func TestMultiSink(t *testing.T) {
 	require.NoError(t, multi.Handle(ctx, ev))
 	require.Len(t, c1.Events, 1)
 	require.Len(t, c2.Events, 1)
+}
+
+func TestSplitOutputReadsTheShellHelper(t *testing.T) {
+	helper := filepath.Join("..", "..", "infra", "trace", "events.sh")
+	output, err := exec.Command("bash", "-c", `source "$1" && lab_emit_phase start && lab_emit_phase done`, "bash", helper).Output()
+	require.NoError(t, err)
+	sink := &CollectorSink{}
+
+	SplitOutput(context.Background(), bytes.NewReader(output), io.Discard, sink, "stdout")
+
+	require.Len(t, sink.Events, 2)
+	for i, phase := range []string{"start", "done"} {
+		ev := sink.Events[i]
+		require.Equal(t, TypePhase, ev.Type)
+		require.Equal(t, "stdout", ev.Source)
+		require.Equal(t, phase, ev.Fields["phase"])
+		require.NotContains(t, ev.Fields, "source", "only Taxiway knows where it read the line")
+		require.WithinDuration(t, time.Now(), ev.Timestamp, time.Minute)
+	}
 }
 
 func TestSplitOutputReadsPastLongLines(t *testing.T) {

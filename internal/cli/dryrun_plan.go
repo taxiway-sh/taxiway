@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"sort"
@@ -251,7 +252,7 @@ func planAuth(ctx context.Context, state *RootState, ref config.LabRef, stdout, 
 		if script == "" {
 			return fmt.Errorf("auth agent %q has no agents/%s/auth.sh", agent, agent)
 		}
-		env := agentEnv(baseEnv, agent)
+		env := maps.Clone(baseEnv)
 		if _, err := injectAgentAuthEnv(state.RepoDir, agent, env); err != nil {
 			return err
 		}
@@ -286,7 +287,7 @@ func planAgentScripts(ctx context.Context, state *RootState, ref config.LabRef, 
 		if script == "" {
 			return fmt.Errorf("agent %q has no agents/%s/%s", agent, agent, scriptName)
 		}
-		if err := planScript(ctx, state, ref, script, stdout, stderr, agentEnv(baseEnv, agent), opts); err != nil {
+		if err := planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts); err != nil {
 			return fmt.Errorf("agent %q %s plan: %w", agent, scriptName, err)
 		}
 	}

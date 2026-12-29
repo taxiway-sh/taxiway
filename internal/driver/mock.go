@@ -59,6 +59,8 @@ type MockDriver struct {
 	FailExec map[string]error
 	// ExecLog records the basename of each script passed to Exec (in order).
 	ExecLog []string
+	// ExecPathLog records the whole path of each script (in order, parallel to ExecLog).
+	ExecPathLog []string
 	// ExecEnvLog records the env map passed to each Exec call (in order, parallel to ExecLog).
 	ExecEnvLog []map[string]string
 	// CopyLog records all Copy calls (in order).
@@ -347,6 +349,7 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 		base := filepath.Base(req.Argv[len(req.Argv)-1])
 		m.CallLog = append(m.CallLog, "exec:"+base)
 		m.ExecLog = append(m.ExecLog, base)
+		m.ExecPathLog = append(m.ExecPathLog, req.Argv[len(req.Argv)-1])
 		m.ExecEnvLog = append(m.ExecEnvLog, req.Env)
 		if injErr, ok := m.FailExec[base]; ok && injErr != nil {
 			return ExecResult{ExitCode: 1}, injErr
