@@ -94,11 +94,6 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 	if err != nil {
 		return err
 	}
-	if phase == phases.PhaseGateway || phase == phases.PhaseStart {
-		if err := retiredModelError(state.RepoDir, ref); err != nil {
-			return err
-		}
-	}
 	if opts.ClearProfile && (phase == phases.PhaseWorkspace || phase == phases.PhaseStart) {
 		(&dryRunPlan{out: stdout}).Step("profile", "Clearing the configured orchestrator profile")
 	}
@@ -118,11 +113,13 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 		}
 		return planAgentScripts(ctx, state, ref, "install.sh", stdout, stderr, baseEnv, opts)
 	case phases.PhaseVerify:
-		script, err := config.VerifyScript(state.RepoDir, ref.Orch)
+		script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "verify.sh")
 		if err != nil {
 			return err
 		}
-		if err := planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts); err != nil {
+		if script == "" {
+			printNoPhaseScript(stdout, phase, ref.Orch, "verify.sh")
+		} else if err := planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts); err != nil {
 			return err
 		}
 		return planAgentScripts(ctx, state, ref, "verify.sh", stdout, stderr, baseEnv, opts)
@@ -139,12 +136,22 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 	case phases.PhaseAuth:
 		return planAuth(ctx, state, ref, stdout, stderr, nil, opts)
 	case phases.PhaseStart:
-		script, err := config.StartScript(state.RepoDir, ref.Orch)
+		script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "start.sh")
 		if err != nil {
+			return err
+		}
+		if script == "" {
+			printNoPhaseScript(stdout, phase, ref.Orch, "start.sh")
+			return nil
+		}
+		if err := retiredModelError(state.RepoDir, ref); err != nil {
 			return err
 		}
 		return planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts)
 	case phases.PhaseGateway:
+		if err := retiredModelError(state.RepoDir, ref); err != nil {
+			return err
+		}
 		return planGateway(state, ref, &dryRunPlan{out: stdout})
 	default:
 		return fmt.Errorf("phase %q does not have a semantic dry-run plan", phase)

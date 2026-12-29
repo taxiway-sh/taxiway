@@ -58,8 +58,8 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
   the `model` of `agents/<agent>/manifest.yaml`, but the scripts get no
   `TAXIWAY_SET_MODEL`.
 - `orchestrators/<name>/install.sh`, `verify.sh`, `workspace.sh`, `start.sh`,
-  `doctor.sh`, and `stop.sh` when the adapter starts services; shared helpers
-  in `orchestrators/<name>/lib.sh`.
+  an optional `doctor.sh`, and `stop.sh` when the adapter starts services;
+  shared helpers in `orchestrators/<name>/lib.sh`.
 - `infra/commands/reset.sh` names no orchestrator: stopping belongs in
   `stop.sh`, which `taxiway reset` runs first.
 

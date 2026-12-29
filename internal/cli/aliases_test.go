@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -30,7 +31,7 @@ func buildAliasTestRoot(t *testing.T) (*cobra.Command, *RootState, *driver.MockD
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "install.sh"), []byte("#!/bin/bash\nif [[ \"$TAXIWAY_EXECUTION_MODE\" == plan ]]; then echo '["+orch+"-install] Installing "+orch+"'; exit 0; fi\necho install\n"), 0755))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "verify.sh"), []byte("#!/bin/bash\nif [[ \"$TAXIWAY_EXECUTION_MODE\" == plan ]]; then echo '["+orch+"-verify] Verifying "+orch+"'; exit 0; fi\necho verify\n"), 0755))
 	}
-	// gastown has start.sh; codex does not in this test fixture (for TestStart_MissingScript).
+	// gastown has start.sh; codex does not in this test fixture (for TestMissingStartScriptIsSkippedAndNotMarked).
 	require.NoError(t, os.WriteFile(
 		filepath.Join(tmp, "orchestrators", "gastown", "start.sh"),
 		[]byte("#!/bin/bash\nif [[ \"$TAXIWAY_EXECUTION_MODE\" == plan ]]; then echo \"[gastown-start] Starting tmux session 'gastown'\"; exit 0; fi\necho start\n"), 0755,
@@ -286,18 +287,20 @@ func TestFlatVerbs_Verify(t *testing.T) {
 	require.True(t, containsStr(mock.ExecLog, "verify.sh"), "expected verify.sh in ExecLog, got %v", mock.ExecLog)
 }
 
-// TestVerify_MissingScript: taxiway verify standalone must error (with "verify.sh" in message)
-// when verify.sh is absent — unlike taxiway up which skips silently.
-func TestVerify_MissingScript(t *testing.T) {
-	root, state, _, stdout, stderr := buildAliasTestRoot(t)
-	createAliasLab(t, state, "codex")
-
-	// Remove verify.sh so it doesn't exist
+func TestVerifyWithoutAnOrchestratorScriptStillVerifiesTheAgents(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	id := createAliasLab(t, state, "codex")
+	setAgents(t, state, "codex", "codex")
+	addAgentScript(t, state, "codex", "verify.sh")
 	require.NoError(t, os.Remove(filepath.Join(state.RepoDir, "orchestrators", "codex", "verify.sh")))
 
-	_, _, err := execAlias(t, root, stdout, stderr, "verify", "codex")
-	require.Error(t, err, "taxiway verify must error when verify.sh is absent")
-	require.Contains(t, err.Error(), "verify.sh", "error message should mention verify.sh")
+	out, _, err := execAlias(t, root, stdout, stderr, "verify", "codex")
+
+	require.NoError(t, err)
+	require.Contains(t, out, `(no verify.sh for orchestrator "codex")`)
+	require.Equal(t, []string{"verify.sh"}, mock.ExecLog)
+	require.Equal(t, []string{"codex"}, agentEnvValues(mock.ExecEnvLog))
+	require.True(t, phases.Done(state.Flags.StateDir, id, phases.PhaseVerify), "run needs this marker")
 }
 
 func TestFlatVerbs_Doctor(t *testing.T) {
@@ -329,21 +332,58 @@ func TestFlatVerbs_DoctorFixPropagatesToDoctorScripts(t *testing.T) {
 	}
 }
 
-func TestFlatVerbs_DoctorRunsOrchestratorAndAgentDoctors(t *testing.T) {
+func TestDoctorRunsEveryDiagnostic(t *testing.T) {
 	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 	createAliasLab(t, state, "gastown")
 	setAgents(t, state, "gastown", "claude-code", "codex")
-	require.NoError(t, os.WriteFile(
-		filepath.Join(state.RepoDir, "orchestrators", "gastown", "doctor.sh"),
-		[]byte("#!/bin/bash\necho orch-doctor\n"), 0755,
-	))
-	addAgentScript(t, state, "claude-code", "doctor.sh")
+	addAgentScript(t, state, "claude-code", "verify.sh")
+	addAgentScript(t, state, "codex", "verify.sh")
 	addAgentScript(t, state, "codex", "doctor.sh")
+	mock.FailExec["doctor.sh"] = errors.New("diagnostic failed")
+
+	out, _, err := execAlias(t, root, stdout, stderr, "doctor", "gastown")
+
+	require.ErrorContains(t, err, "lab doctor.sh: diagnostic failed")
+	require.ErrorContains(t, err, `agent "codex" doctor.sh: diagnostic failed`)
+	require.Contains(t, out, `orchestrator "gastown" has no doctor.sh`)
+	require.Contains(t, out, `agent "claude-code" has no doctor.sh`)
+	require.Equal(t, []string{"doctor.sh", "verify.sh", "verify.sh", "doctor.sh"}, mock.ExecLog)
+}
+
+func TestDoctorReportsAStoppedLabOnce(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	id := createAliasLab(t, state, "gastown")
+	setAgents(t, state, "gastown", "claude-code")
+	addAgentScript(t, state, "claude-code", "verify.sh")
+	require.NoError(t, state.Driver.Stop(context.Background(), id))
 
 	_, _, err := execAlias(t, root, stdout, stderr, "doctor", "gastown")
-	require.NoError(t, err)
-	require.Equal(t, 4, countStr(mock.ExecLog, "doctor.sh"))
-	require.ElementsMatch(t, []string{"claude-code", "codex"}, agentEnvValues(mock.ExecEnvLog))
+
+	require.Error(t, err)
+	require.Equal(t, 1, strings.Count(err.Error(), "start it with: taxiway up gastown"), err.Error())
+}
+
+// A script that cannot be read is not a missing one. A link to itself gives such an
+// error to every user, root included.
+func TestAPhaseScriptThatCannotBeReadIsAnError(t *testing.T) {
+	for script, command := range map[string][]string{
+		"verify.sh": {"verify", "gastown"},
+		"start.sh":  {"start", "gastown"},
+		"stop.sh":   {"reset", "gastown", "--yes"},
+	} {
+		t.Run(script, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+			createAliasLab(t, state, "gastown")
+			path := filepath.Join(state.RepoDir, "orchestrators", "gastown", script)
+			require.NoError(t, os.Remove(path))
+			require.NoError(t, os.Symlink(script, path))
+
+			_, _, err := execAlias(t, root, stdout, stderr, command...)
+
+			require.ErrorContains(t, err, script)
+			require.Empty(t, mock.ExecLog)
+		})
+	}
 }
 
 func TestFlatVerbs_Reset_ClearsPhases(t *testing.T) {
@@ -722,12 +762,33 @@ func TestStart_Force(t *testing.T) {
 	require.NotEqual(t, "8080", startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
 }
 
-func TestStart_MissingScript(t *testing.T) {
-	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
-	createAliasLab(t, state, "codex")
-	_ = mock
+func TestMissingStartScriptIsSkippedAndNotMarked(t *testing.T) {
+	for _, command := range [][]string{
+		{"up", "codex", "--type", "codex", "--skip-gateway"},
+		{"up", "codex", "--type", "codex", "--skip-gateway", "--dry-run"},
+		{"start", "codex"},
+		{"start", "codex", "--dry-run"},
+	} {
+		t.Run(strings.Join(command, " "), func(t *testing.T) {
+			root, state, _, stdout, stderr := buildAliasTestRoot(t)
+			if command[0] == "start" {
+				createAliasLab(t, state, "codex")
+			}
 
-	_, _, err := execAlias(t, root, stdout, stderr, "start", "codex")
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "start.sh")
+			out, _, err := execAlias(t, root, stdout, stderr, command...)
+
+			require.NoError(t, err)
+			require.Contains(t, out, `(no start.sh for orchestrator "codex")`)
+			require.False(t, phases.Done(state.Flags.StateDir, idName("codex"), phases.PhaseStart))
+		})
+	}
+}
+
+func TestStartOfAnUnknownOrchestratorIsAnError(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	createAliasLab(t, state, "removed")
+
+	_, _, err := execAlias(t, root, stdout, stderr, "start", "removed")
+
+	require.ErrorContains(t, err, `unknown orchestrator "removed"`)
 }

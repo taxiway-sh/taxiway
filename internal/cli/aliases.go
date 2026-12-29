@@ -221,9 +221,13 @@ func newStartCmd(state *RootState) *cobra.Command {
 			if state.Flags.DryRun {
 				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseStart)
 			}
-			script, err := config.StartScript(state.RepoDir, ref.Orch)
+			script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "start.sh")
 			if err != nil {
 				return err
+			}
+			if script == "" {
+				printNoPhaseScript(cmd.OutOrStdout(), phases.PhaseStart, ref.Orch, "start.sh")
+				return nil
 			}
 			env, err := buildBaseEnv(state.RepoDir, ref)
 			if err != nil {
@@ -462,14 +466,7 @@ func newVerifyCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			script, err := config.VerifyScript(state.RepoDir, ref.Orch)
-			if err != nil {
-				return err
-			}
-			if err := execScriptWithRef(ctx, state, ref, script, env); err != nil {
-				return err
-			}
-			if err := runAgentScripts(ctx, state, ref, "verify.sh", env); err != nil {
+			if err := verifyLab(ctx, state, ref, env, cmd.OutOrStdout()); err != nil {
 				return err
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
@@ -552,10 +549,10 @@ func newDoctorCmd(state *RootState) *cobra.Command {
 			if err := retiredModelError(state.RepoDir, ref); err != nil {
 				warnRetiredModel(cmd.ErrOrStderr(), err)
 			}
-			return runDoctor(ctx, state, ref, fix)
+			return runDoctor(ctx, state, ref, fix, cmd.OutOrStdout())
 		},
 	}
-	cmd.Flags().BoolVar(&fix, "fix", false, "attempt doctor fixes when supported")
+	cmd.Flags().BoolVar(&fix, "fix", false, "also apply the fixes of the orchestrator's own doctor, when it has some")
 	addSetFlags(cmd, &setValues, &clearSet)
 	return cmd
 }
@@ -586,11 +583,15 @@ func newResetCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			// The adapter stops its own services; reset.sh only clears the workspace.
-			stopScript, hasStop := config.StopScript(state.RepoDir, ref.Orch)
+			// One that cannot be read is an error: they may still use the workspace.
+			stopScript, err := orchestratorOptionalScript(state.RepoDir, ref.Orch, "stop.sh")
+			if err != nil {
+				return err
+			}
 			stopEnv := map[string]string{"TAXIWAY_LAB": ref.Lab}
 			if state.Flags.DryRun {
 				plan := newDryRunPlan(cmd.OutOrStdout(), "operation", "reset", ref.Lab)
-				if hasStop {
+				if stopScript != "" {
 					if err := execPlannableScriptToWithRef(ctx, state, ref, stopScript, cmd.OutOrStdout(), cmd.ErrOrStderr(), stopEnv); err != nil {
 						return err
 					}
@@ -602,7 +603,7 @@ func newResetCmd(state *RootState) *cobra.Command {
 				plan.Finish()
 				return nil
 			}
-			if hasStop {
+			if stopScript != "" {
 				if err := execScriptWithRef(ctx, state, ref, stopScript, stopEnv); err != nil {
 					return err
 				}

@@ -13,4 +13,7 @@ else
     printf '  \033[1;33mWARN\033[0m session claude-code is not running\n'
     printf '       Restart it with: taxiway up %s --from start --force\n' "${TAXIWAY_LAB:-<lab>}"
 fi
+if [[ "${TAXIWAY_DOCTOR_FIX:-false}" == "true" ]]; then
+    printf '  --fix: there is no automatic fix for this orchestrator\n'
+fi
 lab_emit_event phase done
