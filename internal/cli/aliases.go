@@ -229,7 +229,7 @@ func newStartCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := retiredModelError(state.RepoDir, ref); err != nil {
+			if err := retiredModelError(state, ref); err != nil {
 				return err
 			}
 			if force {
@@ -549,7 +549,7 @@ func newDoctorCmd(state *RootState) *cobra.Command {
 			if _, err := applySettingsFromFlags(ctx, state, id, &ref, setValues, clearSet); err != nil {
 				return err
 			}
-			if err := retiredModelError(state.RepoDir, ref); err != nil {
+			if err := retiredModelError(state, ref); err != nil {
 				warnRetiredModel(cmd.ErrOrStderr(), err)
 			}
 			return runDoctor(ctx, state, ref, fix)

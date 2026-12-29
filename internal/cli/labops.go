@@ -524,10 +524,7 @@ func execScriptToWithRefMode(ctx context.Context, state *RootState, ref config.L
 		}
 	}
 	defer closer()
-	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
-	if err != nil {
-		return err
-	}
+	manifest, _ := config.LoadOrchManifest(state.RepoDir, ref.Orch) // An unreadable one has no agents here.
 	versions := &versionSink{agents: manifestAgents(manifest)}
 	evSink = event.NewMultiSink(evSink, versions)
 

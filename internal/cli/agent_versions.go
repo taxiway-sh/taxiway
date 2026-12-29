@@ -97,10 +97,7 @@ func printAgentVersions(w io.Writer, repoDir, stateDir, id string) error {
 	if err != nil {
 		return err
 	}
-	manifest, err := config.LoadOrchManifest(repoDir, ref.Orch)
-	if err != nil {
-		return err
-	}
+	manifest, _ := config.LoadOrchManifest(repoDir, ref.Orch) // An unreadable one has no agents here.
 	selected := map[string]bool{}
 	for agent := range versions {
 		selected[agent] = true

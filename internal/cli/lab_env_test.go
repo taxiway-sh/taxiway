@@ -268,7 +268,7 @@ func TestShippedAgentsKeepTheirGatewayDeclarations(t *testing.T) {
 		callbacks, err := labAgentCallbacks(state, ref, available)
 		require.NoError(t, err)
 		require.Equal(t, wantMapper, len(callbacks) == 1, orch)
-		env, err := labModelEnv(repo, ref)
+		env, err := labModelEnv(state, ref)
 		require.NoError(t, err)
 		if wantMapper {
 			require.Empty(t, env, orch)

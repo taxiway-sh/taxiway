@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -417,15 +418,20 @@ func generateLiteLLMConfig(state *RootState, includeCodexModels bool, agentCallb
 	}
 
 	var callbacks []string
+	add := func(name string) {
+		if name += ".proxy_handler_instance"; !slices.Contains(callbacks, name) {
+			callbacks = append(callbacks, name)
+		}
+	}
 	for _, name := range agentCallbacks {
-		callbacks = append(callbacks, name+".proxy_handler_instance")
+		add(name)
 	}
 	callbacks = append(callbacks, "langfuse_otel")
 	if hasAnthropic {
-		callbacks = append(callbacks, "anthropic_protocol.proxy_handler_instance")
+		add("anthropic_protocol")
 	}
 	if hasChatGPT {
-		callbacks = append(callbacks, "chatgpt_pricing.proxy_handler_instance")
+		add("chatgpt_pricing")
 	}
 
 	generated := liteLLMGeneratedConfig{

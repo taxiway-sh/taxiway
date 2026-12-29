@@ -527,7 +527,7 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		opts.out = os.Stdout
 	}
 	// Before any phase: the start phase would refuse it only at the end.
-	if err := retiredModelError(state.RepoDir, ref); err != nil {
+	if err := retiredModelError(state, ref); err != nil {
 		if !opts.prepareOnly {
 			return err
 		}
@@ -825,11 +825,11 @@ func prepareCommand(ref config.LabRef) string {
 }
 
 func resumeFromBeginningCommand(ref config.LabRef) string {
-	return upCommand(ref, "--force")
+	return upCommand("taxiway", ref, "--force")
 }
 
-func upCommand(ref config.LabRef, flags ...string) string {
-	args := []string{"taxiway", "up", ref.Lab}
+func upCommand(taxiway string, ref config.LabRef, flags ...string) string {
+	args := []string{taxiway, "up", ref.Lab}
 	if ref.Driver != "" && ref.Driver != "mock" {
 		args = append(args, "--driver", ref.Driver)
 	}
@@ -906,7 +906,7 @@ func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) 
 			"  To go back to its default, run: taxiway up %[1]s --clear-set %[2]s", ref.Lab, name, other)
 	}
 	injectSettingsEnv(env, settings)
-	modelEnv, err := labModelEnv(repoDir, ref)
+	modelEnv, err := labModelEnv(&RootState{RepoDir: repoDir}, ref)
 	if err != nil && !errors.Is(err, modelcatalog.ErrRetired) {
 		return nil, err
 	}
@@ -949,8 +949,7 @@ func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) 
 }
 
 // labModelEnv returns the variables that a start script reads to choose its models.
-func labModelEnv(repoDir string, ref config.LabRef) (map[string]string, error) {
-	state := &RootState{RepoDir: repoDir}
+func labModelEnv(state *RootState, ref config.LabRef) (map[string]string, error) {
 	if _, err := os.Stat(liteLLMModelsAssetPath(state)); os.IsNotExist(err) {
 		return nil, nil
 	} else if err != nil {
@@ -960,7 +959,7 @@ func labModelEnv(repoDir string, ref config.LabRef) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := config.LoadOrchManifest(repoDir, ref.Orch)
+	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
 	if err != nil {
 		return nil, err
 	}
@@ -975,8 +974,8 @@ func labModelEnv(repoDir string, ref config.LabRef) (map[string]string, error) {
 	env := map[string]string{}
 	for provider := range providers {
 		for alias, name := range catalog.Defaults[provider] {
-			if err := byName[name].SelectionError(modelNow()); err != nil {
-				return nil, fmt.Errorf("default %s.%s: %w\n  This Taxiway release still uses it: upgrade Taxiway", provider, alias, err)
+			if byName[name].SelectionError(modelNow()) != nil {
+				return nil, fmt.Errorf("default %s.%s: %w", provider, alias, retiredInThisReleaseError(name))
 			}
 			env[strings.ToUpper(provider)+"_DEFAULT_"+strings.ToUpper(alias)+"_MODEL"] = name
 		}
@@ -986,7 +985,7 @@ func labModelEnv(repoDir string, ref config.LabRef) (map[string]string, error) {
 		return nil, err
 	}
 	for _, agent := range manifestAgents(manifest) {
-		agentManifest, err := config.LoadAgentManifest(repoDir, agent)
+		agentManifest, err := config.LoadAgentManifest(state.RepoDir, agent)
 		if err != nil {
 			return nil, err
 		}
@@ -999,11 +998,16 @@ func labModelEnv(repoDir string, ref config.LabRef) (map[string]string, error) {
 
 // retiredModelError returns an error when the lab uses a retired model. The commands
 // that use a model refuse it; the others can still run.
-func retiredModelError(repoDir string, ref config.LabRef) error {
-	if _, err := labModelEnv(repoDir, ref); errors.Is(err, modelcatalog.ErrRetired) {
+func retiredModelError(state *RootState, ref config.LabRef) error {
+	if _, err := labModelEnv(state, ref); errors.Is(err, modelcatalog.ErrRetired) {
 		return err
 	}
 	return nil
+}
+
+// retiredInThisReleaseError is for a model that no setting of the lab can replace.
+func retiredInThisReleaseError(model string) error {
+	return fmt.Errorf("model %q is %w\n  This Taxiway release still uses it: upgrade Taxiway", model, modelcatalog.ErrRetired)
 }
 
 func warnRetiredModel(w io.Writer, err error) {
@@ -1189,7 +1193,7 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		if err != nil {
 			return nil // no start.sh = skip silently
 		}
-		if err := retiredModelError(repoDir, ref); err != nil {
+		if err := retiredModelError(state, ref); err != nil {
 			return err
 		}
 		if err := preparePortForward(ctx, state, ref, baseEnv); err != nil {
