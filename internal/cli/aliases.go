@@ -304,7 +304,7 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 				}
 			}
 			// A refused repository must not leave the new settings saved.
-			if err := checkWorkspaceRepo(ref, repo); err != nil {
+			if err := checkWorkspaceRepo(ref.Lab, ref.Workspace, repo); err != nil {
 				return err
 			}
 			if _, err := applySettingsFromFlags(ctx, state, id, &ref, setValues, clearSet); err != nil {
@@ -335,18 +335,19 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
-func checkWorkspaceRepo(ref config.LabRef, repo string) error {
+// checkWorkspaceRepo refuses a repository other than the one saved for the lab.
+func checkWorkspaceRepo(lab string, saved *config.Workspace, repo string) error {
 	if repo == "" {
 		return nil
 	}
 	if err := validateRepoURL(repo); err != nil {
 		return err
 	}
-	if ref.Workspace != nil && ref.Workspace.Repo != "" && ref.Workspace.Repo != repo {
+	if saved != nil && saved.Repo != "" && saved.Repo != repo {
 		return fmt.Errorf(
 			"refusing to switch workspace repo for lab %q: existing=%q requested=%q\n"+
 				anotherRepositoryAdvice,
-			ref.Lab, ref.Workspace.Repo, repo, repo, ref.Lab,
+			lab, saved.Repo, repo, repo, lab,
 		)
 	}
 	return nil

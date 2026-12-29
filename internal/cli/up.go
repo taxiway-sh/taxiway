@@ -187,13 +187,8 @@ Use --from <phase> to resume from a specific phase.`,
 					)
 				}
 
-				// Repo-switch guard: refuse if existing sidecar has a different repo URL.
-				if existing.Workspace != nil && repo != "" && existing.Workspace.Repo != repo {
-					return fmt.Errorf(
-						"refusing to switch workspace repo for lab %q: existing=%q requested=%q\n"+
-							anotherRepositoryAdvice,
-						ref.Lab, existing.Workspace.Repo, repo, repo, ref.Lab,
-					)
+				if err := checkWorkspaceRepo(ref.Lab, existing.Workspace, repo); err != nil {
+					return err
 				}
 
 				// Inherit existing workspace if none requested on this invocation.
