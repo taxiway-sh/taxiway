@@ -199,6 +199,9 @@ func testE2EOrchestratorPrepareRun(t *testing.T, orch string) {
 		runE2EAssert(t, "assert:node-toolchain-ready", func(t *testing.T) {
 			assertE2ENodeToolchain(t, state, id)
 		})
+		runE2EAssert(t, "assert:asciinema-version", func(t *testing.T) {
+			assertE2EAsciinemaVersion(t, state, id)
+		})
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "degraded", "verified")
 		})
@@ -420,12 +423,16 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 
 	runE2EScriptDryRunStep(t, "taxiway:bootstrap[--dry-run]", root, tb, state, stateDir, id, false, dryRunLabels.Bootstrap, "bootstrap", lab)
 	runE2EStep(t, "taxiway:bootstrap", func(t *testing.T) {
-		runE2ECommand(t, root, tb, "bootstrap", lab)
+		// Unlike prepare and up, bootstrap prints to a buffer that the test must show.
+		t.Logf("bootstrap output:\n%s", runE2ECommand(t, root, tb, "bootstrap", lab))
 		runE2EAssert(t, "assert:phase-bootstrapped", func(t *testing.T) {
 			assertE2EPhase(t, stateDir, id, phases.PhaseBootstrap)
 		})
 		runE2EAssert(t, "assert:node-toolchain-ready", func(t *testing.T) {
 			assertE2ENodeToolchain(t, state, id)
+		})
+		runE2EAssert(t, "assert:asciinema-version", func(t *testing.T) {
+			assertE2EAsciinemaVersion(t, state, id)
 		})
 	})
 
@@ -1071,6 +1078,9 @@ func testE2EOrchestratorUp(t *testing.T, orch string) {
 		})
 		runE2EAssert(t, "assert:node-toolchain-ready", func(t *testing.T) {
 			assertE2ENodeToolchain(t, state, id)
+		})
+		runE2EAssert(t, "assert:asciinema-version", func(t *testing.T) {
+			assertE2EAsciinemaVersion(t, state, id)
 		})
 		runE2EAssert(t, "assert:lab-listed", func(t *testing.T) {
 			assertE2EList(t, root, tb, lab, orch, "running", "started")
@@ -3174,22 +3184,7 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 		runE2EAssert(t, "assert:real-recorder-output-captured", func(t *testing.T) {
 			session := requireE2ERecordingSession(t, state, lab, recordName)
 			require.Eventually(t, func() bool {
-				data, err := os.ReadFile(session.CastPathHost)
-				if err != nil {
-					return false
-				}
-				var output strings.Builder
-				for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n"))[1:] {
-					var event []json.RawMessage
-					if json.Unmarshal(line, &event) != nil || len(event) != 3 {
-						continue
-					}
-					var kind, text string
-					if json.Unmarshal(event[1], &kind) == nil && kind == "o" && json.Unmarshal(event[2], &text) == nil {
-						output.WriteString(text)
-					}
-				}
-				return strings.Contains(output.String(), captureMarker)
+				return strings.Contains(e2eCastOutput(session.CastPathHost), captureMarker)
 			}, 10*time.Second, 100*time.Millisecond, "cast must contain output shown to the live recorder client")
 		})
 	})
@@ -3241,7 +3236,7 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 			require.Equal(t, recording.StateStopped, session.State)
 			require.NotEmpty(t, session.CastPathHost)
 			castPath = session.CastPathHost
-			assertE2EAsciicastFile(t, castPath)
+			assertE2EAsciicastFile(t, castPath, recordingDefaultCols, recordingDefaultRows)
 		})
 	})
 
@@ -3398,6 +3393,8 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 		})
 	})
 
+	runE2ERecordWithTerminal(t, root, tb, state, lab, orch)
+
 	for _, stoppedLab := range []bool{false, true} {
 		for _, remove := range []bool{false, true} {
 			name := fmt.Sprintf("e2e-recovery-stopped-%t-remove-%t", stoppedLab, remove)
@@ -3405,11 +3402,17 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 				runE2ECommand(t, root, tb, "record", "start", lab, "--name", name)
 				session := requireE2ERecordingSession(t, state, lab, name)
 				runE2EAssert(t, "assert:recovery-recording-cast-started", func(t *testing.T) {
-					assertE2EAsciicastFile(t, session.CastPathHost)
+					assertE2EAsciicastFile(t, session.CastPathHost, recordingDefaultCols, recordingDefaultRows)
 				})
+				var cast *os.File
 				if stoppedLab {
 					runE2ECommand(t, root, tb, "down", lab)
 				} else {
+					// Still readable once the recording is removed.
+					var err error
+					cast, err = os.Open(session.CastPathHost)
+					require.NoError(t, err)
+					defer cast.Close()
 					res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{
 						Argv: []string{"tmux", "kill-session", "-t", "=" + session.RecorderSession},
 					})
@@ -3431,9 +3434,27 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 						recovered := requireE2ERecordingSession(t, state, lab, name)
 						require.Equal(t, recording.StateStopped, recovered.State)
 						require.NotNil(t, recovered.StoppedAt)
-						assertE2EAsciicastFile(t, session.CastPathHost)
+						assertE2EAsciicastFile(t, session.CastPathHost, recordingDefaultCols, recordingDefaultRows)
 					})
 					runE2ECommand(t, root, tb, "record", "rm", lab, "--name", name)
+				}
+				if !stoppedLab {
+					runE2EAssert(t, "assert:killed-recorder-is-gone", func(t *testing.T) {
+						require.Eventually(t, func() bool { return !e2eRecorderLeft(state, lab, orch, session) },
+							5*time.Second, 100*time.Millisecond, "no process and no tmux client of the recorder must be left")
+					})
+					recorded, err := io.ReadAll(cast)
+					require.NoError(t, err)
+					require.NotEmpty(t, recorded)
+					runE2EStep(t, "lab:write[after-the-kill]", func(t *testing.T) {
+						writeE2ESessionRow(t, state, lab, orch, 1, "TAXIWAY_AFTER_KILL_"+name)
+						runE2EAssert(t, "assert:cast-no-longer-grows", func(t *testing.T) {
+							time.Sleep(time.Second) // A recorder that goes on writes within milliseconds.
+							more, err := io.ReadAll(cast)
+							require.NoError(t, err)
+							require.Empty(t, string(more), "nothing may follow what was recorded before the kill")
+						})
+					})
 				}
 				if stoppedLab {
 					runE2ECommand(t, root, tb, "up", lab, "--skip-auth-check")
@@ -3444,6 +3465,111 @@ func runE2ERecordScenario(t *testing.T, root *cobra.Command, tb *dockerTestBuf, 
 			})
 		}
 	}
+}
+
+// runE2ERecordWithTerminal records while somebody watches the lab: the session keeps
+// the size of that terminal, and the cast has room for its status line too. A second
+// tmux server in the lab gives the terminal, which runs what `taxiway shell` runs.
+func runE2ERecordWithTerminal(t *testing.T, root *cobra.Command, tb *dockerTestBuf, state *RootState, lab, orch string) {
+	t.Helper()
+	const (
+		name         = "e2e-terminal"
+		cols, rows   = 200, 55
+		lastRowText  = "TAXIWAY_LAST_ROW_E2E_MARKER"
+		terminalTmux = "taxiway-e2e-terminal"
+	)
+	tmux := func(argv ...string) (string, error) {
+		var stdout bytes.Buffer
+		res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: append([]string{"tmux"}, argv...), Stdout: &stdout})
+		if err == nil && res.ExitCode != 0 {
+			err = fmt.Errorf("tmux %v: exit code %d", argv, res.ExitCode)
+		}
+		return strings.TrimSpace(stdout.String()), err
+	}
+	watched := func() string {
+		answer, err := tmux("display-message", "-p", "-t", orch, "#{session_attached} #{window_width}x#{window_height}")
+		if err != nil {
+			return err.Error()
+		}
+		return answer
+	}
+	recordingPresent := false
+	t.Cleanup(func() {
+		if recordingPresent {
+			_, _, _ = execDockerRoot(t, root, tb, "record", "rm", lab, "--name", name, "--force")
+		}
+		_, _ = tmux("-L", terminalTmux, "kill-server")
+	})
+
+	runE2EStep(t, "taxiway:record[start,stop,rm,terminal-attached]", func(t *testing.T) {
+		target, err := resolveShellTarget(context.Background(), state, config.LabRef{Lab: lab, Orch: orch, Driver: state.Driver.Name()})
+		require.NoError(t, err)
+		_, err = tmux("-L", terminalTmux, "-f", "/dev/null", "new-session", "-d", "-x", fmt.Sprint(cols), "-y", fmt.Sprint(rows),
+			"unset TMUX TMUX_PANE; "+target.Command)
+		require.NoError(t, err)
+		size := fmt.Sprintf("1 %dx%d", cols, rows)
+		require.Eventually(t, func() bool { return watched() == size }, 10*time.Second, 100*time.Millisecond, "the terminal must be attached with its size")
+
+		runE2ECommand(t, root, tb, "record", "start", lab, "--name", name)
+		recordingPresent = true
+		session := requireE2ERecordingSession(t, state, lab, name)
+		runE2EAssert(t, "assert:cast-has-the-terminal-size-and-its-status-line", func(t *testing.T) {
+			assertE2EAsciicastFile(t, session.CastPathHost, cols, rows+1)
+		})
+		runE2EAssert(t, "assert:watched-session-keeps-its-size", func(t *testing.T) {
+			require.Equal(t, fmt.Sprintf("2 %dx%d", cols, rows), watched(), "the terminal and the recorder must be attached")
+		})
+
+		runE2EStep(t, "lab:write[last-row]", func(t *testing.T) {
+			writeE2ESessionRow(t, state, lab, orch, rows, lastRowText)
+			runE2EAssert(t, "assert:last-row-recorded", func(t *testing.T) {
+				require.Eventually(t, func() bool { return strings.Contains(e2eCastOutput(session.CastPathHost), lastRowText) },
+					10*time.Second, 100*time.Millisecond, "the cast must show the last row of the session")
+			})
+		})
+
+		runE2ECommand(t, root, tb, "record", "stop", lab, "--name", name)
+		runE2ECommand(t, root, tb, "record", "rm", lab, "--name", name)
+		recordingPresent = false
+
+		_, err = tmux("-L", terminalTmux, "kill-server")
+		require.NoError(t, err)
+		require.Eventually(t, func() bool { return strings.HasPrefix(watched(), "0 ") }, 10*time.Second, 100*time.Millisecond, "the terminal must be gone")
+	})
+}
+
+// writeE2ESessionRow shows text on a row of the lab session. It writes to the terminal
+// itself, with the cursor saved and restored, so that the agent gets no input, and again
+// while the text is not there, since the agent can redraw that row. It fails
+// if the session does not show the text: a cast that stays the same would prove nothing.
+func writeE2ESessionRow(t *testing.T, state *RootState, lab, orch string, row int, text string) {
+	t.Helper()
+	res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: []string{
+		"sh", "-c", `pane="$(tmux display-message -p -t "$3" '#{pane_tty}')" || exit 1
+for i in $(seq 100); do
+	printf '\0337\033[%s;1H%s\0338' "$1" "$2" >"$pane" || exit 1
+	sleep 0.02
+	if tmux capture-pane -p -t "$3" | grep -qF -- "$2"; then exit 0; fi
+done
+exit 1`,
+		"sh", fmt.Sprint(row), text, orch,
+	}})
+	require.NoError(t, err)
+	require.Zero(t, res.ExitCode, "the session must show %q", text)
+}
+
+// e2eRecorderLeft tells whether a process of this recording, found by its own cast
+// path, or a tmux client that is a recorder is left. It says yes when it cannot check.
+func e2eRecorderLeft(state *RootState, lab, orch string, session recording.Session) bool {
+	res, err := state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{Argv: []string{"pgrep", "-f", "--", session.CastPath}})
+	if err != nil || res.ExitCode != 1 {
+		return true
+	}
+	var clients bytes.Buffer
+	res, err = state.Driver.Exec(context.Background(), idName(lab), driver.ExecRequest{
+		Argv: []string{"tmux", "list-clients", "-t", orch, "-F", "#{client_flags}"}, Stdout: &clients,
+	})
+	return err != nil || res.ExitCode != 0 || strings.Contains(clients.String(), "ignore-size")
 }
 
 func requireE2ERecordingSession(t *testing.T, state *RootState, lab, name string) recording.Session {
@@ -3460,7 +3586,7 @@ func requireE2ERecordingSession(t *testing.T, state *RootState, lab, name string
 	return recording.Session{}
 }
 
-func assertE2EAsciicastFile(t *testing.T, path string) {
+func assertE2EAsciicastFile(t *testing.T, path string, cols, rows int) {
 	t.Helper()
 	var data []byte
 	var err error
@@ -3479,9 +3605,32 @@ func assertE2EAsciicastFile(t *testing.T, path string) {
 	require.GreaterOrEqual(t, len(lines), 2, "asciicast must contain a header and at least one event")
 	var header struct {
 		Version int `json:"version"`
+		Width   int `json:"width"`
+		Height  int `json:"height"`
 	}
 	require.NoError(t, json.Unmarshal(lines[0], &header))
 	require.Equal(t, 2, header.Version)
+	require.Equal(t, []int{cols, rows}, []int{header.Width, header.Height})
+}
+
+// e2eCastOutput returns what a cast shows, or nothing while it cannot be read.
+func e2eCastOutput(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	var output strings.Builder
+	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n"))[1:] {
+		var event []json.RawMessage
+		if json.Unmarshal(line, &event) != nil || len(event) != 3 {
+			continue
+		}
+		var kind, text string
+		if json.Unmarshal(event[1], &kind) == nil && kind == "o" && json.Unmarshal(event[2], &text) == nil {
+			output.WriteString(text)
+		}
+	}
+	return output.String()
 }
 
 func e2eGastownFixtureWorkspace(t *testing.T) e2eFixtureWorkspace {
@@ -3837,6 +3986,20 @@ func configureE2ELiteLLMModelCatalog(t *testing.T, state *RootState, fakeUpstrea
 		require.NoError(t, err)
 		require.Equal(t, want, info.Mode().Perm(), "ChatGPT token cache must stay private: %s", path)
 	}
+}
+
+// assertE2EAsciinemaVersion accepts no fallback: another version also records, and
+// would hide that the pinned one was not installed.
+func assertE2EAsciinemaVersion(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var stdout bytes.Buffer
+	result, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"asciinema", "--version"}, Stdout: &stdout})
+	require.NoError(t, err)
+	require.Zero(t, result.ExitCode)
+	require.Equal(t, "asciinema 3.2.1", strings.TrimSpace(stdout.String()),
+		"the lab does not have the pinned asciinema. If its download failed, the cause is outside this code: see the asciinema warnings in the bootstrap output above.")
 }
 
 func assertE2ENodeToolchain(t *testing.T, state *RootState, id string) {
