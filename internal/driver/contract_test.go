@@ -140,6 +140,26 @@ func TestDriverContract(t *testing.T) {
 				require.Less(t, time.Since(started), 6*time.Second, "the child does not delay the answer")
 			}
 		})
+		// A phase script can leave a daemon that still writes. Without a deadline, the
+		// script succeeds and nothing of the output is lost.
+		t.Run(name+"/daemon that holds the output", func(t *testing.T) {
+			cancellable, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			for _, ctx := range []context.Context{context.Background(), cancellable} {
+				for _, sink := range []event.Sink{nil, &event.CollectorSink{}} {
+					d := newDriver(t)
+					var stdout, stderr bytes.Buffer
+					res, err := d.Exec(ctx, id, ExecRequest{
+						Argv:   []string{"/bin/sh", "-c", "(/bin/sleep 1.5; echo late; echo late >&2) & echo done"},
+						Stdout: &stdout, Stderr: &stderr, Events: sink,
+					})
+					require.NoError(t, err)
+					require.Zero(t, res.ExitCode)
+					require.Equal(t, "done\nlate\n", stdout.String())
+					require.Equal(t, "late\n", stderr.String())
+				}
+			}
+		})
 		t.Run(name+"/events", func(t *testing.T) {
 			sink := &event.CollectorSink{}
 			res, err := newDriver(t).Exec(context.Background(), id, ExecRequest{
@@ -336,17 +356,16 @@ exec /bin/sleep 15
 	}
 }
 
-// A client that succeeded did so even when a child of it still holds its output.
-func TestOperationSucceedsWithAChildThatHoldsTheOutput(t *testing.T) {
-	setInterruptWait(t, 200*time.Millisecond)
+// The output of a child that outlives the client is not cut, as long as the context has
+// not ended.
+func TestOperationWaitsForAllTheOutput(t *testing.T) {
+	setInterruptWait(t, 100*time.Millisecond)
 	for _, name := range []string{"docker", "lima"} {
 		t.Run(name, func(t *testing.T) {
-			d, _ := installFakeClient(t, name, t.TempDir(), "#!/bin/sh\n/bin/sleep 8 &\n")
+			d, _ := installFakeClient(t, name, t.TempDir(), "#!/bin/sh\n(/bin/sleep 1; echo late >&2) &\nexit 1\n")
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			started := time.Now()
-			require.NoError(t, d.Stop(ctx, "taxiway-demo"))
-			require.Less(t, time.Since(started), 6*time.Second)
+			require.ErrorContains(t, d.Stop(ctx, "taxiway-demo"), "late")
 		})
 	}
 }
