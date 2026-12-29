@@ -193,13 +193,16 @@ granted, while each agent owns its native configuration format.
 
 Adapter and agent scripts can print `LAB_AGENT_EVENT {json}` lines on their
 standard output. The driver execution path parses those lines and adds them to
-the lab's `events.jsonl` file. On standard error, such a line is ordinary output.
+the lab's `events.jsonl` file. On standard error, or over 1 MiB, such a line is
+ordinary output and is not recorded. Taxiway itself records the start and the end
+of an agent login.
 
 ```mermaid
 flowchart LR
   scripts[Adapter and agent scripts] --> eventLine[LAB_AGENT_EVENT JSON lines]
   eventLine --> parser[internal/event parser]
   parser --> jsonl[Local JSONL events]
+  login[Agent login, recorded by Taxiway] --> jsonl
 ```
 
 The file is a local trace to read by hand. Taxiway never reads it back. Each line
@@ -217,8 +220,11 @@ These steps record a `start` and a `done`: the install, verify, workspace, start
 doctor scripts of an adapter, the install and verify scripts of an agent, and agent
 logins. When one of them fails, its `done` is missing, and its `start` too if it
 failed before recording it. The other steps, such as `bootstrap`, `stop` and
-`reset`, record nothing. The record of a script does not name the script, so the
-file alone does not say which step failed.
+`reset`, record nothing, and neither does a dry run.
+
+The record of a script does not name the script, so the file alone does not say
+which step failed. `taxiway doctor` also runs verify scripts, which add their own
+records: a `done` may come from one of them while the diagnosis itself failed.
 
 The output of a login goes to the terminal, and Taxiway does not read events from
 it. The file grows with each command; lines written by an earlier release keep
