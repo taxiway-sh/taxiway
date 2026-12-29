@@ -704,6 +704,27 @@ func TestProxyRuntimeSupportsIsolatedE2EStack(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:34001", runtime.BaseURL())
 }
 
+// The CLI's own calls go to IPv4 loopback and name the route in the Host header: they
+// must not depend on whether localhost gives 127.0.0.1 or ::1 first. The BaseURL
+// assertions hold the address; this test adds a real request and its Host header.
+func TestProxyHealthCheckUsesIPv4LoopbackWithTheRouteHost(t *testing.T) {
+	// Listens on IPv4 only, like a port published without IPv6.
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	var host atomic.Value
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		host.Store(r.Host)
+	}))
+	require.NoError(t, server.Listener.Close())
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(server.Close)
+
+	proxy := proxyRuntime{Port: listener.Addr().(*net.TCPAddr).Port}
+	require.True(t, waitForLangfuseViaProxy(proxy, 3*time.Second))
+	require.Equal(t, langfuseProxyHost, host.Load())
+}
+
 func TestObserveEnsureLiteLLMConfig_RejectsUnknownSelectedModel(t *testing.T) {
 	repoDir := t.TempDir()
 	assetDir := filepath.Join(repoDir, "infra", "gateway")

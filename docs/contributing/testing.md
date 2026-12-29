@@ -19,7 +19,7 @@ The evidence helper is tested with `make test-release-tools` (no labs/accounts).
 |---|---|---|
 | Unit | Go behavior, driver commands, configuration, and phase edge cases | Go; no Docker or Lima |
 | Shell scripts | Installer and runtime script contracts | Local shell tools; no running lab |
-| End-to-end | Nonregression in each orchestrator's lifecycle, including its configured gateway | Go and Docker |
+| End-to-end | Nonregression in each orchestrator's lifecycle, including its configured gateway | Go, Docker and Python 3 |
 | Live validation | Task-specific manual checks by an agent using reusable tooling | Python, Docker/Lima; account login when inference is needed |
 | Site | Documentation routing, navigation, rendering, and landing page content | Node.js and the site dependencies |
 
@@ -194,6 +194,11 @@ lab-local bare Git repository, then clone the working tree from that isolated
 remote. After start and restart, `taxiway shell <lab> --check` verifies that
 the session target is ready without opening an interactive shell.
 
+In the Up scenarios of Codex and Claude Code, `taxiway shell <lab>` also runs in
+a real terminal: the test types a prompt, reads the controlled response on that
+terminal, detaches, and checks that the session still runs. The other
+interactive checks send their prompt inside the lab.
+
 The phase-by-phase scenarios also leave a harmless hook in that repository and
 refresh it: only the lab may run the hook. They then push a branch from the lab
 and fetch it on the host.
@@ -205,6 +210,12 @@ classified zombies during startup cannot turn the check green. These assertions
 do not require Boot or idle agents to be present. Role status alone does not
 prove inference; separate interactive request checks establish completion with
 the controlled upstream, while real-model completion requires live validation.
+
+The zombie sessions of `gt doctor` are not the operating system's zombies, which are
+finished processes that nobody reaped. For every orchestrator, the scenarios check that the container's
+init leaves none after the agents start and, in phase-by-phase, after `reset`. For Gas
+Town, they also check that its daemon and Dolt server run before `reset`, and that no
+process works in its directory afterwards.
 
 The Gas Town phase-by-phase scenario also renews the refinery twice and the
 Mayor once with `gt handoff`. It checks that Claude replaces the previous

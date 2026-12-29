@@ -368,3 +368,12 @@ auth:
 	require.Empty(t, mock.CopyLog)
 	require.Len(t, mock.InteractiveExecLog, 1)
 }
+
+func TestAuthNamesTheInvalidAgent(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	createAliasLab(t, state, "gastown")
+
+	_, _, err := execAlias(t, root, stdout, stderr, "auth", "gastown", "bad!")
+
+	require.ErrorContains(t, err, `invalid agent name "bad!"`)
+}

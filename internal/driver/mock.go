@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
-	"github.com/taxiway-sh/taxiway/internal/event"
 )
 
 // MockCopyCall records a Copy invocation.
@@ -402,24 +401,8 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 	}
 
 	if req.Events != nil {
-		// Pipe stdout through event splitter
-		pr, pw, err := os.Pipe()
-		if err != nil {
-			return ExecResult{}, err
-		}
-		cmd.Stdout = pw
 		cmd.Stderr = stderr
-
-		errCh := make(chan error, 1)
-		go func() {
-			event.SplitOutput(ctx, pr, stdout, req.Events, "stdout")
-			errCh <- pr.Close()
-		}()
-
-		runErr := cmd.Run()
-		pw.Close()
-		<-errCh
-
+		runErr := runWithEvents(ctx, cmd, stdout, req.Events)
 		return execResult(ctx, "mock exec", runErr, time.Since(start))
 	}
 
