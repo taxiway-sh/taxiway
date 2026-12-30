@@ -266,6 +266,7 @@ Use --from <phase> to resume from a specific phase.`,
 					}
 				}
 			}
+			settingsSel.runsAuth = !prepareOnly && !skipAuthCheck && fromP != phases.PhaseStart
 			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
 				return err
 			}
@@ -442,6 +443,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			settingsBefore := ref.Settings
+			settingsSel.runsAuth = !skipAuthCheck
 			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
 				return err
 			}

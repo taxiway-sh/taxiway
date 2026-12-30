@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -566,31 +567,23 @@ func resolveLabModels(state *RootState, ref config.LabRef) (modelcatalog.Catalog
 	if err != nil {
 		return catalog, nil, err
 	}
-	addManifestModel := func(manifest *config.OrchManifest) {
-		if manifest == nil {
-			return
-		}
-		for _, setting := range manifest.Settings {
-			if setting.Name != "model" {
-				continue
+	if orchManifest != nil {
+		for _, setting := range orchManifest.Settings {
+			if setting.Name == "model" {
+				add(cmp.Or(ref.Settings["model"], setting.Default))
+				break
 			}
-			if model := ref.Settings["model"]; model != "" {
-				add(model)
-			} else {
-				add(setting.Default)
-			}
-			return
 		}
 	}
-	addManifestModel(orchManifest)
-
-	if orchManifest != nil {
-		for _, agent := range orchManifest.Agents {
-			agentManifest, err := config.LoadOrchManifest(state.RepoDir, agent)
+	if len(models) == 0 {
+		for _, agent := range manifestAgents(orchManifest) {
+			agentManifest, err := config.LoadAgentManifest(state.RepoDir, agent)
 			if err != nil {
 				return catalog, nil, err
 			}
-			addManifestModel(agentManifest)
+			if agentManifest != nil {
+				add(agentManifest.Model)
+			}
 		}
 	}
 	if orchManifest == nil {

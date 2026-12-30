@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -58,7 +59,12 @@ func newLabAuthCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if _, err := applySettingsFromFlags(ctx, state, id, &ref, setValues, clearSet); err != nil {
+			settingsSel, err := settingsSelectionFromFlags(setValues, clearSet)
+			if err != nil {
+				return err
+			}
+			settingsSel.runsAuth, settingsSel.authAgents = true, args[1:]
+			if _, err := applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
 				return err
 			}
 			if state.Flags.DryRun {
@@ -222,7 +228,9 @@ func injectAgentAuthEnv(repoDir, agent string, env map[string]string) (*config.A
 	}
 	cfg, ok := manifest.Auth.Modes[mode]
 	if !ok {
-		return nil, fmt.Errorf("agent %q auth mode %q is not declared in agents/%s/manifest.yaml", agent, mode, agent)
+		// Without the value: a key can be given here by mistake.
+		return nil, fmt.Errorf("the auth mode set for agent %q is not one of its modes (%s); choose one with --set %s=<mode>",
+			agent, strings.Join(slices.Sorted(maps.Keys(manifest.Auth.Modes)), ", "), authModeSetting)
 	}
 	env["TAXIWAY_AUTH_MODE"] = mode
 	return &cfg, nil

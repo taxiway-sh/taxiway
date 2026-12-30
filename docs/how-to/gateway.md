@@ -95,7 +95,7 @@ A gateway needs at least one usable model. ChatGPT models count only once
 [`taxiway credentials codex`](#codex-subscription-routing) has prepared their
 credentials. Without them, `taxiway up` refuses to create a Codex lab. With
 `--prepare-only`, it creates the lab and stops before the gateway. An existing
-lab, or one created with `--skip-auth-check` or `auth_mode=api-key`, stops at the
+lab, or one created with `--skip-auth-check` or `auth-mode=api-key`, stops at the
 `gateway` phase, and the error names the missing credentials. When no model is
 usable for other reasons, it lists why each candidate was excluded.
 

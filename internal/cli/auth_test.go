@@ -174,7 +174,9 @@ func TestUpChecksHostLoginBeforeCreatingLab(t *testing.T) {
 		wantErrs []string
 	}{
 		{name: "missing login", args: []string{"up", "codex-lab", "--type", "codex"}, wantErrs: []string{missingLogin, "taxiway credentials codex"}},
-		{name: "undeclared auth mode", orch: "claude-code", args: []string{"up", "claude-lab", "--type", "claude-code", "--set", "auth_mode=typo"}, wantErrs: []string{`auth mode "typo" is not declared`}},
+		{name: "undeclared auth mode", orch: "claude-code", args: []string{"up", "claude-lab", "--type", "claude-code", "--set", "auth_mode=typo"}, wantErrs: []string{"not one of its modes (api-key, subscription)"}},
+		{name: "undeclared auth mode, auth check skipped", args: []string{"up", "codex-lab", "--type", "codex", "--skip-auth-check", "--set", "auth-mode=typo"}, created: true},
+		{name: "undeclared auth mode, prepare", args: []string{"prepare", "codex-lab", "--type", "codex", "--set", "auth-mode=typo"}, created: true},
 		{name: "login present", args: []string{"up", "codex-lab", "--type", "codex"}, login: true, created: true},
 		{name: "api-key mode", args: []string{"up", "codex-lab", "--type", "codex", "--set", "auth_mode=api-key"}, created: true},
 		{name: "auth check skipped", args: []string{"up", "codex-lab", "--type", "codex", "--skip-auth-check"}, created: true},

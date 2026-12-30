@@ -49,6 +49,11 @@ Use this command to inspect any adapter:
 taxiway describe <type>
 ```
 
+It lists the settings that `--set <key>=<value>` accepts. Write each key as listed:
+another spelling, such as `tool_search` for `tool-search`, can make the lab's
+commands fail without a warning first. Taxiway warns about a key that is not in the
+list under any spelling. `--clear-set <key>` removes a key from the lab.
+
 ## Phases
 
 `taxiway up` runs two phase groups:
