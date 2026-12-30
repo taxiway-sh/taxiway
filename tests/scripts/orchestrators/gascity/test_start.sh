@@ -53,8 +53,8 @@ _assert_line() {
 _assert_order() {
   local test_name="$1" output="$2" first="$3" second="$4"
   local first_line second_line
-  first_line="$(grep -nF -- "$first" <<<"$output" | head -n1 | cut -d: -f1)"
-  second_line="$(grep -nF -- "$second" <<<"$output" | tail -n1 | cut -d: -f1)"
+  first_line="$(grep -nF -- "$first" <<<"$output" | head -n1 | cut -d: -f1)" || true
+  second_line="$(grep -nF -- "$second" <<<"$output" | tail -n1 | cut -d: -f1)" || true
   if [[ -n "$first_line" && -n "$second_line" && "$first_line" -lt "$second_line" ]]; then
     _pass "$test_name"
   else
@@ -368,6 +368,7 @@ echo "=== gascity start uses gc start alone in a VM guest ==="
 out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_GUEST_KIND=vm TAXIWAY_DASHBOARD_HOST_PORT=23456)"
 gc_calls="$(cat "$tmp/gc.log")"
 _assert_contains "announces the forwarded dashboard" "$out" "Dashboard: http://127.0.0.1:23456"
+_assert_not_contains "does not say that the dashboard answers only inside the lab" "$out" "Gas City's dashboard address answers only inside the lab"
 _assert_not_contains "does not start a detached supervisor" "$gc_calls" "gc supervisor start"
 _assert_line "opts the gateway variables into the service unit" "$gc_calls" "GC_SUPERVISOR_ENV=TAXIWAY_LITELLM_API_KEY TAXIWAY_LITELLM_BASE_URL"
 
