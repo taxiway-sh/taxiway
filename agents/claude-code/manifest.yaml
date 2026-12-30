@@ -3,6 +3,7 @@ command: claude
 litellm:
   providers:
     - anthropic
+  models_env: TAXIWAY_CLAUDE_AVAILABLE_MODELS
 auth:
   default_mode: subscription
   modes:

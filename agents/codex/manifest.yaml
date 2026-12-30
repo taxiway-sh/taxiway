@@ -3,6 +3,8 @@ command: codex
 litellm:
   providers:
     - chatgpt
+  callbacks:
+    - codex_session_mapper
 auth:
   default_mode: subscription
   modes:

@@ -360,6 +360,19 @@ func TestFlatVerbs_Reset_ClearsPhases(t *testing.T) {
 	require.False(t, phases.Done(stateDir, id, phases.PhaseBootstrap), "bootstrap marker should be cleared")
 }
 
+func TestResetAndListWorkWithAnUnreadableManifest(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	createAliasLab(t, state, "gastown")
+	setManifest(t, state, "gastown", "name: [\n")
+
+	_, _, err := execAlias(t, root, stdout, stderr, "reset", "--yes", "gastown")
+	require.NoError(t, err)
+	require.Contains(t, mock.ExecLog, "reset.sh")
+	out, _, err := execAlias(t, root, stdout, stderr, "list", "gastown")
+	require.NoError(t, err)
+	require.Contains(t, out, "gastown")
+}
+
 func TestFlatVerbs_ResetFailurePreservesPhases(t *testing.T) {
 	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 	id := createAliasLab(t, state, "gastown")
