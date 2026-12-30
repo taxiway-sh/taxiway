@@ -67,6 +67,42 @@ func TestRmDeletesOnlyAfterConfirmation(t *testing.T) {
 	}
 }
 
+func TestResetClearsOnlyAfterConfirmation(t *testing.T) {
+	for _, tc := range []struct {
+		input   string
+		cleared bool
+		wantErr string
+	}{
+		{"", false, "--yes"}, {"\n", false, ""}, {"n\n", false, ""}, {"yes please\n", false, ""},
+		{"y\n", true, ""}, {"Y\n", true, ""},
+	} {
+		t.Run(fmt.Sprintf("%q", tc.input), func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+			id := createAliasLab(t, state, "gastown")
+			require.NoError(t, phases.Mark(state.Flags.StateDir, id, phases.PhaseBootstrap))
+			answerPrompt(t, tc.input)
+
+			out, _, err := execAlias(t, root, stdout, stderr, "reset", "gastown")
+
+			require.Contains(t, out, `Reset lab "gastown"? This will stop the agent or orchestrator, delete everything in /lab/work, uncommitted and unpushed work included`)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, !tc.cleared, phases.Done(state.Flags.StateDir, id, phases.PhaseBootstrap))
+			if tc.cleared {
+				require.Equal(t, []string{"stop.sh", "reset.sh"}, mock.ExecLog)
+				return
+			}
+			require.Empty(t, mock.ExecLog)
+			if tc.wantErr == "" {
+				require.Contains(t, out, "Aborted.")
+			}
+		})
+	}
+}
+
 type failingDeleteDriver struct {
 	*driver.MockDriver
 	err error

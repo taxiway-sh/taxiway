@@ -236,6 +236,20 @@ PY
   fi
 done
 
+echo "=== gastown start announces the dashboard only when its port is forwarded ==="
+for port in 23456 ''; do
+  out="$(PATH="$fake_bin:$PATH" HOME="$home" GT_LOG="$gt_log" TMUX_LOG="$tmux_log" \
+    GT_DAEMON_STATUS_AFTER_START_OUTPUT="Daemon is running. Last heartbeat: now" \
+    GT_DAEMON_LOGS_OUTPUT="Heartbeat complete (#1)" \
+    TAXIWAY_HQ_DIR="$hq" TAXIWAY_LITELLM_API_KEY="test-key" TAXIWAY_SET_MODEL="test-selected-claude-model" \
+    TAXIWAY_DASHBOARD_HOST_PORT="$port" bash "$START_SH")"
+  if [[ -n "$port" ]]; then
+    _assert_contains "announces the forwarded dashboard" "$out" "Dashboard: http://127.0.0.1:23456"
+  else
+    _assert_not_contains "announces no dashboard without a forwarded port" "$out" "Dashboard: "
+  fi
+done
+
 echo "=== gastown start logs daemon output when gt up fails ==="
 
 tmp_failure="$(mktemp -d)"

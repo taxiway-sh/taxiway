@@ -209,6 +209,28 @@ func TestRealLimaTemplateUsesMinimalRuntimeMounts(t *testing.T) {
 	require.NotContains(t, rendered, `mountPoint: "/lab/observability"`)
 }
 
+// Lima installs rootless containerd unless a template turns it off. Labs do not
+// use it, and its install takes a large part of the first start.
+func TestRealLimaTemplateDisablesGuestContainerd(t *testing.T) {
+	outPath := filepath.Join(t.TempDir(), "rendered.yaml")
+	tmplPath := filepath.Join(findRepoRoot(t), "infra", "lima", "agent-lab.yaml.tmpl")
+	require.NoError(t, renderLimaYAML(tmplPath, LimaTemplateData{Orch: "codex"}, outPath))
+	raw, err := os.ReadFile(outPath)
+	require.NoError(t, err)
+
+	var rendered struct {
+		Containerd struct {
+			System *bool `yaml:"system"`
+			User   *bool `yaml:"user"`
+		} `yaml:"containerd"`
+	}
+	require.NoError(t, yaml.Unmarshal(raw, &rendered))
+	require.NotNil(t, rendered.Containerd.System)
+	require.NotNil(t, rendered.Containerd.User)
+	require.False(t, *rendered.Containerd.System)
+	require.False(t, *rendered.Containerd.User)
+}
+
 func TestRealLimaTemplateMapsObservabilityHost(t *testing.T) {
 	repoRoot := findRepoRoot(t)
 	tmplPath := filepath.Join(repoRoot, "infra", "lima", "agent-lab.yaml.tmpl")
@@ -342,6 +364,30 @@ exit 9
 	}, readCommandLog(t, logPath))
 }
 
+func TestLimaReadOnlyExecDoesNotPrepareTheGuest(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+`)
+	_, err := NewLimaDriver(t.TempDir()).Exec(context.Background(), "taxiway-demo", ExecRequest{
+		Workdir: "/", Argv: []string{"cat", "/lab/file"}, ReadOnly: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		`shell --workdir=/ taxiway-demo -- sh -c test -s /run/lima-boot-done || exit 1; exec "$@" sh cat /lab/file`,
+	}, readCommandLog(t, logPath), "one call, without mkdir or chown")
+}
+
+func TestLimaExecForwardsInput(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+[ "$2" = "--workdir=/" ] || /bin/cat >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+`)
+	_, err := NewLimaDriver(t.TempDir()).Exec(context.Background(), "taxiway-demo", ExecRequest{
+		Workdir: "/lab", Argv: []string{"cat"}, Stdin: strings.NewReader("one line\n"),
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"one line"}, readCommandLog(t, logPath))
+}
+
 func installFakeLimactl(t *testing.T, script string) string {
 	t.Helper()
 	binDir := t.TempDir()
@@ -396,6 +442,7 @@ exit 7
 }
 
 func TestLimaStartHonorsDeadline(t *testing.T) {
+	setInterruptWait(t, 200*time.Millisecond) // for a run whose children ignore the interrupt
 	// exec avoids leaving a shell child holding the output pipe open.
 	installFakeLimactl(t, "#!/bin/sh\nexec /bin/sleep 30\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -407,6 +454,7 @@ func TestLimaStartHonorsDeadline(t *testing.T) {
 }
 
 func TestLimaStartHonorsConfiguredTimeout(t *testing.T) {
+	setInterruptWait(t, 200*time.Millisecond) // for a run whose children ignore the interrupt
 	installFakeLimactl(t, "#!/bin/sh\nexec /bin/sleep 30\n")
 	t.Setenv("TAXIWAY_LIMA_START_TIMEOUT", "100ms")
 	started := time.Now()
@@ -666,6 +714,17 @@ fi
 	require.Less(t, time.Since(started), 3*time.Second)
 }
 
+func TestLimaStartDoesNotWaitForInheritedOutputPipes(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" != start ] || /bin/sleep 8 &
+`)
+	started := time.Now()
+	require.NoError(t, NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo"))
+	require.Less(t, time.Since(started), 6*time.Second)
+	require.Len(t, readCommandLog(t, logPath), 2, "the guest is checked after the start")
+}
+
 func TestLimaStartFailureRetainsStageWithBoundedOutput(t *testing.T) {
 	installFakeLimactl(t, `#!/bin/sh
 printf 'Waiting for the essential requirement: ssh\n' >&2
@@ -693,7 +752,7 @@ func TestLimaStartHonorsCancellation(t *testing.T) {
 	require.NoFileExists(t, logPath)
 }
 
-func TestLimaCreateFailurePreservesTemplateWithoutCreatedMarker(t *testing.T) {
+func TestLimaCreateFailurePreservesTemplateAndCreatedMarker(t *testing.T) {
 	logPath := installFakeLimactl(t, `#!/bin/sh
 printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
 printf 'guest provisioning failed\n' >&2
@@ -710,7 +769,7 @@ exit 7
 	require.ErrorContains(t, err, "guest provisioning failed")
 	renderedPath := filepath.Join(stateDir, "demo", "agent-lab.yaml")
 	require.FileExists(t, renderedPath)
-	require.NoFileExists(t, filepath.Join(stateDir, "demo", "created_at"))
+	require.FileExists(t, filepath.Join(stateDir, "demo", "created_at"))
 	require.Equal(t, []string{"start --timeout=20m0s --name=taxiway-demo " + renderedPath}, readCommandLog(t, logPath))
 }
 

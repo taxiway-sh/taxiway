@@ -46,7 +46,9 @@ Public documents can lag a rollout, so skipped candidates need a manual look.
   review. Read it at its source, record the lifecycle of its models in the
   catalog, then mark it as read as
   [Model catalog](../../../../docs/contributing/model-catalog.md) describes.
-- A replacement ID is recorded only where the source names one unambiguously.
+- A replacement ID is recorded only where the source names one unambiguously and
+  the catalog has that model, once the update has added its new ones. Otherwise
+  the entry keeps the replacement it has, if any, and the report says so.
 
 ## Review
 

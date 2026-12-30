@@ -7,6 +7,8 @@ local driver when `limactl` is available.
 
 - `limactl` on `PATH`.
 - A host that can run Lima instances.
+- Docker, with enough memory for the shared services; see
+  [Memory for Docker](../reference/installation.md#memory-for-docker).
 
 Taxiway auto-selects Lima before Docker when both are available.
 
@@ -54,7 +56,14 @@ and `/lab/recordings` remains the host-visible recordings mount.
 The template intentionally does not define a top-level Lima `users:` block, so
 Lima keeps its default host-user mapping.
 
+The template turns off the containerd that Lima installs in the guest by
+default, along with its `nerdctl` and BuildKit. The bootstrap phase installs
+Docker, which labs use instead. A lab created before this change keeps its
+containerd until it is recreated.
+
 ## Commands
 
 The driver shells out to `limactl` for lifecycle, copy, shell, and exec
-operations.
+operations. A command starts in `/lab` when Taxiway gives no other directory.
+By default, `limactl` does not forward the environment of a command to the guest.
+The phase scripts receive theirs as arguments, on Lima and on Docker.

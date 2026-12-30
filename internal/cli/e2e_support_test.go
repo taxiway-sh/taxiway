@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/sha1"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -49,7 +50,17 @@ func TestClearTaxiwayCallerContextEnvClearsMutableRuntimeDirs(t *testing.T) {
 	require.Empty(t, os.Getenv("TAXIWAY_PROXY_DIR"))
 }
 
+// e2eRunAsCLIEnv makes this test binary the taxiway command, with the arguments it
+// gets: a test can then run the command in a terminal of its own, without a build.
+const e2eRunAsCLIEnv = "TAXIWAY_E2E_RUN_AS_CLI"
+
 func TestMain(m *testing.M) {
+	// First: the command needs the environment of its scenario as it is.
+	if os.Getenv(e2eRunAsCLIEnv) != "" {
+		Execute()
+		os.Exit(0)
+	}
+
 	hostHome := os.Getenv("HOME")
 	clearTaxiwayCallerContextEnv()
 	if os.Getenv("DOCKER_CONFIG") == "" && hostHome != "" {
@@ -58,7 +69,29 @@ func TestMain(m *testing.M) {
 		}
 	}
 
-	testRoot, err := os.MkdirTemp("", "taxiway-cli-e2e-tests-*")
+	// Before HOME changes, so that Docker is the one that the former runs used.
+	// TAXIWAY_E2E_CLEAN runs no test: « only » cleans up, and any other value lists, so
+	// that a mistake removes nothing.
+	clean := os.Getenv("TAXIWAY_E2E_CLEAN")
+	err := e2eReaper{w: os.Stderr, listOnly: clean != "" && clean != "only"}.reap(os.TempDir())
+	// A run without Docker skips its tests, so it has nothing to say about the others.
+	if err != nil && (clean != "" || !errors.Is(err, errE2EWithoutDocker)) {
+		fmt.Fprintf(os.Stderr, "WARN could not clean up after every interrupted E2E run: %v\n", err)
+	}
+	if clean != "" {
+		fmt.Fprintln(os.Stderr, "TAXIWAY_E2E_CLEAN is set: no test runs")
+		if err != nil {
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+
+	daemon := e2eDockerDaemon()
+	testRoot, err := os.MkdirTemp("", e2eRunRootPrefix+"*")
+	if err != nil {
+		panic(err)
+	}
+	runLock, err := lockE2ERun(testRoot, daemon)
 	if err != nil {
 		panic(err)
 	}
@@ -74,7 +107,10 @@ func TestMain(m *testing.M) {
 	}
 
 	code := m.Run()
-	_ = os.RemoveAll(testRoot)
+	_ = runLock.Close()
+	if err := endE2ERun(testRoot, daemon); err != nil {
+		fmt.Fprintf(os.Stderr, "WARN kept the folder of this E2E run for the next cleanup, %s: %v\n", testRoot, err)
+	}
 	os.Exit(code)
 }
 

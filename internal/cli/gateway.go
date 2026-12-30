@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"os"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
 	"github.com/taxiway-sh/taxiway/internal/driver"
@@ -26,6 +27,8 @@ func reconcileGateway(ctx context.Context, state *RootState, ref config.LabRef) 
 		if _, err := ensureProxyConfigForState(state, stateDir, proxy.StateDir); err != nil {
 			return err
 		}
+		// Before Langfuse: too little memory can keep it from answering.
+		warnLowDockerMemory(ctx, state, os.Stderr)
 		if _, _, err := ensureProxyRunning(state, proxy.StateDir); err != nil {
 			return err
 		}
@@ -41,7 +44,7 @@ func reconcileGateway(ctx context.Context, state *RootState, ref config.LabRef) 
 		}
 	}
 
-	if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref); err != nil {
+	if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref, true); err != nil {
 		return err
 	}
 

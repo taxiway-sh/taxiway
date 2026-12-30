@@ -9,7 +9,7 @@ set -euo pipefail
 
 
 # shellcheck source=../../infra/trace/events.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || true
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 
@@ -31,7 +31,7 @@ SESSION="codex"
 CODEX_MODEL="${TAXIWAY_SET_MODEL:?Missing model: start this orchestrator through Taxiway}"
 TAXIWAY_LITELLM_BASE_URL="${TAXIWAY_LITELLM_BASE_URL:-http://${TAXIWAY_LAB:-lab}.litellm.internal:4000}"
 TAXIWAY_LITELLM_OPENAI_BASE_URL="${TAXIWAY_LITELLM_BASE_URL%/}/v1"
-TAXIWAY_LITELLM_AGENT_ID="${TAXIWAY_LITELLM_AGENT_ID:-${TAXIWAY_AGENT:-codex}}"
+TAXIWAY_LITELLM_AGENT_ID=codex
 
 if taxiway_is_plan; then
     log "Configuring Codex for the Taxiway LiteLLM gateway"
@@ -50,7 +50,7 @@ if taxiway_is_plan; then
     exit 0
 fi
 
-lab_emit_event phase start
+lab_emit_phase start
 
 if [[ -n "${TAXIWAY_SET_CODEX_VERSION:-}" && "$TAXIWAY_SET_CODEX_VERSION" != latest ]]; then
     source "$(dirname "${BASH_SOURCE[0]}")/../../infra/agents/npm-agent.sh"
@@ -147,4 +147,4 @@ tmux new-session -d -s "$SESSION" -c "$start_dir" "${tmux_env_args[@]}" "$agent_
 pass "Codex started in tmux session '$SESSION'"
 printf '  Attach with: taxiway shell codex\n'
 
-lab_emit_event phase done
+lab_emit_phase done

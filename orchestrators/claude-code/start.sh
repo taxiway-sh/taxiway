@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # shellcheck source=../../infra/trace/events.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || true
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 
@@ -54,7 +54,7 @@ if taxiway_is_plan; then
     exit 0
 fi
 
-lab_emit_event phase start
+lab_emit_phase start
 
 if [ -z "${TAXIWAY_LITELLM_API_KEY:-}" ]; then
     printf '  \033[1;31mERROR\033[0m LiteLLM is required for Claude Code but TAXIWAY_LITELLM_API_KEY is missing\n'
@@ -114,4 +114,4 @@ tmux new-session -d -s "$SESSION" -c "$start_dir" "${tmux_env_args[@]}" "$agent_
 pass "Claude Code started in tmux session '$SESSION' using model ${CLAUDE_CODE_MODEL}"
 printf '  Attach with: taxiway shell claude-code\n'
 
-lab_emit_event phase done
+lab_emit_phase done

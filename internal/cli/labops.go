@@ -17,6 +17,14 @@ import (
 
 const statusHeader = "%-20s  %-14s  %-10s  %-18s  %-6s  %s\n"
 
+// Docker labels of the resources that Taxiway creates itself. Compose resources carry
+// the project label of Compose instead: once a volume exists, a label added to it in the
+// Compose file makes Compose offer to recreate it, which loses its data.
+const (
+	contextLabel   = "sh.taxiway.context"
+	contextIDLabel = "sh.taxiway.context-id"
+)
+
 type statusRow struct {
 	lab     string
 	orch    string
@@ -85,6 +93,7 @@ type labRuntimeRow struct {
 	lab         string
 	orch        string
 	status      string
+	runtime     string // state of the container or VM
 	phase       string
 	driver      string
 	created     string
@@ -139,6 +148,7 @@ func collectLabRuntimeRows(ctx context.Context, state *RootState, stateDir strin
 			lab:         lab.lab,
 			orch:        lab.orch,
 			status:      labRuntimeStatus(lab.state, lab.phase, gatewayState, ok, proxy, docker),
+			runtime:     lab.state,
 			phase:       lab.phase,
 			driver:      lab.driver,
 			created:     lab.created,
@@ -439,7 +449,8 @@ func driverForRef(state *RootState, ref config.LabRef) (driver.Driver, error) {
 	if ref.Driver == "" {
 		return nil, fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
 	}
-	if ref.Driver == state.Driver.Name() {
+	// A command that selects no driver still reaches a lab through its own.
+	if state.Driver != nil && ref.Driver == state.Driver.Name() {
 		return state.Driver, nil
 	}
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
@@ -521,6 +532,9 @@ func execScriptToWithRefMode(ctx context.Context, state *RootState, ref config.L
 	labScript, err := hostScriptToLab(state.RepoDir, scriptPath)
 	if err != nil {
 		return fmt.Errorf("execScript: %w", err)
+	}
+	if err := checkLabScript(ctx, state, ref, labScript, stderr); err != nil {
+		return err
 	}
 
 	// Build argv: prepend env vars as explicit `env KEY=VAL ...` arguments so
@@ -678,6 +692,12 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		return d.Start(ctx, id)
 	}
 
+	// A lab whose context is not known has no label, rather than a wrong one.
+	var labels map[string]string
+	if owner, err := state.resolveProxyRuntime(); err == nil {
+		labels = contextLabels(owner)
+	}
+
 	fmt.Fprintf(logW, "Creating lab %q\n", ref.Lab)
 	// The markers may belong to a container or VM removed outside Taxiway.
 	if err := clearStoppedLabMarkers(state, stateDir, id); err != nil {
@@ -703,9 +723,19 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		Lab:           ref.Lab,
 		GitDir:        gitDir,
 		RecordingsDir: recordingsDir,
+		Labels:        labels,
 	}); err != nil {
 		return err
 	}
 
 	return nil
+}
+
+// contextLabels tell which Taxiway context owns a Docker resource.
+func contextLabels(runtime proxyRuntime) map[string]string {
+	labels := map[string]string{contextLabel: runtime.Context}
+	if runtime.ContextID != "" {
+		labels[contextIDLabel] = runtime.ContextID
+	}
+	return labels
 }

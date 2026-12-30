@@ -49,7 +49,7 @@ func TestLabGatewayRejectsUnavailableModelsBeforeCompose(t *testing.T) {
 			calls := filepath.Join(t.TempDir(), "docker-calls")
 			t.Setenv("DOCKER_CALL_LOG", calls)
 			writeFakeDocker(t, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$DOCKER_CALL_LOG\"\nexit 17\n")
-			err := ensureLabLiteLLMSidecar(context.Background(), state, ref)
+			err := ensureLabLiteLLMSidecar(context.Background(), state, ref, true)
 			require.ErrorContains(t, err, "no usable LiteLLM models")
 			require.ErrorContains(t, err, `lab "demo"`)
 			require.ErrorContains(t, err, `orchestrator "fixture"`)
@@ -142,6 +142,7 @@ func modelCatalogState(t *testing.T, catalog string) *RootState {
 	path := liteLLMModelsAssetPath(state)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0755))
 	require.NoError(t, os.WriteFile(path, []byte(catalog), 0644))
+	writeGatewayCallbacks(t, state)
 	return state
 }
 
