@@ -408,8 +408,8 @@ func TestShippedAdaptersThatStopBeforeDownHaveAStopScript(t *testing.T) {
 		orch := filepath.Base(filepath.Dir(path))
 		manifest, err := LoadOrchManifest(root, orch)
 		require.NoError(t, err)
-		if _, hasStop := StopScript(root, orch); manifest.StopBeforeDown {
-			require.True(t, hasStop, orch)
+		if manifest.StopBeforeDown {
+			require.FileExists(t, filepath.Join(root, "orchestrators", orch, "stop.sh"))
 		}
 	}
 }

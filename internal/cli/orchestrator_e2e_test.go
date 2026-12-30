@@ -720,7 +720,12 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 	}
 
 	runE2EStep(t, e2eCommandStepAt("after-start", "doctor"), func(t *testing.T) {
-		runE2ECommand(t, root, tb, "doctor", lab)
+		output := runE2ECommand(t, root, tb, "doctor", lab)
+		runE2EAssert(t, "assert:missing-agent-doctors-reported", func(t *testing.T) {
+			for _, agent := range e2eAgents(t, state.RepoDir, orch) {
+				require.Contains(t, output, fmt.Sprintf("agent %q has no doctor.sh", agent))
+			}
+		})
 	})
 
 	for _, args := range [][]string{{"destroy", "--yes", "--dry-run"}, {"observe", "rm", "--volumes", "--dry-run"}, {"observe", "reset", "--rotate-secrets", "--dry-run"}} {
