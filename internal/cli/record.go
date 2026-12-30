@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -29,6 +30,8 @@ import (
 	"github.com/taxiway-sh/taxiway/internal/recording"
 )
 
+const recordingsMoveGuide = "https://github.com/taxiway-sh/taxiway/blob/main/docs/how-to/recordings.md#after-a-move"
+
 const labRecordingDir = LabRecordingsRoot
 
 const (
@@ -46,8 +49,13 @@ var recordPromptTemplates embed.FS
 
 func newRecordCmd(state *RootState) *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "record",
-		Short: "Manage lab recordings",
+		Use:         "record",
+		Short:       "Manage lab recordings",
+		Args:        cobra.NoArgs,
+		Annotations: map[string]string{"skipDriver": "true"},
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return cmd.Help()
+		},
 	}
 	cmd.AddCommand(
 		newRecordStartCmd(state),
@@ -67,10 +75,7 @@ func newRecordStartCmd(state *RootState) *cobra.Command {
 		Short:             "Start recording a lab shell",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -89,10 +94,7 @@ func newRecordStopCmd(state *RootState) *cobra.Command {
 		Long:              "Stop a running lab recording.\n\nWhen --name is omitted, Taxiway stops the latest active recording.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -110,10 +112,8 @@ func newRecordListCmd(state *RootState) *cobra.Command {
 		Short:             "List lab recordings",
 		Args:              cobra.MaximumNArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) > 0 && args[0] == "help" {
-				return cmd.Help()
-			}
+		Annotations:       map[string]string{"skipDriver": "true"},
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			if len(args) > 0 {
 				return validateLabArg(args[0])
 			}
@@ -135,13 +135,10 @@ func newRecordRmCmd(state *RootState) *cobra.Command {
 		Use:               "rm <lab> (--name <name> | --id <id>)",
 		Aliases:           []string{"remove", "delete"},
 		Short:             "Remove a lab recording",
-		Long:              "Remove a lab recording.\n\nRemoval is explicit: pass --name for a unique name or --id for a specific recording. Use --force to stop an active recording before removing it.",
+		Long:              "Remove a lab recording.\n\nRemoval is explicit: pass --name for a unique name or --id for a specific recording. Use --force to stop an active recording before removing it.\n\nWhen the cast file cannot be deleted, the command fails and the recording stays listed.",
 		Args:              cobra.RangeArgs(1, 2),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			if err := validateLabArg(args[0]); err != nil {
 				return err
 			}
@@ -182,10 +179,7 @@ func newRecordPlayerCmd(state *RootState) *cobra.Command {
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		Annotations:       map[string]string{"skipDriver": "true"},
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -250,10 +244,7 @@ Supported runners:
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
 		Annotations:       map[string]string{"skipDriver": "true"},
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			if err := validateLabArg(args[0]); err != nil {
 				return err
 			}
@@ -281,7 +272,13 @@ Supported runners:
 	cmd.Flags().BoolVar(&promptOnly, "prompt-only", false, "print the generated prompt without launching an agent runner")
 	cmd.Flags().BoolVar(&interactive, "interactive", false, "launch the selected runner in its native interactive UI")
 	cmd.Flags().StringVar(&runnerName, "runner", "", "agent runner for this invocation (codex or claude-code; overrides TAXIWAY_ANALYZE_RUNNER)")
+	runners := make([]string, len(supportedAnalyzeRunners))
+	for i, runner := range supportedAnalyzeRunners {
+		runners[i] = runner.Name
+	}
+	completeValues(cmd, "runner", runners...)
 	cmd.Flags().StringVar(&detailLevel, "detail", detailLevel, "analysis detail level (summary or full)")
+	completeValues(cmd, "detail", analysisDetailSummary, analysisDetailFull)
 	cmd.Flags().StringVar(&language, "language", "", `analysis output language code (for example "en" (English), "ja" (Japanese), or "kok" (Konkani))`)
 	cmd.Flags().BoolVar(&noProgress, "no-progress", false, "disable progress messages on stderr")
 	cmd.Flags().BoolVar(&pretty, "pretty", false, "render the final Markdown analysis for the terminal")
@@ -314,9 +311,12 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	store := recording.NewStore(stateDir, lab)
-	idx, err := store.Load()
+	idx, err := store.LoadValid()
 	if err != nil {
 		return err
+	}
+	if err := idx.InvalidError(func(s recording.Session) bool { return s.State == recording.StateRecording }); err != nil {
+		return fmt.Errorf("a recording of lab %q is marked active, but its entry cannot be used; correct or delete that entry before starting a new one: %w", lab, err)
 	}
 	if active, ok := idx.LatestActive(); ok {
 		if recordingStateNow(ctx, state, active) == recordingEnded {
@@ -339,6 +339,13 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 	if err := checkRecordingMount(ctx, d, driverID); err != nil {
 		return err
 	}
+	options, err := inspectRecorder(ctx, d, driverID, target)
+	if errors.Is(err, errAsciinemaCheck) {
+		return fmt.Errorf("%w\nIf asciinema is broken in the lab, run: %s bootstrap -- %s", err, taxiwayCommand(state), shellQuote(lab))
+	}
+	if err != nil {
+		return err
+	}
 	session := recording.Session{
 		ID:              recordingID,
 		Name:            name,
@@ -358,8 +365,14 @@ func runRecordStartAt(cmd *cobra.Command, state *RootState, lab, name string, no
 	}
 
 	// Save first: interrupted or ambiguous launches remain visible and recoverable.
-	if err := startRecordingProcess(ctx, d, driverID, target, recorderSession, castlab); err != nil {
+	if err := startRecordingProcess(ctx, d, driverID, target, recorderSession, castlab, options); err != nil {
 		return err
+	}
+	if castIsOnlyInLab(ctx, d, driverID, castlab, castHost) {
+		fmt.Fprintf(cmd.OutOrStdout(), "Recording started: %s\n", name)
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: lab %q writes the cast, but the file is not visible here yet: %s\nIf it does not appear, the lab may still use the folders mounted at its creation, before the state directory moved. Then run: %s record stop -- %s\nTo record in this lab again, see \"After A Move\": %s\n",
+			lab, castHost, taxiwayCommand(state), shellQuote(lab), recordingsMoveGuide)
+		return nil
 	}
 
 	fmt.Fprintf(cmd.OutOrStdout(), "Recording started: %s\nCast: %s\n", name, castHost)
@@ -376,7 +389,7 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	store := recording.NewStore(stateDir, lab)
-	idx, err := store.Load()
+	idx, err := store.LoadValid()
 	if err != nil {
 		return err
 	}
@@ -390,6 +403,11 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 		session, ok = idx.LatestActive()
 	}
 	if !ok {
+		if err := idx.InvalidError(func(s recording.Session) bool {
+			return s.State == recording.StateRecording && (name == "" || s.Name == name)
+		}); err != nil {
+			return err
+		}
 		return fmt.Errorf("no active recording found for lab %q", lab)
 	}
 
@@ -411,7 +429,7 @@ func runRecordStop(cmd *cobra.Command, state *RootState, lab, name string) error
 		return err
 	}
 	if ended {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recording %q had already ended, with the session it recorded or with the lab; its cast stops there.\n", session.Name)
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: the tmux session of recording %q was already closed, for example because the agent restarted or the lab stopped. Its cast can miss what followed.\n", session.Name)
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Recording stopped: %s\nCast: %s\n", session.Name, session.CastPathHost)
 	return nil
@@ -431,8 +449,9 @@ func recordingStateNow(ctx context.Context, state *RootState, session recording.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	id := idName(session.Lab)
-	ref, err := loadLabRef(ctx, state, id)
-	if err != nil {
+	// `record list` selects no driver, so the reference is read from its file.
+	ref, ok, err := config.ReadLabRef(config.StateDir(state.Flags.StateDir, state.RepoDir), id)
+	if err != nil || !ok {
 		return saved
 	}
 	d, err := driverForRef(state, ref)
@@ -455,20 +474,23 @@ func recordingStateNow(ctx context.Context, state *RootState, session recording.
 func runRecordList(cmd *cobra.Command, state *RootState, lab string) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	store := recording.NewStore(stateDir, lab)
-	idx, err := store.Load()
+	idx, err := store.LoadValid()
 	if err != nil {
 		return err
 	}
+	invalidErr := idx.InvalidError(nil)
 	if len(idx.Sessions) == 0 {
-		fmt.Fprintln(cmd.OutOrStdout(), "(no recordings found)")
-		return nil
+		if invalidErr == nil {
+			fmt.Fprintln(cmd.OutOrStdout(), "(no recordings found)")
+		}
+		return invalidErr
 	}
 	rows := make([]recordListRow, 0, len(idx.Sessions))
 	for _, session := range idx.Sessions {
 		rows = append(rows, recordListRowFromSession(session, recordingStateNow(cmd.Context(), state, session)))
 	}
 	printRecordListRows(cmd.OutOrStdout(), false, rows)
-	return nil
+	return invalidErr
 }
 
 func runRecordListAll(cmd *cobra.Command, state *RootState) error {
@@ -488,10 +510,13 @@ func runRecordListAll(cmd *cobra.Command, state *RootState) error {
 			continue
 		}
 		store := recording.NewStore(stateDir, entry.Name())
-		idx, err := store.Load()
+		idx, err := store.LoadValid()
 		if err != nil {
 			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recordings for lab %q: %v\n", entry.Name(), err)
 			continue
+		}
+		for _, invalid := range idx.Invalid {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recordings for lab %q: %v\n", entry.Name(), invalid.Err)
 		}
 		sessions = append(sessions, idx.Sessions...)
 	}
@@ -576,18 +601,28 @@ func runRecordRmByID(cmd *cobra.Command, state *RootState, lab, recordingID stri
 func removeRecording(cmd *cobra.Command, state *RootState, lab, name, recordingID string, force bool) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	store := recording.NewStore(stateDir, lab)
-	idx, err := store.Load()
+	idx, err := store.LoadValid()
 	if err != nil {
 		return err
 	}
+	matches := func(s recording.Session) bool {
+		return (recordingID != "" && s.ID == recordingID) || (recordingID == "" && s.Name == name)
+	}
+	ambiguous := fmt.Errorf("recording name %q is ambiguous for lab %q; use --id from record list", name, lab)
 	selected := -1
 	for i, candidate := range idx.Sessions {
-		if (recordingID != "" && candidate.ID == recordingID) || (recordingID == "" && candidate.Name == name) {
+		if matches(candidate) {
 			if selected != -1 {
-				return fmt.Errorf("recording name %q is ambiguous for lab %q; use --id from record list", name, lab)
+				return ambiguous
 			}
 			selected = i
 		}
+	}
+	if err := idx.InvalidError(matches); err != nil {
+		if selected >= 0 && recordingID == "" {
+			return ambiguous
+		}
+		return err
 	}
 	if selected < 0 {
 		return fmt.Errorf("recording %q not found for lab %q", name+recordingID, lab)
@@ -614,17 +649,34 @@ func removeRecording(cmd *cobra.Command, state *RootState, lab, name, recordingI
 			idx.Upsert(session)
 			return err
 		}
+		now := time.Now().UTC()
+		session.State = recording.StateStopped
+		session.StoppedAt = &now
 	}
+	// Save first: a failed save must not lose the cast.
 	if err := store.Save(idx); err != nil {
 		return err
 	}
-	if session.CastPathHost != "" {
-		if err := store.RemoveCast(session); err != nil && !os.IsNotExist(err) {
-			fmt.Fprintf(cmd.ErrOrStderr(), "Warning: recording removed from index, but cast %s could not be deleted: %v\n", session.CastPathHost, err)
+	if err := store.RemoveCast(session); err != nil && !errors.Is(err, os.ErrNotExist) {
+		err = fmt.Errorf("cast %s could not be deleted: %w", session.CastPathHost, err)
+		if saveErr := listRecordingAgain(store, session); saveErr != nil {
+			return errors.Join(err, fmt.Errorf("recording %q is no longer listed, delete its cast by hand: %w", session.Name, saveErr))
 		}
+		return fmt.Errorf("%w\nRecording %q is still listed. Solve the cause, then run: %s record rm --id %s -- %s",
+			err, session.Name, taxiwayCommand(state), session.ID, shellQuote(lab))
 	}
 	fmt.Fprintf(cmd.OutOrStdout(), "Recording removed: %s\n", session.Name)
 	return nil
+}
+
+// listRecordingAgain reads the index again: another command may have changed it.
+func listRecordingAgain(store recording.Store, session recording.Session) error {
+	idx, err := store.LoadValid()
+	if err != nil {
+		return err
+	}
+	idx.Upsert(session)
+	return store.Save(idx)
 }
 
 func recordingCastDisplay(session recording.Session) string {
@@ -1481,25 +1533,133 @@ func openBrowserURL(url string) error {
 	return exec.Command(opener, args...).Run()
 }
 
-func startRecordingProcess(ctx context.Context, d driver.Driver, id string, target shellTarget, recorderSession, castPath string) error {
+// errAsciinemaCheck is a failure that another bootstrap can repair.
+var errAsciinemaCheck = errors.New("cannot check asciinema")
+
+// recorderOptions depends on the asciinema of the lab and on who uses its session.
+type recorderOptions struct {
+	formatArgs   string
+	cols, rows   int
+	resizeTarget bool
+	fitRecorder  bool
+}
+
+// inspectRecorder chooses how to record. asciinema 3 writes asciicast v3 unless
+// told otherwise, while analysis reads v2. It follows the size of the recorder's
+// tmux session: --window-size would fix the size and cut what a larger terminal,
+// attached later, shows. With asciinema 3, a session that somebody watches keeps
+// its size, and the recorder starts with room for all of it and for its status line;
+// a lab shell opened later resizes both to its terminal, which leaves out one row.
+func inspectRecorder(ctx context.Context, d driver.Driver, id string, target shellTarget) (recorderOptions, error) {
+	options := recorderOptions{cols: recordingDefaultCols, rows: recordingDefaultRows, resizeTarget: true}
+	help := labOutput{limit: 1 << 20}
+	res, err := d.Exec(ctx, id, driver.ExecRequest{Argv: []string{"asciinema", "rec", "--help"}, Stdout: &help})
+	if err != nil {
+		return options, fmt.Errorf("%w: %w", errAsciinemaCheck, err)
+	}
+	if res.ExitCode != 0 {
+		return options, fmt.Errorf("%w: exit code %d", errAsciinemaCheck, res.ExitCode)
+	}
+	if !strings.Contains(help.String(), "--output-format") {
+		return options, nil
+	}
+	options.formatArgs = " --output-format asciicast-v2"
+	options.fitRecorder = true
+	// startRecordingProcess needs it. It is part of Ubuntu, in util-linux. As there, a
+	// shell stays its parent, which the last command ensures: the process that starts a
+	// command in a Docker lab ends at once, and the kernel could then kill this check.
+	res, err = d.Exec(ctx, id, driver.ExecRequest{Argv: []string{"/bin/sh", "-c", "setpriv --pdeathsig KILL true; exit $?"}})
+	if err != nil {
+		return options, fmt.Errorf("cannot check setpriv: %w", err)
+	}
+	if res.ExitCode != 0 {
+		return options, fmt.Errorf("cannot run setpriv --pdeathsig in the lab: exit code %d. Recording with asciinema 3 needs it, from the util-linux package", res.ExitCode)
+	}
+	if !target.RequiresTmux || target.SessionName == "" {
+		return options, nil
+	}
+	size := labOutput{limit: 1 << 20}
+	// A login profile can print text without a final newline: the answer starts on a
+	// line of its own.
+	res, err = d.Exec(ctx, id, driver.ExecRequest{
+		Argv: []string{"/bin/sh", "-c", "echo; exec tmux list-clients -t " + shellQuote(target.SessionName) +
+			" -F '#{client_flags} #{window_width} #{window_height} #{status}'"},
+		Stdout: &size,
+	})
+	if err != nil || res.ExitCode != 0 {
+		return options, nil
+	}
+	if cols, rows, ok := watchedSessionSize(size.String()); ok {
+		options.cols, options.rows, options.resizeTarget = cols, rows, false
+	}
+	return options, nil
+}
+
+// watchedSessionSize reads one line per attached client, "<client flags> <columns>
+// <rows> <status line>", and returns the size of a terminal that shows the whole
+// session. A client with ignore-size has no say in that size and does not count: a
+// recorder is one, and its client can still be there when its session is gone.
+// Other lines are left out, since a login profile can print some. ok is false when
+// nobody watches or when the answer is not one that tmux can give.
+func watchedSessionSize(answer string) (cols, rows int, ok bool) {
+	const tmuxMaximum = 10000
+	for _, line := range strings.Split(answer, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 4 {
+			continue
+		}
+		flags := strings.Split(fields[0], ",")
+		if !slices.Contains(flags, "attached") || slices.Contains(flags, "ignore-size") {
+			continue
+		}
+		cols, colsErr := strconv.Atoi(fields[1])
+		rows, rowsErr := strconv.Atoi(fields[2])
+		statusRows := slices.Index([]string{"off", "on", "2", "3", "4", "5"}, fields[3])
+		if colsErr != nil || rowsErr != nil || statusRows < 0 || min(cols, rows) < 1 || max(cols, rows) > tmuxMaximum {
+			continue
+		}
+		return cols, rows + statusRows, true
+	}
+	return 0, 0, false
+}
+
+func startRecordingProcess(ctx context.Context, d driver.Driver, id string, target shellTarget, recorderSession, castPath string, options recorderOptions) error {
 	attachCommand := target.AttachCommand
 	if target.RequiresTmux && target.SessionName != "" {
 		attachCommand = "tmux attach-session -f read-only,ignore-size -t " + target.SessionName
 	}
 	attachCommand = "tmux set-option -t " + shellQuote(recorderSession) + " @taxiway-recorder-client \"$(tty)\" && exec " + attachCommand
 	resizeTargetCmd := ""
-	if target.RequiresTmux && target.SessionName != "" {
+	if options.resizeTarget && target.RequiresTmux && target.SessionName != "" {
 		resizeTargetCmd = fmt.Sprintf(
 			"tmux resize-window -t %s -x %d -y %d 2>/dev/null || true; ",
 			target.SessionName,
-			recordingDefaultCols,
-			recordingDefaultRows,
+			options.cols,
+			options.rows,
 		)
 	}
-	recordCmd := resizeTargetCmd + fmt.Sprintf("tmux new-session -d -x %d -y %d", recordingDefaultCols, recordingDefaultRows) +
+	paneCmd := "asciinema rec --overwrite" + options.formatArgs + " -c " + shellQuote(attachCommand) + " " + shellQuotePath(castPath)
+	if options.fitRecorder {
+		// tmux 3.4 gives a new session the size of an attached terminal, whatever -x
+		// and -y say. The recorder takes its own size first, and waits up to a second
+		// for tmux to apply it, so that the cast starts with it. Fixed in tmux 3.6:
+		// https://github.com/tmux/tmux/issues/4268. #9 tracks the removal of
+		// this resize and wait.
+		//
+		// When its tmux session is killed, asciinema 3.2.1 can go on recording until the
+		// lab session ends: if it sees the end of its terminal before the hangup, it does
+		// not end its command (Session::run in its src/session.rs). As a mitigation, this
+		// shell stays its parent, which the last command ensures, and the kernel ends
+		// asciinema with the shell. #9 also tracks the removal of setpriv.
+		paneCmd = fmt.Sprintf(
+			"tmux resize-window -t %[1]s -x %[2]d -y %[3]d 2>/dev/null || true; i=0; until test \"$(stty size)\" = \"%[3]d %[2]d\" || test $i -ge 20; do i=$((i+1)); sleep 0.05; done; setpriv --pdeathsig KILL ",
+			shellQuote(recorderSession), options.cols, options.rows,
+		) + paneCmd + "; exit $?"
+	}
+	recordCmd := resizeTargetCmd + fmt.Sprintf("tmux new-session -d -x %d -y %d", options.cols, options.rows) +
 		" -s " + shellQuote(recorderSession) +
 		" -c " + shellQuotePath(target.Workdir) +
-		" " + shellQuote("asciinema rec --overwrite -c "+shellQuote(attachCommand)+" "+shellQuotePath(castPath))
+		" " + shellQuote(paneCmd)
 	res, err := d.Exec(ctx, id, driver.ExecRequest{
 		Argv: []string{"/bin/sh", "-c", recordCmd},
 	})
@@ -1525,9 +1685,31 @@ func checkRecordingMount(ctx context.Context, d driver.Driver, id string) error 
 		return fmt.Errorf("cannot check recording mount: %w", err)
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("recording mount %s is not available in lab %q; recreate or update the lab so it mounts the recordings state directory", labRecordingDir, lab)
+		return fmt.Errorf("lab %q cannot write to its recordings folder, %s\n"+
+			"If the state directory moved since the lab was created, the lab still uses its old path. Nothing needs to be deleted, see \"After A Move\": %s\n"+
+			"If the folder was never mounted, only a new lab gets it. "+labDeletionWarning, lab, labRecordingDir, recordingsMoveGuide, lab)
 	}
 	return nil
+}
+
+// castIsOnlyInLab reports a cast that the lab has and that this host does not show
+// yet: the lab may write to another host folder, or the shared folder is slow. The
+// lab itself waits for its cast, so a recorder that is slow to start is not reported.
+func castIsOnlyInLab(ctx context.Context, d driver.Driver, id, castPath, castHost string) bool {
+	answer := labOutput{limit: 1 << 10}
+	wait := "for i in $(seq 50); do if test -f " + shellQuote(castPath) + "; then echo present; exit 0; fi; sleep 0.1; done"
+	res, err := d.Exec(ctx, id, driver.ExecRequest{Argv: []string{"/bin/sh", "-c", wait}, Stdout: &answer})
+	if err != nil || res.ExitCode != 0 || strings.TrimSpace(answer.String()) != "present" {
+		return false
+	}
+	// A shared folder may show a new file on the host a moment later.
+	for range 20 {
+		if _, err := os.Lstat(castHost); !errors.Is(err, os.ErrNotExist) {
+			return false
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return true
 }
 
 func stopRecordingProcess(ctx context.Context, d driver.Driver, id, recorderSession string) error {

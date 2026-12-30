@@ -296,14 +296,15 @@ func indexOf(items []string, want string) int {
 	return -1
 }
 
-func agentEnvValues(logs []map[string]string) []string {
-	var values []string
-	for _, env := range logs {
-		if agent := env["TAXIWAY_AGENT"]; agent != "" {
-			values = append(values, agent)
+// agentsOfScripts returns the agent of each agents/<agent>/<script> path.
+func agentsOfScripts(paths []string) []string {
+	var agents []string
+	for _, path := range paths {
+		if dir := filepath.Dir(path); filepath.Base(filepath.Dir(dir)) == "agents" {
+			agents = append(agents, filepath.Base(dir))
 		}
 	}
-	return values
+	return agents
 }
 
 // ---- taxiway up tests ----
@@ -598,8 +599,7 @@ func TestUp_AuthRunsBeforeStartByDefault(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, mock.InteractiveExecLog, 1)
-	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "auth.sh")
-	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "TAXIWAY_AGENT=claude-code")
+	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "/agents/claude-code/auth.sh")
 	require.Equal(t, LabWorkRoot, mock.InteractiveExecLog[0].Workdir)
 
 	authOrder := indexOf(mock.CallLog, "interactive:auth.sh")
@@ -621,8 +621,8 @@ func TestUp_AuthRunsMultipleAgentsBeforeStartByDefault(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Len(t, mock.InteractiveExecLog, 2)
-	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "TAXIWAY_AGENT=claude-code")
-	require.Contains(t, strings.Join(mock.InteractiveExecLog[1].Argv, " "), "TAXIWAY_AGENT=codex")
+	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "/agents/claude-code/auth.sh")
+	require.Contains(t, strings.Join(mock.InteractiveExecLog[1].Argv, " "), "/agents/codex/auth.sh")
 
 	firstAuthOrder := indexOf(mock.CallLog, "interactive:auth.sh")
 	startOrder := indexOf(mock.CallLog, "exec:start.sh")
@@ -699,8 +699,8 @@ func TestUp_HelpDescribesAuthAndAvoidsDuplicateTypeDefault(t *testing.T) {
 	require.Contains(t, out, "run:     gateway -> workspace -> auth -> start")
 	require.Contains(t, out, "--skip-gateway")
 	require.Contains(t, out, "By default, taxiway up runs prepare then run.")
-	require.Contains(t, out, "--type <orch>   required when creating a new lab (defaults to claude-code)")
-	require.Contains(t, out, "ignored when resuming — type is read from ref.json instead")
+	require.Contains(t, out, "--type <orch>   orchestrator of a new lab (defaults to claude-code)")
+	require.Contains(t, out, "an existing lab keeps its type; another one is refused")
 	require.Contains(t, out, "--prepare-only")
 	require.Contains(t, out, "--skip-auth-check")
 	require.Contains(t, out, "skip declared agent authentication checks before start")
@@ -738,7 +738,7 @@ func TestUp_InstallAndVerifyRunDeclaredAgentLifecycle(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	require.ElementsMatch(t, []string{"claude-code", "codex", "claude-code", "codex"}, agentEnvValues(mock.ExecEnvLog))
+	require.ElementsMatch(t, []string{"claude-code", "codex", "claude-code", "codex"}, agentsOfScripts(mock.ExecPathLog))
 }
 
 // TestUp_DoctorNotInPipeline: up never calls lab-doctor.sh regardless of state.
@@ -1299,6 +1299,7 @@ func TestPrepareCommandRunsPrepareSegment(t *testing.T) {
 	require.False(t, phases.Done(stateDir, id, phases.PhaseAuth), "auth should not be marked")
 	require.False(t, phases.Done(stateDir, id, phases.PhaseStart), "start should not be marked")
 	require.False(t, containsStr(mock.ExecLog, "start.sh"), "start should not run during prepare")
+	require.Contains(t, mock.ExecPathLog, LabRepoRoot+"/orchestrators/gastown/install.sh")
 }
 
 func TestRunCommandRunsRunSegment(t *testing.T) {
@@ -1676,6 +1677,154 @@ func TestDown_StopsLab(t *testing.T) {
 	st, err := state.Driver.Status(testCtx(t), idName("gastown"))
 	require.NoError(t, err)
 	require.Equal(t, "stopped", st.State)
+}
+
+// buildStopBeforeDownRoot has a running lab whose adapter asks for its stop.sh before down.
+func buildStopBeforeDownRoot(t *testing.T) (*cobra.Command, *RootState, *driver.MockDriver, *bytes.Buffer, *bytes.Buffer) {
+	t.Helper()
+	root, state, mock, stdout, stderr := buildUpTestRoot(t)
+	adapter := filepath.Join(state.RepoDir, "orchestrators", "gastown")
+	require.NoError(t, os.WriteFile(filepath.Join(adapter, "manifest.yaml"), []byte("name: gastown\nstop_before_down: true\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(adapter, "stop.sh"), []byte("#!/bin/bash\n"), 0o755))
+	require.NoError(t, mock.Create(testCtx(t), idName("gastown"), driver.CreateOptions{}))
+	require.NoError(t, mock.WriteLabRef(testCtx(t), idName("gastown"), config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "mock"}))
+	orig := stopLabLiteLLMSidecarForDown
+	stopLabLiteLLMSidecarForDown = func(context.Context, *RootState, config.LabRef) error { return nil }
+	t.Cleanup(func() { stopLabLiteLLMSidecarForDown = orig })
+	return root, state, mock, stdout, stderr
+}
+
+func requireLabStopped(t *testing.T, d driver.Driver) {
+	t.Helper()
+	running, err := d.Running(testCtx(t), idName("gastown"))
+	require.NoError(t, err)
+	require.False(t, running)
+}
+
+func TestDown_StopsTheOrchestratorWhileTheLabRuns(t *testing.T) {
+	root, _, mock, stdout, stderr := buildStopBeforeDownRoot(t)
+	var calls [][]string
+	ranInRunningLab := false
+	mock.ExecResponder = func(id string, req driver.ExecRequest) driver.MockExecResponse {
+		calls = append(calls, req.Argv)
+		ranInRunningLab, _ = mock.Running(context.Background(), id)
+		require.Nil(t, req.Events, "their reader would wait longer than the limit")
+		return driver.MockExecResponse{}
+	}
+
+	_, errOut, err := execUpRoot(t, root, stdout, stderr, "down", "gastown")
+
+	require.NoError(t, err)
+	require.Equal(t, [][]string{{"env", "TAXIWAY_GUEST_KIND=container", "TAXIWAY_LAB=gastown", "bash", "/lab/orchestrators/gastown/stop.sh"}}, calls)
+	require.True(t, ranInRunningLab)
+	require.NotContains(t, errOut, "WARN")
+	requireLabStopped(t, mock)
+
+	// A second down finds the lab stopped: nothing to run and nothing to report.
+	_, errOut, err = execUpRoot(t, root, stdout, stderr, "down", "gastown")
+	require.NoError(t, err)
+	require.Len(t, calls, 1)
+	require.NotContains(t, errOut, "WARN")
+	require.NotContains(t, errOut, "Stopping its agents first")
+}
+
+func TestDown_StopsTheLabWhenTheOrchestratorDoesNotStop(t *testing.T) {
+	for name, test := range map[string]struct {
+		response driver.MockExecResponse
+		reason   string
+	}{
+		"the script fails":             {driver.MockExecResponse{ExitCode: 1, Stderr: "supervisor still running\n"}, "exit code 1"},
+		"the script is not in the lab": {driver.MockExecResponse{ExitCode: 127}, "stop script is missing in the lab"},
+		"the command cannot run":       {driver.MockExecResponse{Err: errors.New("no answer")}, "no answer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root, _, mock, stdout, stderr := buildStopBeforeDownRoot(t)
+			mock.ExecResponder = func(string, driver.ExecRequest) driver.MockExecResponse { return test.response }
+
+			_, errOut, err := execUpRoot(t, root, stdout, stderr, "down", "gastown")
+
+			require.NoError(t, err)
+			require.Equal(t, 1, strings.Count(errOut, "WARN"))
+			require.Contains(t, errOut, `the agents of lab "gastown" could not be stopped first`)
+			require.Contains(t, errOut, test.reason)
+			requireLabStopped(t, mock)
+		})
+	}
+}
+
+// unknownStateDriver cannot tell whether a lab runs.
+type unknownStateDriver struct{ *driver.MockDriver }
+
+func (unknownStateDriver) Running(context.Context, string) (bool, error) {
+	return false, errors.New("no answer from the driver")
+}
+
+func TestDown_WarnsWhenItCannotTellWhetherTheLabRuns(t *testing.T) {
+	root, state, mock, stdout, stderr := buildStopBeforeDownRoot(t)
+	state.Driver = unknownStateDriver{mock}
+
+	_, errOut, err := execUpRoot(t, root, stdout, stderr, "down", "gastown")
+
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(errOut, "WARN"))
+	require.Contains(t, errOut, "no answer from the driver")
+	require.Empty(t, mock.ExecLog)
+	requireLabStopped(t, mock)
+}
+
+// hangingExecDriver has a guest whose commands end only when their context does.
+type hangingExecDriver struct{ *driver.MockDriver }
+
+func (d hangingExecDriver) Exec(ctx context.Context, _ string, _ driver.ExecRequest) (driver.ExecResult, error) {
+	select {
+	case <-ctx.Done():
+		return driver.ExecResult{ExitCode: -1}, driver.ErrExecTimeout
+	case <-time.After(30 * time.Second):
+		return driver.ExecResult{}, nil
+	}
+}
+
+func TestDown_LimitsTheStopOfTheOrchestrator(t *testing.T) {
+	root, state, mock, stdout, stderr := buildStopBeforeDownRoot(t)
+	state.Driver = hangingExecDriver{mock}
+	orig := stopBeforeDownTimeout
+	stopBeforeDownTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { stopBeforeDownTimeout = orig })
+
+	_, errOut, err := execUpRoot(t, root, stdout, stderr, "down", "gastown")
+
+	require.NoError(t, err)
+	require.Equal(t, 1, strings.Count(errOut, "WARN"))
+	require.Contains(t, errOut, "did not stop within 50ms; stopping the lab anyway")
+	requireLabStopped(t, mock)
+}
+
+func TestDown_RunsNoStopScriptUnlessTheAdapterAsks(t *testing.T) {
+	root, state, mock, stdout, stderr := buildStopBeforeDownRoot(t)
+	require.NoError(t, os.WriteFile(filepath.Join(state.RepoDir, "orchestrators", "gastown", "manifest.yaml"), []byte("name: gastown\n"), 0o644))
+
+	_, errOut, err := execUpRoot(t, root, stdout, stderr, "down", "gastown")
+
+	require.NoError(t, err)
+	require.Empty(t, mock.ExecLog)
+	require.NotContains(t, errOut, "Stopping its agents first")
+	requireLabStopped(t, mock)
+}
+
+func TestDownDryRunShowsTheStopOfTheOrchestrator(t *testing.T) {
+	root, _, mock, stdout, stderr := buildStopBeforeDownRoot(t)
+
+	out, _, err := execUpRoot(t, root, stdout, stderr, "down", "gastown", "--dry-run")
+
+	require.NoError(t, err)
+	require.Less(t, strings.Index(out, "Stopping the agents, for up to 30s"), strings.Index(out, "Stopping lab runtime"))
+	require.Contains(t, out, "Stopping the agents, for up to 30s")
+	require.Empty(t, mock.ExecLog)
+
+	require.NoError(t, mock.Stop(testCtx(t), idName("gastown")))
+	out, _, err = execUpRoot(t, root, stdout, stderr, "down", "gastown", "--dry-run")
+	require.NoError(t, err)
+	require.NotContains(t, out, "Stopping the agents")
 }
 
 func TestDown_StopsLabLiteLLMSidecar(t *testing.T) {
@@ -2425,6 +2574,24 @@ func TestAnotherRepositoryIsRefused(t *testing.T) {
 			require.Equal(t, before.Workspace, after.Workspace)
 		})
 	}
+}
+
+func TestUpAcceptsARepositoryWhenNoneIsSaved(t *testing.T) {
+	root, state, _, stdout, stderr := buildWorkspaceTestRoot(t)
+	id := idName("claude-code")
+	require.NoError(t, state.Driver.Create(testCtx(t), id, driver.CreateOptions{}))
+	require.NoError(t, state.Driver.WriteLabRef(testCtx(t), id, config.LabRef{
+		Lab: "claude-code", Orch: "claude-code", Driver: "mock", Workspace: &config.Workspace{},
+	}))
+
+	_, _, err := execUpRoot(t, root, stdout, stderr,
+		"up", "claude-code", "--repo", "https://github.com/org/repo1", "--prepare-only")
+
+	require.NoError(t, err)
+	saved, ok, err := state.Driver.ReadLabRef(testCtx(t), id)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, &config.Workspace{Repo: "https://github.com/org/repo1"}, saved.Workspace)
 }
 
 func TestRefusedWorkspaceCommandSavesNothing(t *testing.T) {

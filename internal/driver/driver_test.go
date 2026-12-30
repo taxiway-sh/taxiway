@@ -43,6 +43,7 @@ func TestMock_LifecycleRoundTrip(t *testing.T) {
 	st, err := m.Status(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, "running", st.State)
+	require.False(t, st.Created.IsZero())
 
 	// Stop
 	require.NoError(t, m.Stop(ctx, id))
@@ -92,6 +93,7 @@ func TestMock_List(t *testing.T) {
 
 	names := make(map[string]string)
 	for _, s := range list {
+		require.False(t, s.Created.IsZero(), s.Name)
 		names[s.Name] = s.State
 	}
 	require.Equal(t, "running", names["taxiway-gastown"])

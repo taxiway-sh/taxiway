@@ -41,15 +41,12 @@ func newLabAuthCmd(state *RootState) *cobra.Command {
 		Short:             "Run agent authentication interactively",
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			if err := validateLabArg(args[0]); err != nil {
 				return err
 			}
 			for _, agent := range args[1:] {
-				if err := config.ValidateOrchName(agent); err != nil {
+				if err := config.ValidateAgentName(agent); err != nil {
 					return err
 				}
 			}
@@ -152,11 +149,7 @@ func runAuth(ctx context.Context, state *RootState, ref config.LabRef, requireAu
 			return fmt.Errorf("auth agent %q has no agents/%s/auth.sh", agent, agent)
 		}
 
-		agentEnv := make(map[string]string, len(env)+1)
-		for k, v := range env {
-			agentEnv[k] = v
-		}
-		agentEnv["TAXIWAY_AGENT"] = agent
+		agentEnv := maps.Clone(env)
 		authMode, err := injectAgentAuthEnv(state.RepoDir, agent, agentEnv)
 		if err != nil {
 			return err
@@ -184,9 +177,9 @@ func runAuth(ctx context.Context, state *RootState, ref config.LabRef, requireAu
 		_ = sink.Handle(ctx, event.Event{
 			Type:      event.TypePhase,
 			LabName:   id,
-			Source:    agent,
+			Source:    "taxiway",
 			Timestamp: time.Now().UTC(),
-			Fields:    map[string]any{"phase": "start"},
+			Fields:    map[string]any{"phase": "start", "agent": agent},
 		})
 
 		d, err := driverForRef(state, ref)
@@ -203,13 +196,15 @@ func runAuth(ctx context.Context, state *RootState, ref config.LabRef, requireAu
 			Argv:    argv,
 		})
 
-		_ = sink.Handle(ctx, event.Event{
-			Type:      event.TypePhase,
-			LabName:   id,
-			Source:    agent,
-			Timestamp: time.Now().UTC(),
-			Fields:    map[string]any{"phase": "done"},
-		})
+		if authErr == nil {
+			_ = sink.Handle(ctx, event.Event{
+				Type:      event.TypePhase,
+				LabName:   id,
+				Source:    "taxiway",
+				Timestamp: time.Now().UTC(),
+				Fields:    map[string]any{"phase": "done", "agent": agent},
+			})
+		}
 		closeSink()
 
 		if authErr != nil {
@@ -238,9 +233,6 @@ func injectAgentAuthEnv(repoDir, agent string, env map[string]string) (*config.A
 			agent, strings.Join(slices.Sorted(maps.Keys(manifest.Auth.Modes)), ", "), authModeSetting)
 	}
 	env["TAXIWAY_AUTH_MODE"] = mode
-	if cfg.Scope != "" {
-		env["TAXIWAY_AUTH_SCOPE"] = cfg.Scope
-	}
 	return &cfg, nil
 }
 
@@ -277,7 +269,7 @@ func checkHostLogins(state *RootState, ref config.LabRef) error {
 		return err
 	}
 	for _, agent := range manifestAgents(manifest) {
-		env := agentEnv(baseEnv, agent)
+		env := maps.Clone(baseEnv)
 		authMode, err := injectAgentAuthEnv(state.RepoDir, agent, env)
 		if err != nil {
 			return err

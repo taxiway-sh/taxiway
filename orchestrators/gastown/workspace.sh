@@ -19,7 +19,7 @@ set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 
 # shellcheck source=../../infra/trace/events.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || true
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 
@@ -84,7 +84,7 @@ fi
 
 # shellcheck source=../../infra/workspace/clone.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/workspace/clone.sh"
-lab_emit_event phase start
+lab_emit_phase start
 
 prepare_beads_dir() {
     mkdir -p "$HQ_DIR/.beads"
@@ -163,4 +163,4 @@ fi
 export TAXIWAY_WORKSPACE_DIR="$HQ_DIR/$TAXIWAY_RIG_NAME/crew/$TAXIWAY_CREW_NAME"
 echo "TAXIWAY_WORKSPACE_DIR=$TAXIWAY_WORKSPACE_DIR"
 
-lab_emit_event phase done
+lab_emit_phase done

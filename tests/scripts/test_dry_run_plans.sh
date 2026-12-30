@@ -52,6 +52,7 @@ assert_contains() {
 
 output="$(run_plan "$ROOT_DIR/infra/commands/bootstrap.sh" env TAXIWAY_GUEST_KIND=container)"
 assert_contains "$output" "Guest environment: container"
+assert_contains "$output" "Installing asciinema 3.2.1"
 assert_contains "$output" "Installing Docker"
 assert_contains "$output" "Installing Node.js 24"
 assert_contains "$output" "Enabling Corepack"
@@ -85,6 +86,7 @@ output="$(run_plan "$ROOT_DIR/agents/codex/verify.sh")"
 assert_contains "$output" "[codex-agent-verify]"
 assert_contains "$output" "Verifying codex binary"
 assert_contains "$output" "Verifying codex version and help"
+assert_contains "$output" "codex debug models --bundled"
 
 output="$(run_plan "$ROOT_DIR/agents/claude-code/verify.sh")"
 assert_contains "$output" "[claude-code-agent-verify]"
