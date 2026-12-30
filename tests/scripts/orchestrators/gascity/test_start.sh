@@ -94,6 +94,7 @@ case "$1 ${2:-}" in
   "supervisor start")
     printf 'detached GC_SUPERVISOR_ENV=%s TAXIWAY_LITELLM_API_KEY=%s\n' "${GC_SUPERVISOR_ENV:-}" "${TAXIWAY_LITELLM_API_KEY:+set}" >> "$GC_LOG"
     touch "$GC_RUNNING"
+    echo "Dashboard:  http://127.0.0.1:8372/"
     ;;
   "start "*)
     printf 'GC_SUPERVISOR_ENV=%s\n' "${GC_SUPERVISOR_ENV:-}" >> "$GC_LOG"
@@ -351,6 +352,8 @@ echo "=== gascity start runs the supervisor detached in a container guest ==="
 out="$(run_start env GC_RIG_PATH="$rig" TAXIWAY_GUEST_KIND=container TAXIWAY_DASHBOARD_HOST_PORT=23456)"
 gc_calls="$(cat "$tmp/gc.log")"
 _assert_not_contains "does not announce a dashboard Docker does not publish" "$out" "Dashboard: http://127.0.0.1:23456"
+_assert_order "says that the address Gas City prints answers only inside the lab" "$out" \
+  "Dashboard:  http://127.0.0.1:8372/" "Gas City's dashboard address answers only inside the lab"
 _assert_order "stops the running supervisor before starting it detached" "$gc_calls" "gc supervisor stop --wait" "gc supervisor start"
 _assert_order "starts the detached supervisor before the city" "$gc_calls" "gc supervisor start" "gc start $city"
 _assert_line "the detached supervisor inherits the gateway key without a service opt-in" "$gc_calls" \
