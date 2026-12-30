@@ -206,17 +206,15 @@ func mergeSettings(current map[string]string, sel settingsSelection) map[string]
 	return next
 }
 
-// settingChanged compares a setting under any saved spelling of its name.
+// settingChanged compares what is saved for a setting, under any spelling of its name.
+// Another spelling is a change too: the value may never have reached the lab.
 func settingChanged(before, after map[string]string, name string) bool {
-	value := func(settings map[string]string) string {
-		for _, key := range slices.Sorted(maps.Keys(settings)) {
-			if settingEnvName(key) == settingEnvName(name) {
-				return settings[key]
-			}
-		}
-		return ""
+	saved := func(settings map[string]string) map[string]string {
+		found := maps.Clone(settings)
+		maps.DeleteFunc(found, func(key, _ string) bool { return settingEnvName(key) != settingEnvName(name) })
+		return found
 	}
-	return value(before) != value(after)
+	return !maps.Equal(saved(before), saved(after))
 }
 
 // agentVersionChanged reports whether an agent must be installed and verified again.

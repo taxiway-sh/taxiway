@@ -3052,7 +3052,10 @@ func TestPhasesToRunAgain(t *testing.T) {
 		{"gastown", "model", start},
 	} {
 		saved := map[string]string{tc.setting: "new"}
-		for name, change := range map[string][2]map[string]string{"set": {nil, saved}, "cleared": {saved, nil}} {
+		// The same value may never have reached the lab under another spelling.
+		last := len(tc.setting) - 1
+		respelled := map[string]string{strings.ToLower(tc.setting[:last]) + strings.ToUpper(tc.setting[last:]): "new"}
+		for name, change := range map[string][2]map[string]string{"set": {nil, saved}, "cleared": {saved, nil}, "respelled": {respelled, saved}} {
 			got, err := phasesToRunAgain(repoDir, tc.orch, change[0], change[1])
 			require.NoError(t, err)
 			require.Equal(t, tc.want, got, "%s %s %s", tc.orch, tc.setting, name)
