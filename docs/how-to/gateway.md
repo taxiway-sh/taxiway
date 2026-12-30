@@ -105,10 +105,12 @@ remain routable when explicitly selected as the main model or an alias default.
 Retired models are excluded. `taxiway up`, `run`, `gateway` and `start` refuse a
 lab that uses one, and say how to select its replacement. When the default model
 of an alias is retired, `up`, `run` and `start` ask for an upgrade of Taxiway
-instead. The commands that use no model, such as `prepare`, `auth` and `doctor`,
-still work: `prepare`, `up --prepare-only` and `doctor` warn about it. There is
-no silent switch to another model. ChatGPT subscription retirement dates apply
-to the `chatgpt` route and do not imply retirement from the OpenAI API.
+instead; `up` and `run` still accept a running lab when every phase is done and
+`--skip-auth-check` is given. The commands that use no model, such as `prepare`,
+`auth` and `doctor`, still work: `prepare`, `up --prepare-only` and `doctor`
+warn about it. There is no silent switch to another model. ChatGPT subscription
+retirement dates apply to the `chatgpt` route and do not imply retirement from
+the OpenAI API.
 
 The `chatgpt` provider uses the ChatGPT subscription endpoint. With the pinned
 LiteLLM version, a catalog model's `api_base` does not override that endpoint.
