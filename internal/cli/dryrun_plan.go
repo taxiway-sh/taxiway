@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -12,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
+	"github.com/taxiway-sh/taxiway/internal/modelcatalog"
 	"github.com/taxiway-sh/taxiway/internal/phases"
 )
 
@@ -94,6 +96,17 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 	baseEnv, err := buildBaseEnv(state.RepoDir, ref)
 	if err != nil {
 		return err
+	}
+	switch phase {
+	case phases.PhaseGateway:
+		// The gateway only checks the selected models, not the defaults of the aliases.
+		if _, err := labLiteLLMModelNames(state, ref); errors.Is(err, modelcatalog.ErrRetired) {
+			return err
+		}
+	case phases.PhaseStart:
+		if err := retiredModelError(state, ref); err != nil {
+			return err
+		}
 	}
 	if opts.ClearProfile && (phase == phases.PhaseWorkspace || phase == phases.PhaseStart) {
 		(&dryRunPlan{out: stdout}).Step("profile", "Clearing the configured orchestrator profile")

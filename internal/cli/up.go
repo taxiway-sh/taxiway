@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -501,6 +503,13 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	if opts.out == nil {
 		opts.out = os.Stdout
 	}
+	// Before any phase: the start phase would refuse it only at the end.
+	if err := retiredModelError(state, ref); err != nil {
+		if !opts.prepareOnly {
+			return err
+		}
+		warnRetiredModel(opts.out, err)
+	}
 	if !opts.prepareOnly {
 		if _, err := os.Stat(liteLLMModelsAssetPath(state)); err == nil {
 			catalog, models, err := resolveLabModels(state, ref)
@@ -793,15 +802,18 @@ func prepareCommand(ref config.LabRef) string {
 }
 
 func resumeFromBeginningCommand(ref config.LabRef) string {
-	args := []string{"taxiway", "up", ref.Lab}
+	return upCommand("taxiway", ref, "--force")
+}
+
+func upCommand(taxiway string, ref config.LabRef, flags ...string) string {
+	args := []string{taxiway, "up", ref.Lab}
 	if ref.Driver != "" && ref.Driver != "mock" {
 		args = append(args, "--driver", ref.Driver)
 	}
 	if ref.Orch != "" {
 		args = append(args, "--type", ref.Orch)
 	}
-	args = append(args, "--force")
-	return strings.Join(args, " ")
+	return strings.Join(append(args, flags...), " ")
 }
 
 func isRunPhase(phase phases.Phase) bool {
@@ -867,38 +879,11 @@ func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) 
 			"  To go back to its default, run: taxiway up %[1]s --clear-set %[2]s", ref.Lab, name, other)
 	}
 	injectSettingsEnv(env, settings)
-	state := &RootState{RepoDir: repoDir}
-	if _, err := os.Stat(liteLLMModelsAssetPath(state)); err == nil {
-		catalog, models, err := resolveLabModels(state, ref)
-		if err != nil {
-			return nil, err
-		}
-		usesClaude := false
-		if manifest != nil {
-			for _, agent := range manifest.Agents {
-				usesClaude = usesClaude || agent == "claude-code"
-			}
-		}
-		if usesClaude {
-			byName := map[string]modelcatalog.Model{}
-			for _, model := range catalog.Models {
-				byName[model.Name] = model
-			}
-			for alias, name := range catalog.Defaults["anthropic"] {
-				if err := byName[name].SelectionError(modelNow()); err != nil {
-					return nil, fmt.Errorf("default anthropic.%s: %w", alias, err)
-				}
-				env["ANTHROPIC_DEFAULT_"+strings.ToUpper(alias)+"_MODEL"] = name
-			}
-			encoded, err := json.Marshal(models)
-			if err != nil {
-				return nil, err
-			}
-			env["TAXIWAY_CLAUDE_AVAILABLE_MODELS"] = string(encoded)
-		}
-	} else if !os.IsNotExist(err) {
+	modelEnv, err := labModelEnv(&RootState{RepoDir: repoDir}, ref)
+	if err != nil && !errors.Is(err, modelcatalog.ErrRetired) {
 		return nil, err
 	}
+	maps.Copy(env, modelEnv)
 
 	if ref.Workspace != nil {
 		name := repoBasename(ref.Workspace.Repo)
@@ -934,6 +919,58 @@ func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) 
 	}
 
 	return env, nil
+}
+
+// labModelEnv returns the variables that a start script reads to choose its models.
+func labModelEnv(state *RootState, ref config.LabRef) (map[string]string, error) {
+	if _, err := os.Stat(liteLLMModelsAssetPath(state)); os.IsNotExist(err) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	catalog, models, err := resolveLabModels(state, ref)
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
+	if err != nil || !slices.Contains(manifestAgents(manifest), "claude-code") {
+		return nil, err
+	}
+	byName := map[string]modelcatalog.Model{}
+	for _, model := range catalog.Models {
+		byName[model.Name] = model
+	}
+	env := map[string]string{}
+	for alias, name := range catalog.Defaults["anthropic"] {
+		if byName[name].SelectionError(modelNow()) != nil {
+			return nil, fmt.Errorf("default anthropic.%s: %w", alias, retiredInThisReleaseError(name))
+		}
+		env["ANTHROPIC_DEFAULT_"+strings.ToUpper(alias)+"_MODEL"] = name
+	}
+	encoded, err := json.Marshal(models)
+	if err != nil {
+		return nil, err
+	}
+	env["TAXIWAY_CLAUDE_AVAILABLE_MODELS"] = string(encoded)
+	return env, nil
+}
+
+// retiredModelError returns an error when the lab uses a retired model. The commands
+// that use a model refuse it; the others can still run.
+func retiredModelError(state *RootState, ref config.LabRef) error {
+	if _, err := labModelEnv(state, ref); errors.Is(err, modelcatalog.ErrRetired) {
+		return err
+	}
+	return nil
+}
+
+// retiredInThisReleaseError is for a model that no setting of the lab can replace.
+func retiredInThisReleaseError(model string) error {
+	return fmt.Errorf("model %q is %w\n  This Taxiway release still uses it: upgrade Taxiway", model, modelcatalog.ErrRetired)
+}
+
+func warnRetiredModel(w io.Writer, err error) {
+	fmt.Fprintf(w, "  WARN this lab cannot start with its models: %v\n", err)
 }
 
 // workspaceScript returns the path to orchestrators/<orch>/workspace.sh.
@@ -1105,6 +1142,9 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		script, err := config.StartScript(repoDir, orch)
 		if err != nil {
 			return nil // no start.sh = skip silently
+		}
+		if err := retiredModelError(state, ref); err != nil {
+			return err
 		}
 		if err := preparePortForward(ctx, state, ref, baseEnv); err != nil {
 			return err
