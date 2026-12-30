@@ -449,7 +449,11 @@ func newRunCmd(state *RootState) *cobra.Command {
 			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
 				return err
 			}
-			opts.agentVersionChanged = agentVersionChanged(settingsBefore, ref.Settings)
+			stale, err := phasesToRunAgain(state.RepoDir, ref.Orch, settingsBefore, ref.Settings)
+			if err != nil {
+				return err
+			}
+			opts.mustInstallAgain = slices.Contains(stale, phases.PhaseInstall)
 			if opts.profileChanged, err = applyProfileSelection(ctx, state, id, &ref, profileSel); err != nil {
 				return err
 			}
@@ -473,7 +477,7 @@ type runUpOpts struct {
 	force                   bool
 	from                    phases.Phase
 	requirePrepareCompleted bool
-	agentVersionChanged     bool
+	mustInstallAgain        bool
 	prepareOnly             bool
 	skipGateway             bool
 	skipWorkspace           bool
@@ -483,6 +487,7 @@ type runUpOpts struct {
 	showPrepareOnlySkips    bool
 	profileChanged          bool
 	settingsChanged         bool
+	applyGatewayConfig      bool
 	profileClear            bool
 }
 
@@ -503,6 +508,8 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	if opts.out == nil {
 		opts.out = os.Stdout
 	}
+	// Agents that are about to start need the gateway to serve the saved model.
+	opts.applyGatewayConfig = opts.settingsChanged || !phases.Done(stateDir, id, phases.PhaseStart)
 	// Before any phase: the start phase would refuse it only at the end.
 	if err := retiredModelError(state, ref); err != nil {
 		if opts.prepareOnly {
@@ -547,7 +554,7 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 			// The markers may be left: prepare would then install nothing in a new lab.
 			plan.Step(opts.planName, "The lab does not exist: without --dry-run, this command saves nothing and stops")
 			plan.Detail("to create it from the beginning: " + resumeFromBeginningCommand(ref))
-		} else if opts.requirePrepareCompleted && (opts.agentVersionChanged || !phases.Done(stateDir, id, phases.PhaseVerify)) {
+		} else if opts.requirePrepareCompleted && (opts.mustInstallAgain || !phases.Done(stateDir, id, phases.PhaseVerify)) {
 			// A new version clears the marker of verify, which a dry run keeps.
 			plan.Step(opts.planName, "The lab must be prepared first: without --dry-run, this command saves its new settings, if any, and stops")
 			plan.Detail("then run: " + prepareCommand(ref) + ", and this command again")
@@ -648,12 +655,12 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		if !opts.force && !profileMustRun && !settingsMustRun && !authMustRun && !startMustRunAfterResume && phaseDone {
 			if phase == phases.PhaseGateway {
 				if opts.dryRun {
-					planGatewayReconciled(plan, false)
+					planGatewayReconciled(plan, opts.applyGatewayConfig)
 					fmt.Fprintf(opts.out, "  ✓  %-20s (ready)\n", phase)
 					continue
 				}
 				fmt.Fprintf(opts.out, "  ⏵  %-20s …\n", phase)
-				if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref, false); err != nil {
+				if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref, opts.applyGatewayConfig); err != nil {
 					return fmt.Errorf("phase %s failed: %w", phase, err)
 				}
 				fmt.Fprintf(opts.out, "  ✓  %-20s (ready)\n", phase)
@@ -784,7 +791,7 @@ func resumeStoppedLab(ctx context.Context, state *RootState, ref config.LabRef, 
 			plan.Step("create", fmt.Sprintf("Starting existing %s lab runtime", driverDisplayName(d.Name())))
 		}
 		if reconcileSkippedGateway {
-			planGatewayReconciled(plan, opts.settingsChanged)
+			planGatewayReconciled(plan, opts.applyGatewayConfig)
 		}
 		return !running, nil
 	}
@@ -811,7 +818,7 @@ func resumeStoppedLab(ctx context.Context, state *RootState, ref config.LabRef, 
 		}
 	}
 	if reconcileSkippedGateway {
-		if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref, opts.settingsChanged); err != nil {
+		if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref, opts.applyGatewayConfig); err != nil {
 			return false, fmt.Errorf("reconcile lab gateway: %w", err)
 		}
 	}

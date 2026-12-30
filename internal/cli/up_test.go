@@ -1398,10 +1398,36 @@ func TestRunCommandDryRunDoesNotReconcileCachedGateway(t *testing.T) {
 	out, _, err := execUpRoot(t, root, stdout, stderr, "run", "gastown", "--skip-workspace", "--skip-auth-check", "--dry-run")
 	require.NoError(t, err)
 	require.Zero(t, ensured)
-	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its container definition changed")
+	require.Contains(t, out, planGatewayConfigApplied, "the start phase is still to run")
 	require.Contains(t, out, "Reloading shared gateway proxy")
 	require.Contains(t, out, "gateway              (ready)")
 	require.Contains(t, out, "No changes were made.")
+}
+
+func TestDryRunSaysWhenTheGatewayRestartsForItsConfiguration(t *testing.T) {
+	const definitionOnly = "Reconciling LiteLLM sidecar; a running one restarts if its container definition changed"
+	for _, args := range [][]string{
+		{"up", "gastown", "--dry-run"},
+		{"up", "gastown", "--from", "start", "--dry-run"},
+		{"run", "gastown", "--dry-run"},
+	} {
+		for _, started := range []bool{true, false} {
+			root, state, _, stdout, stderr := buildUpTestRoot(t)
+			_, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--type", "gastown")
+			require.NoError(t, err)
+			want, not := definitionOnly, planGatewayConfigApplied
+			if !started {
+				require.NoError(t, phases.Clear(state.Flags.StateDir, idName("gastown"), phases.PhaseStart))
+				want, not = not, want
+			}
+
+			out, _, err := execUpRoot(t, root, stdout, stderr, args...)
+
+			require.NoError(t, err)
+			require.Contains(t, out, want, "%v, started: %v", args, started)
+			require.NotContains(t, out, not, "%v, started: %v", args, started)
+		}
+	}
 }
 
 func TestGatewayCommandMarksPhaseWithoutRefreshingProxyPage(t *testing.T) {
@@ -2879,6 +2905,139 @@ func TestDryRunOfRunSaysThatTheLabNeedsPrepare(t *testing.T) {
 		}
 		require.NoError(t, err)
 		require.Equal(t, tc.stops, strings.Contains(plan, "taxiway prepare pinned"), plan)
+	}
+}
+
+const savedSettingsManifest = `name: gastown
+settings:
+  - {name: version, phases: [install]}
+  - {name: model, phases: [start]}
+  - {name: template, phases: [workspace, start]}
+`
+
+// The next up has no flag: only the markers tell it what is left to apply.
+func TestTheNextUpAppliesASavedSetting(t *testing.T) {
+	all := []string{"install.sh", "verify.sh", "start.sh"}
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		fails string
+		runs  []string
+	}{
+		{"release whose install failed", []string{"up", "gastown", "--set", "version=2.0.0"}, "install.sh", all},
+		{"model whose install failed", []string{"up", "gastown", "--set", "model=other"}, "install.sh", []string{"start.sh"}},
+		{"model whose start failed", []string{"up", "gastown", "--set", "model=other"}, "start.sh", []string{"start.sh"}},
+		{"model saved by prepare", []string{"prepare", "gastown", "--type", "gastown", "--set", "model=other"}, "", []string{"start.sh"}},
+		{"model saved by verify", []string{"verify", "gastown", "--set", "model=other"}, "", []string{"start.sh"}},
+		{"setting of the workspace", []string{"prepare", "gastown", "--type", "gastown", "--set", "template=other"}, "", []string{"start.sh"}},
+		{"model applied at once", []string{"start", "gastown", "--set", "model=other"}, "", nil},
+		{"setting that nothing declares", []string{"prepare", "gastown", "--type", "gastown", "--set", "modle=other"}, "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, out, errOut := buildUpTestRoot(t)
+			setManifest(t, state, "gastown", savedSettingsManifest)
+			var gatewayApplies []bool
+			original := ensureLabLiteLLMSidecarForUp
+			ensureLabLiteLLMSidecarForUp = func(_ context.Context, _ *RootState, _ config.LabRef, applyConfig bool) error {
+				gatewayApplies = append(gatewayApplies, applyConfig)
+				return nil
+			}
+			t.Cleanup(func() { ensureLabLiteLLMSidecarForUp = original })
+			id := idName("gastown")
+			_, _, err := execUpRoot(t, root, out, errOut, "up", "gastown", "--type", "gastown")
+			require.NoError(t, err)
+			require.NoError(t, phases.Mark(state.Flags.StateDir, id, phases.PhaseWorkspace))
+			if tc.fails != "" {
+				mock.FailExec[tc.fails] = errors.New("injected failure")
+			}
+			_, _, err = execUpRoot(t, root, out, errOut, tc.args...)
+			if tc.fails != "" {
+				require.ErrorContains(t, err, "injected failure")
+				delete(mock.FailExec, tc.fails)
+			} else {
+				require.NoError(t, err)
+			}
+			require.True(t, phases.Done(state.Flags.StateDir, id, phases.PhaseWorkspace), "the workspace phase must not run again")
+			mock.ExecLog, gatewayApplies = nil, nil
+
+			// A new command, as in a new process: the flags do not carry over.
+			next := newUpCmd(state)
+			next.SetOut(out)
+			next.SetErr(errOut)
+			next.SetArgs([]string{"gastown"})
+			require.NoError(t, next.Execute())
+
+			var ran []string
+			for _, script := range all {
+				if slices.Contains(mock.ExecLog, script) {
+					ran = append(ran, script)
+				}
+			}
+			require.Equal(t, tc.runs, ran)
+			require.Equal(t, []bool{len(tc.runs) > 0}, gatewayApplies, "agents that start again need a gateway that serves their model")
+		})
+	}
+}
+
+func TestPhasesToRunAgain(t *testing.T) {
+	repoDir, err := filepath.Abs(filepath.Join("..", ".."))
+	require.NoError(t, err)
+	install := []phases.Phase{phases.PhaseInstall, phases.PhaseVerify, phases.PhaseStart}
+	start := []phases.Phase{phases.PhaseStart}
+	for _, tc := range []struct {
+		orch, setting string
+		want          []phases.Phase
+	}{
+		{"claude-code", "claude-code-version", install},
+		{"claude-code", "tool-search", start},
+		{"claude-code", authModeSetting, start},
+		{"claude-code", "modle", nil},
+		{"codex", "codex-version", install},
+		{"gascity", "version", install},
+		{"gascity", "dolt-version", install},
+		{"gascity", "template", start},
+		{"gastown", "beads-version", install},
+		{"gastown", "model", start},
+	} {
+		saved := map[string]string{tc.setting: "new"}
+		for name, change := range map[string][2]map[string]string{"set": {nil, saved}, "cleared": {saved, nil}} {
+			got, err := phasesToRunAgain(repoDir, tc.orch, change[0], change[1])
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got, "%s %s %s", tc.orch, tc.setting, name)
+		}
+		got, err := phasesToRunAgain(repoDir, tc.orch, saved, saved)
+		require.NoError(t, err)
+		require.Empty(t, got, "%s %s", tc.orch, tc.setting)
+	}
+}
+
+func TestRunWithAnotherReleaseAsksForPrepare(t *testing.T) {
+	for _, dryRun := range []bool{true, false} {
+		root, state, mock, out, errOut := buildUpTestRoot(t)
+		setManifest(t, state, "gastown", savedSettingsManifest)
+		_, _, err := execUpRoot(t, root, out, errOut, "up", "gastown", "--type", "gastown")
+		require.NoError(t, err)
+		mock.ExecLog, mock.ExecEnvLog = nil, nil
+
+		plan, _, err := execUpRoot(t, root, out, errOut, "run", "gastown", "--set", "version=2.0.0", fmt.Sprintf("--dry-run=%v", dryRun))
+
+		id := idName("gastown")
+		saved, _, refErr := mock.ReadLabRef(testCtx(t), id)
+		require.NoError(t, refErr)
+		if dryRun {
+			require.NoError(t, err)
+			require.Contains(t, plan, "taxiway prepare gastown")
+			require.Empty(t, saved.Settings)
+			for i, script := range mock.ExecLog {
+				require.Equal(t, "plan", mock.ExecEnvLog[i]["TAXIWAY_EXECUTION_MODE"], script)
+			}
+			continue
+		}
+		require.ErrorContains(t, err, "taxiway prepare gastown")
+		require.Empty(t, mock.ExecLog, "nothing must run before the refusal")
+		require.Equal(t, map[string]string{"version": "2.0.0"}, saved.Settings)
+		require.False(t, phases.Done(state.Flags.StateDir, id, phases.PhaseInstall))
+		require.False(t, phases.Done(state.Flags.StateDir, id, phases.PhaseVerify))
 	}
 }
 

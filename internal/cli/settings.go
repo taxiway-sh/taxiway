@@ -211,6 +211,39 @@ func agentVersionChanged(before, after map[string]string) bool {
 	return before["claude-code-version"] != after["claude-code-version"] || before["codex-version"] != after["codex-version"]
 }
 
+// phasesToRunAgain returns the phases that apply a change of settings, for the next
+// `up` when the command that saves the change does not get to them. A setting that the
+// orchestrator does not declare needs none. The workspace phase is never one of them:
+// it would also refresh the lab's repository, and the one setting that declares it
+// only matters to a city that does not exist yet.
+func phasesToRunAgain(repoDir, orch string, before, after map[string]string) ([]phases.Phase, error) {
+	install := agentVersionChanged(before, after)
+	start := install
+	if orch != "" {
+		manifest, err := config.LoadOrchManifest(repoDir, orch)
+		if err != nil {
+			return nil, err
+		}
+		settings, err := labSettings(repoDir, manifest)
+		if err != nil {
+			return nil, err
+		}
+		for _, setting := range settings {
+			if before[setting.Name] != after[setting.Name] {
+				start = true
+				install = install || slices.Contains(setting.Phases, string(phases.PhaseInstall))
+			}
+		}
+	}
+	switch {
+	case install:
+		return []phases.Phase{phases.PhaseInstall, phases.PhaseVerify, phases.PhaseStart}, nil
+	case start:
+		return []phases.Phase{phases.PhaseStart}, nil
+	}
+	return nil, nil
+}
+
 func applySettingsSelection(ctx context.Context, state *RootState, id string, ref *config.LabRef, sel settingsSelection) (bool, error) {
 	if len(sel.values) == 0 && len(sel.clears) == 0 {
 		return false, nil
@@ -220,7 +253,10 @@ func applySettingsSelection(ctx context.Context, state *RootState, id string, re
 		return false, err
 	}
 	next := mergeSettings(ref.Settings, sel)
-	versionChanged := agentVersionChanged(ref.Settings, next)
+	stale, err := phasesToRunAgain(state.RepoDir, ref.Orch, ref.Settings, next)
+	if err != nil {
+		return false, err
+	}
 	ref.Settings = next
 
 	d, err := driverForRef(state, *ref)
@@ -231,16 +267,18 @@ func applySettingsSelection(ctx context.Context, state *RootState, id string, re
 	if err != nil || !exists {
 		return true, err
 	}
-	if err := d.WriteLabRef(ctx, id, *ref); err != nil {
-		return true, fmt.Errorf("persisting orchestrator settings: %w", err)
-	}
-	if versionChanged && !state.Flags.DryRun {
+	// Before the save: if it is cut short, a phase runs once more, instead of never
+	// applying what is saved.
+	if !state.Flags.DryRun {
 		stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-		for _, phase := range []phases.Phase{phases.PhaseInstall, phases.PhaseVerify, phases.PhaseStart} {
+		for _, phase := range stale {
 			if err := phases.Clear(stateDir, id, phase); err != nil {
-				return true, fmt.Errorf("invalidate changed agent version: %w", err)
+				return true, fmt.Errorf("clear phase %s: %w", phase, err)
 			}
 		}
+	}
+	if err := d.WriteLabRef(ctx, id, *ref); err != nil {
+		return true, fmt.Errorf("persisting orchestrator settings: %w", err)
 	}
 	return true, nil
 }

@@ -680,10 +680,17 @@ func testE2EOrchestratorPhaseByPhase(t *testing.T, orch string) {
 			runE2EAssert(t, "assert:former-model-restored", func(t *testing.T) {
 				require.NotContains(t, e2eServedModelNames(t, state, ref), addedModel)
 			})
+			runE2EAssert(t, "assert:start-left-to-run", func(t *testing.T) {
+				require.False(t, phases.Done(stateDir, id, phases.PhaseStart))
+			})
 		})
 		runE2EStep(t, "fixture:restore-catalog@after-former-model", func(t *testing.T) { restoreCatalog(t) })
-		runE2EStep(t, e2eCommandStepAt("after-former-model", "start"), func(t *testing.T) {
-			runE2ECommand(t, root, tb, "start", lab)
+		// `gateway` saved the model: `up` must give it to the agents without --set.
+		runE2EStep(t, e2eCommandStepAt("after-former-model", "up"), func(t *testing.T) {
+			runE2ECommand(t, root, tb, "up", lab, "--type", orch, "--skip-auth-check")
+			runE2EAssert(t, "assert:phase-started", func(t *testing.T) {
+				assertE2EPhase(t, stateDir, id, phases.PhaseStart)
+			})
 			assertE2EStartedAgents(t, state, id, orch)
 		})
 	}
