@@ -31,7 +31,8 @@ taxiway gateway <lab>
 
 `taxiway up <lab>` and `taxiway run <lab>` also run the `gateway` phase
 automatically. On a lab whose gateway is already set up, `taxiway create <lab>`
-and `taxiway up <lab> --from <phase>`, with a later phase, reconcile it too.
+and `taxiway up <lab> --from <phase>`, with a later phase, reconcile it too. See
+[when a running gateway restarts](#models-and-lifecycle).
 
 Print the lab endpoint and key:
 
@@ -114,9 +115,55 @@ Taxiway sets Claude's alias mappings and installs a managed exact model list in
 the lab at `/etc/claude-code/managed-settings.json`, preserving other managed
 settings. This requires Claude Code 2.1.284 or later; startup reports an upgrade
 requirement for older clients. Project model lists cannot widen this policy.
-Changes take effect after `taxiway gateway <lab>` and `taxiway start <lab>`.
+After a change to the catalog or to the lab's `model` setting, or after adding or
+removing the Codex credentials, run `taxiway gateway <lab>`, then
+`taxiway start <lab>`. For a renewed Codex login, see
+[Troubleshooting](#troubleshooting).
 Codex keeps its own client catalog and capability metadata; gateway exposure
 does not replace that catalog or enable an unsupported client model.
+
+LiteLLM reads its configuration only when it starts. When the configuration
+changed, or when Taxiway cannot tell, these commands restart a running gateway
+and say so, except with `--skip-gateway` or `--prepare-only`:
+
+- `taxiway gateway <lab>`
+- `taxiway up <lab>` and `taxiway run <lab>` with `--set` or `--clear-set`, even
+  for a setting unrelated to models
+- `taxiway up <lab>` and `taxiway run <lab>` when they run the `gateway` phase
+  again: with `--force`, after `taxiway reset`, or when that phase has never
+  completed. `taxiway up <lab> --from <phase>` with a later phase does not run
+  it again, even with `--force`
+
+**The restart can interrupt model responses in progress in that lab.** The
+gateway accepts no new call until it is back, and a response that needs more
+than about 10 more seconds can be cut. Other labs keep their own gateways. A
+gateway that already has the current configuration is not restarted, unless its
+image was pulled again.
+
+When the `gateway` phase is already done, `taxiway up` and `taxiway run` without
+these options, and `taxiway create`, do one of these for a running gateway:
+
+- If its container definition changed, for example the LiteLLM version after a
+  Taxiway update or a gateway key, they restart it and say so. The restart also
+  applies the current model list.
+- If only its model list or another file that LiteLLM reads changed, they leave
+  it alone and name the command to run.
+- If it was created by an earlier Taxiway version and its container definition
+  did not change, they leave it alone and say that Taxiway cannot tell;
+  `taxiway gateway <lab>` settles it.
+
+`taxiway start`, and `taxiway up` or `taxiway run` with `--skip-gateway`, never
+restart a gateway: before they start the agents, they only report one that is, or
+can be, out of date.
+
+When an image was pulled again under the same tag, such as `postgres:17`, Docker
+Compose recreates that container at the next `taxiway gateway`, `up`, `run` or
+`create`, and Taxiway prints no line for it. LiteLLM waits while its model list
+or another of its files is out of date and left alone.
+
+Taxiway does not detect a literal `api_key` replaced by another one in the
+catalog, nor a change in an `api_base` outside its scheme, host and port. After
+one, run `taxiway down <lab>`, then `taxiway up <lab>`.
 
 The bundled LiteLLM version is 1.103.2. Compatibility shims preserve signed
 thinking blocks with omitted text during Anthropic tool replay and the explicit
@@ -208,7 +255,8 @@ supports_websockets = false
 
 The gateway uses the ChatGPT authentication cache prepared from the host Codex
 login; the lab client does not need that login file. `x-litellm-api-key`
-authenticates the gateway call. Taxiway deliberately does not send `x-litellm-session-id` for
+authenticates the gateway call, and `x-litellm-agent-id` tells the gateway which
+agent sends it. Taxiway deliberately does not send `x-litellm-session-id` for
 Codex because that header would override the native Codex session. LiteLLM maps
 Codex's `x-codex-turn-metadata.session_id` header into the Langfuse session
 when observability is enabled.
@@ -286,6 +334,7 @@ gateway has exported them.
 | Symptom | Check |
 |---|---|
 | Gateway URL unavailable | Run `taxiway status`; verify Docker, the shared proxy, and the lab gateway containers |
+| `taxiway status` shows the proxy as `not responding` | The proxy's container runs, but its port gave no answer within 2 seconds. Run `taxiway status` again: a busy machine can be slow. If it persists, run the `docker restart` command that it prints. It cuts the model responses in progress in every lab: do it when no agent works, if you can |
 | LiteLLM UI auth fails | Use `admin` and the `Password/API key` printed by `taxiway access` |
 | `taxiway up` stops with `Codex credentials are not configured`, or at the `gateway` phase of a Codex lab with `ChatGPT credentials are missing` | Run `codex login`, then `taxiway credentials codex`, then the same `taxiway up` command again |
 | Codex route of a started lab fails auth | Run `codex login`, then `taxiway credentials codex`, then `docker restart taxiway-<lab>-gateway-litellm-1`, then `taxiway gateway <lab>`. LiteLLM can wait up to 15 minutes for a login of its own without reading the new one: the restart ends that wait, and any model call in progress in this lab |

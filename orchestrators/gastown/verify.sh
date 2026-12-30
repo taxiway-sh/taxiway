@@ -6,6 +6,8 @@
 
 set -euo pipefail
 
+# shellcheck source=../../infra/trace/events.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 
@@ -32,6 +34,8 @@ if taxiway_is_plan; then
   taxiway_plan_detail "gt bd dolt sqlite3"
   exit 0
 fi
+
+lab_emit_phase start
 
 find_bin() {
   local name="$1"
@@ -74,3 +78,4 @@ pass "sqlite3: $(tr '\n' ' ' </tmp/sqlite3-version)"
 rm -f /tmp/sqlite3-version
 
 log "Verify test passed."
+lab_emit_phase done

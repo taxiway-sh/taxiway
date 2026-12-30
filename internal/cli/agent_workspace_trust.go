@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"maps"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
 )
@@ -25,7 +26,7 @@ func runAgentWorkspaceTrustHooks(ctx context.Context, state *RootState, ref conf
 		if script == "" {
 			continue
 		}
-		env := agentEnv(baseEnv, agent)
+		env := maps.Clone(baseEnv)
 		env[workspaceTrustPathEnv] = workspacePath
 		if err := execScriptWithRef(ctx, state, ref, script, env); err != nil {
 			return fmt.Errorf("agent %q trust workspace %q: %w", agent, workspacePath, err)

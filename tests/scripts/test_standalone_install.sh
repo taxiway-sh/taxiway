@@ -206,13 +206,19 @@ for path in destination.rglob("*"):
                    INSTALL_OWNERSHIP_ARCHIVE_NAME=f"taxiway_0.1.0_{system}_{arch}.tar.gz")
         result = subprocess.run(["sh", installer], env=env, capture_output=True, text=True)
         assert result.returncode == 0, result.stdout + result.stderr
+        restart = "Restart each lab that is running"
+        assert restart not in result.stdout, "a first installation has no lab to restart"
+        again = subprocess.run(["sh", installer], env=env, capture_output=True, text=True)
+        assert again.returncode == 0, again.stdout + again.stderr
+        assert restart in again.stdout, "an update names the labs to restart"
+        assert "'taxiway down <lab>', then 'taxiway up <lab>'" in again.stdout
         assert (home / "bin/taxiway").read_bytes() == payloads["taxiway"]
         assert os.access(home / "bin/taxiway", os.X_OK)
         for name in ("infra", "agents", "orchestrators"):
             path = home / ".taxiway/runtime" / name / "fixture"
             assert path.read_bytes() == payloads[name + "/fixture"]
             assert path.stat().st_uid == os.getuid()
-        print("  PASS: foreign-owned archive installs with caller ownership (" +
+        print("  PASS: foreign-owned archive installs, then updates, with caller ownership (" +
               ("source" if index == 0 else "release") + " installer)")
 PYTHON
 ((pass += 2))

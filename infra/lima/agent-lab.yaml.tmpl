@@ -12,6 +12,13 @@ cpus: 4
 memory: "8GiB"
 disk: "50GiB"
 
+# Lima installs rootless containerd, BuildKit and Stargz in the guest by default.
+# Labs use the Docker that bootstrap installs instead, and this install is a large
+# part of the first start.
+containerd:
+  system: false
+  user: false
+
 # Cloisoned mounts: only what the lab needs, never the full home directory.
 # ro mounts hold runtime assets; writable mounts expose only host-visible lab artifacts.
 mounts:

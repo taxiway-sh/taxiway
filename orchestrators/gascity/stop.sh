@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # stop.sh — stop hook for gascity.
 #
-# Stops the city, the Gas City supervisor and its deferred-nudge pollers so
-# the workspace can be cleared. The Lima systemd user unit stays installed
-# until the lab is removed.
+# Stops the city, the Gas City supervisor and its deferred-nudge pollers before
+# taxiway down stops the lab, or so the workspace can be cleared. The Lima
+# systemd user unit stays installed until the lab is removed.
 
 set -euo pipefail
 

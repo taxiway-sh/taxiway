@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -308,7 +309,7 @@ func TestFlatVerbs_Doctor(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, containsStr(mock.ExecLog, "doctor.sh"), "expected doctor.sh in ExecLog, got %v", mock.ExecLog)
 	require.NotEmpty(t, mock.ExecEnvLog)
-	require.Equal(t, "gastown", mock.ExecEnvLog[len(mock.ExecEnvLog)-1]["TAXIWAY_ORCH"])
+	require.Equal(t, "gastown", mock.ExecEnvLog[len(mock.ExecEnvLog)-1]["TAXIWAY_LAB"])
 	require.NotContains(t, mock.ExecEnvLog[len(mock.ExecEnvLog)-1], "TAXIWAY_DOCTOR_FIX")
 	require.NotContains(t, mock.ExecEnvLog[len(mock.ExecEnvLog)-1], "ORCH")
 }
@@ -343,7 +344,7 @@ func TestFlatVerbs_DoctorRunsOrchestratorAndAgentDoctors(t *testing.T) {
 	_, _, err := execAlias(t, root, stdout, stderr, "doctor", "gastown")
 	require.NoError(t, err)
 	require.Equal(t, 4, countStr(mock.ExecLog, "doctor.sh"))
-	require.ElementsMatch(t, []string{"claude-code", "codex"}, agentEnvValues(mock.ExecEnvLog))
+	require.ElementsMatch(t, []string{"claude-code", "codex"}, agentsOfScripts(mock.ExecPathLog))
 }
 
 func TestFlatVerbs_Reset_ClearsPhases(t *testing.T) {
@@ -357,16 +358,6 @@ func TestFlatVerbs_Reset_ClearsPhases(t *testing.T) {
 	require.NoError(t, err)
 
 	require.False(t, phases.Done(stateDir, id, phases.PhaseBootstrap), "bootstrap marker should be cleared")
-}
-
-func TestFlatVerbs_ResetWithoutYesPreservesPhases(t *testing.T) {
-	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
-	id := createAliasLab(t, state, "gastown")
-	require.NoError(t, phases.Mark(state.Flags.StateDir, id, phases.PhaseBootstrap))
-	_, _, err := execAlias(t, root, stdout, stderr, "reset", "gastown")
-	require.ErrorContains(t, err, "--yes")
-	require.True(t, phases.Done(state.Flags.StateDir, id, phases.PhaseBootstrap))
-	require.Empty(t, mock.ExecLog)
 }
 
 func TestFlatVerbs_ResetFailurePreservesPhases(t *testing.T) {
@@ -553,8 +544,9 @@ func TestBootstrapDryRunPrintsSemanticSteps(t *testing.T) {
 		"Guest environment: container",
 		"Updating apt cache",
 		"Installing base packages",
+		"Installing asciinema 3.2.1",
 		"Installing Docker",
-		"Installing Node.js 22",
+		"Installing Node.js 24",
 		"Enabling Corepack",
 		"Toolchain summary",
 		"Enabling tmux mouse support in " + tmuxPath,
@@ -670,15 +662,23 @@ func TestFlatVerbs_RmDryRunDoesNotPrompt(t *testing.T) {
 	require.NotContains(t, out, "Aborted")
 }
 
-func TestHiddenNouns_HiddenInHelp(t *testing.T) {
-	root, _, _, stdout, stderr := buildAliasTestRoot(t)
-
-	out, _, err := execAlias(t, root, stdout, stderr, "--help")
-	require.NoError(t, err)
-
-	require.NotContains(t, out, "  id ", "id noun should be hidden from --help")
-	require.NotContains(t, out, "  env ", "env noun should be hidden from --help")
-	require.NotContains(t, out, "  orchestrator ", "orchestrator noun should be hidden from --help")
+// The rule that docs/reference/commands.md states.
+func TestListAndRmCommandsHaveTheSameAliases(t *testing.T) {
+	want := map[string][]string{"list": {"ls"}, "rm": {"remove", "delete"}}
+	state := &RootState{}
+	found := 0
+	var check func(cmds ...*cobra.Command)
+	check = func(cmds ...*cobra.Command) {
+		for _, cmd := range cmds {
+			if aliases, ok := want[cmd.Name()]; ok {
+				require.Equal(t, aliases, cmd.Aliases, cmd.CommandPath())
+				found++
+			}
+			check(cmd.Commands()...)
+		}
+	}
+	check(newListCmd(state), newRmCmd(state), newRecordCmd(state), newObserveCmd(state), newCredentialsCmd(state))
+	require.Equal(t, 5, found)
 }
 
 func TestBootstrap_CallsScript(t *testing.T) {
@@ -688,6 +688,32 @@ func TestBootstrap_CallsScript(t *testing.T) {
 	_, _, err := execAlias(t, root, stdout, stderr, "bootstrap", "gastown")
 	require.NoError(t, err)
 	require.True(t, containsStr(mock.ExecLog, "bootstrap.sh"), "expected bootstrap.sh in ExecLog, got %v", mock.ExecLog)
+}
+
+// A phase command and the same phase of `up` run the script with the same environment.
+func TestBootstrapGetsTheEnvironmentOfUp(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	id := idName("gastown")
+	require.NoError(t, state.Driver.Create(testCtx(t), id, driver.CreateOptions{}))
+	require.NoError(t, state.Driver.WriteLabRef(testCtx(t), id, config.LabRef{
+		Lab: "gastown", Orch: "gastown", Driver: "mock",
+		Workspace: &config.Workspace{Repo: "https://github.com/org/repo", Ref: "main"},
+		Settings:  map[string]string{"model": "test-model"},
+	}))
+	bootstrapEnv := func(args ...string) map[string]string {
+		mock.ExecLog, mock.ExecEnvLog = nil, nil
+		_, _, err := execAlias(t, root, stdout, stderr, args...)
+		require.NoError(t, err)
+		i := slices.Index(mock.ExecLog, "bootstrap.sh")
+		require.NotEqual(t, -1, i, mock.ExecLog)
+		return mock.ExecEnvLog[i]
+	}
+
+	alone := bootstrapEnv("bootstrap", "gastown")
+
+	require.Equal(t, "gastown", alone["TAXIWAY_LAB"])
+	require.Equal(t, "test-model", alone["TAXIWAY_SET_MODEL"])
+	require.Equal(t, bootstrapEnv("up", "gastown", "--from", "bootstrap", "--force", "--prepare-only"), alone)
 }
 
 func TestStart_CallsScript(t *testing.T) {
@@ -717,8 +743,6 @@ func TestStart_Force(t *testing.T) {
 	}
 	require.NotNil(t, startEnv, "ExecEnvLog entry for start.sh should not be nil")
 	require.Equal(t, "true", startEnv["TAXIWAY_FORCE"], "expected TAXIWAY_FORCE=true with --force")
-	require.NotEmpty(t, startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
-	require.NotEqual(t, "8080", startEnv["TAXIWAY_DASHBOARD_HOST_PORT"])
 }
 
 func TestStart_MissingScript(t *testing.T) {

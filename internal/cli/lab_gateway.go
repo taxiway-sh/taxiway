@@ -50,6 +50,8 @@ type labLiteLLMSidecarStatus struct {
 var (
 	ensureLabLiteLLMSidecarForUp = ensureLabLiteLLMSidecar
 	stopLabLiteLLMSidecarForDown = stopLabLiteLLMSidecar
+	// Tests replace it to observe the check made before agents start.
+	warnLabGatewayOutdatedForStart = warnLabGatewayOutdated
 )
 
 func labGatewayEnvPath(stateDir string, ref config.LabRef) string {
@@ -97,8 +99,12 @@ func ensureLabGatewayEnv(state *RootState, ref config.LabRef) error {
 	return writeLabGatewayEnv(stateDir, ref, values)
 }
 
-func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.LabRef) error {
-	_ = ctx
+// ensureLabLiteLLMSidecar brings the lab's gateway up, and applies a changed
+// Compose definition, such as another image or key. Both restart a running gateway,
+// which can interrupt agents at work, so a change in the mounted files alone, such as
+// the model list, needs applyConfig: without it, the gateway keeps its own and the
+// command that applies the current one is printed.
+func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.LabRef, applyConfig bool) error {
 	if state.Flags.DryRun || state.Driver.Name() == "mock" {
 		return nil
 	}
@@ -106,20 +112,60 @@ func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.L
 		return err
 	}
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	files, err := prepareLabLiteLLMSidecarFiles(state, stateDir, authStateDir(state), ref)
+	plan, err := planLabLiteLLMSidecar(state, stateDir, authStateDir(state), ref)
 	if err != nil {
 		return err
+	}
+	files := plan.Files
+	gateway, err := plan.runningState(ctx)
+	if err != nil {
+		return err
+	}
+	restart := gateway == labGatewayRedefined || applyConfig && (gateway == labGatewayOutdated || gateway == labGatewayUnknown)
+	// The files must keep describing the gateway that runs.
+	leaveRunning := !restart && (gateway == labGatewayOutdated || gateway == labGatewayUnknown)
+	if leaveRunning {
+		reportLabGatewayLeftRunning(os.Stderr, state, ref.Lab, gateway)
+	}
+	if !leaveRunning || plan.filesMissing() {
+		if gateway != labGatewayCurrent {
+			if err := plan.markApplying(); err != nil {
+				return err
+			}
+		}
+		if err := plan.write(); err != nil {
+			return err
+		}
 	}
 	proxyDir := state.proxyRuntime().StateDir
 	if _, err := ensureProxyConfigForState(state, stateDir, proxyDir); err != nil {
 		return err
 	}
+	warnLowDockerMemory(ctx, state, os.Stderr)
 	if _, _, err := ensureProxyRunning(state, proxyDir); err != nil {
 		return err
 	}
-	envPath := ""
-	if err := composeProjectCmd(files.Project, filepath.Dir(files.ComposePath), envPath, []string{files.ComposePath}, "up", "-d", files.DBService, files.Service).Run(); err != nil {
+	args := []string{"up", "-d"}
+	switch {
+	case restart:
+		reportLabGatewayRestart(os.Stderr, ref.Lab)
+		// Compose can find nothing to change although the gateway loaded other files:
+		// a command was cut, then the container was started again by hand. Only the
+		// named service is forced; Compose still starts its database first.
+		args = append(args, "--force-recreate", files.Service)
+	case leaveRunning:
+		args = append(args, files.DBService)
+	default:
+		// Compose also replaces a container whose image was pulled again.
+		args = append(args, files.DBService, files.Service)
+	}
+	if err := composeProjectCmd(files.Project, filepath.Dir(files.ComposePath), "", []string{files.ComposePath}, args...).Run(); err != nil {
 		return fmt.Errorf("start lab LiteLLM sidecar: %w", err)
+	}
+	if !leaveRunning {
+		if err := plan.markApplied(); err != nil {
+			return err
+		}
 	}
 	if err := connectProxyToNetwork(state, files.Project+"_default"); err != nil {
 		return err
@@ -127,7 +173,7 @@ func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.L
 	if err := waitForLabLiteLLMSidecarReady(ctx, files.Project, files.Service); err != nil {
 		return err
 	}
-	warnLabLiteLLMUnpricedModels(ctx, os.Stdout, files.Project+"-"+files.Service+"-1")
+	warnLabLiteLLMUnpricedModels(ctx, os.Stdout, plan.container())
 	if _, err := ensureProxyConfigForState(state, stateDir, proxyDir); err != nil {
 		return err
 	}
@@ -308,76 +354,15 @@ func labLiteLLMSidecarDownCmd(state *RootState, labDir, composePath string, ref 
 	return composeProjectCmd(project, labDir, "", []string{composePath}, args...)
 }
 
-func prepareLabLiteLLMSidecarFiles(state *RootState, labStateDir, authDir string, ref config.LabRef) (labLiteLLMSidecarFiles, error) {
-	values, err := readLabGatewayEnv(labStateDir, ref)
-	if err != nil {
-		return labLiteLLMSidecarFiles{}, err
-	}
-	liteLLMKey := values[labLiteLLMAPIKeyEnv]
-	if liteLLMKey == "" {
-		return labLiteLLMSidecarFiles{}, fmt.Errorf("lab LiteLLM key missing for %s", ref.Lab)
-	}
-	langfusePublicKey := values[labLangfuseProjectPublicKeyEnv]
-	langfuseSecretKey := values[labLangfuseProjectSecretKeyEnv]
-	langfuseEnabled := langfusePublicKey != "" && langfuseSecretKey != ""
-
-	runtime := state.proxyRuntime()
-	project := labLiteLLMComposeProject(runtime.Context, runtime.ContextID, ref.Lab)
-	service := "litellm"
-	dbService := "postgres"
-	routeService := labGatewayDNSAlias(runtime, ref.Lab, service)
-	dbAlias := labGatewayDNSAlias(runtime, ref.Lab, dbService)
-	labDir := labGatewayDir(labStateDir, ref)
-	composePath := filepath.Join(labDir, "litellm.compose.yml")
-	if err := os.MkdirAll(labDir, 0o700); err != nil {
-		return labLiteLLMSidecarFiles{}, fmt.Errorf("create lab LiteLLM sidecar dir: %w", err)
-	}
-	// Compose mounts this directory. When it is missing, Docker creates it, as root on
-	// Linux, and taxiway credentials codex can then not write in it.
-	if err := os.MkdirAll(liteLLMChatGPTTokenStateDir(authDir), 0o700); err != nil {
-		return labLiteLLMSidecarFiles{}, fmt.Errorf("create LiteLLM ChatGPT auth directory: %w", err)
-	}
-	includeCodexModels := false
-	if _, err := os.Stat(liteLLMChatGPTAuthStatePath(authDir)); err == nil {
-		includeCodexModels = true
-	} else if err != nil && !os.IsNotExist(err) {
-		return labLiteLLMSidecarFiles{}, fmt.Errorf("stat LiteLLM ChatGPT auth: %w", err)
-	}
-	enableCodexSessionMapper, err := labUsesAgent(state, ref, "codex")
-	if err != nil {
-		return labLiteLLMSidecarFiles{}, err
-	}
-	models, err := labLiteLLMModelNames(state, ref)
-	if err != nil {
-		return labLiteLLMSidecarFiles{}, err
-	}
-	models, err = labModelsWithAvailableAuth(state, ref, models, includeCodexModels)
-	if err != nil {
-		return labLiteLLMSidecarFiles{}, err
-	}
-	proxy, err := state.resolveProxyRuntime()
-	if err != nil {
-		return labLiteLLMSidecarFiles{}, err
-	}
-	if _, err := ensureLiteLLMConfig(state, labDir, includeCodexModels, enableCodexSessionMapper, models); err != nil {
-		return labLiteLLMSidecarFiles{}, fmt.Errorf("lab %q (orchestrator %q): %w", ref.Lab, ref.Orch, err)
-	}
-
-	langfuseEnv := ""
-	if langfuseEnabled {
-		langfuseEnv = fmt.Sprintf(`      LANGFUSE_PUBLIC_KEY: %s
-      LANGFUSE_SECRET_KEY: %s
-      LANGFUSE_OTEL_HOST: %s
-`, langfusePublicKey, langfuseSecretKey, proxy.InternalLangfuseBaseURL())
-	}
-
-	compose := fmt.Sprintf(`services:
+// labLiteLLMComposeTemplate is part of the configuration that identifies a
+// gateway (see labGatewayFingerprint): it must hold no credential.
+const labLiteLLMComposeTemplate = `services:
   %[1]s:
     image: postgres:17
     restart: unless-stopped
     environment:
       POSTGRES_USER: litellm
-      POSTGRES_PASSWORD: litellm
+      POSTGRES_PASSWORD: %[12]s
       POSTGRES_DB: litellm
     volumes:
       - %[1]s_data:/var/lib/postgresql/data
@@ -392,6 +377,8 @@ func prepareLabLiteLLMSidecarFiles(state *RootState, labStateDir, authDir string
           - %[8]s
 
   %[2]s:
+    labels:
+      %[13]s: "%[14]s"
     image: litellm/litellm:1.103.2
     extra_hosts:
       - host.docker.internal:host-gateway
@@ -407,7 +394,7 @@ func prepareLabLiteLLMSidecarFiles(state *RootState, labStateDir, authDir string
     command: ["--config", "/app/config.yaml", "--port", "4000"]
     environment:
       LITELLM_MASTER_KEY: %[3]s
-      DATABASE_URL: postgresql://litellm:litellm@%[8]s:5432/litellm
+      DATABASE_URL: postgresql://litellm:%[12]s@%[8]s:5432/litellm
 %[7]s
       CHATGPT_AUTH_FILE: /app/chatgpt_token/auth.json
     networks:
@@ -421,19 +408,141 @@ volumes:
 networks:
   default:
     name: %[4]s
-`, dbService, service, liteLLMKey, project+"_default", liteLLMCodexSessionMapperAssetPath(state), liteLLMChatGPTTokenStateDir(authDir), langfuseEnv, dbAlias, routeService, liteLLMAnthropicProtocolAssetPath(state), liteLLMChatGPTPricingAssetPath(state))
+`
 
-	if err := os.WriteFile(composePath, []byte(compose), 0o600); err != nil {
-		return labLiteLLMSidecarFiles{}, fmt.Errorf("write lab LiteLLM compose: %w", err)
+// labLiteLLMDatabasePassword is the same for every lab and is not a secret. The
+// database publishes no port on the host.
+const labLiteLLMDatabasePassword = "litellm"
+
+// labLiteLLMSidecarPlan is the gateway that the lab's settings, the model
+// catalog and the credentials ask for. Making one writes nothing.
+type labLiteLLMSidecarPlan struct {
+	Files      labLiteLLMSidecarFiles
+	ConfigHash string
+
+	ref         config.LabRef
+	labStateDir string
+	tokenDir    string
+	config      []byte
+	compose     string
+	route       labLiteLLMRoute
+}
+
+func (plan labLiteLLMSidecarPlan) container() string {
+	return plan.Files.Project + "-" + plan.Files.Service + "-1"
+}
+
+func planLabLiteLLMSidecar(state *RootState, labStateDir, authDir string, ref config.LabRef) (labLiteLLMSidecarPlan, error) {
+	values, err := readLabGatewayEnv(labStateDir, ref)
+	if err != nil {
+		return labLiteLLMSidecarPlan{}, err
 	}
-	if err := writeLabLiteLLMRoute(labStateDir, ref, labLiteLLMRoute{
-		Lab:     ref.Lab,
-		Service: routeService,
-		Project: project,
-	}); err != nil {
-		return labLiteLLMSidecarFiles{}, err
+	liteLLMKey := values[labLiteLLMAPIKeyEnv]
+	if liteLLMKey == "" {
+		return labLiteLLMSidecarPlan{}, fmt.Errorf("lab LiteLLM key missing for %s", ref.Lab)
 	}
-	return labLiteLLMSidecarFiles{ComposePath: composePath, Project: project, Service: service, DBService: dbService}, nil
+	langfusePublicKey := values[labLangfuseProjectPublicKeyEnv]
+	langfuseSecretKey := values[labLangfuseProjectSecretKeyEnv]
+	langfuseEnabled := langfusePublicKey != "" && langfuseSecretKey != ""
+
+	runtime := state.proxyRuntime()
+	project := labLiteLLMComposeProject(runtime.Context, runtime.ContextID, ref.Lab)
+	service := "litellm"
+	dbService := "postgres"
+	routeService := labGatewayDNSAlias(runtime, ref.Lab, service)
+	dbAlias := labGatewayDNSAlias(runtime, ref.Lab, dbService)
+	includeCodexModels := false
+	if _, err := os.Stat(liteLLMChatGPTAuthStatePath(authDir)); err == nil {
+		includeCodexModels = true
+	} else if err != nil && !os.IsNotExist(err) {
+		return labLiteLLMSidecarPlan{}, fmt.Errorf("stat LiteLLM ChatGPT auth: %w", err)
+	}
+	enableCodexSessionMapper, err := labUsesAgent(state, ref, "codex")
+	if err != nil {
+		return labLiteLLMSidecarPlan{}, err
+	}
+	models, err := labLiteLLMModelNames(state, ref)
+	if err != nil {
+		return labLiteLLMSidecarPlan{}, err
+	}
+	models, err = labModelsWithAvailableAuth(state, ref, models, includeCodexModels)
+	if err != nil {
+		return labLiteLLMSidecarPlan{}, err
+	}
+	proxy, err := state.resolveProxyRuntime()
+	if err != nil {
+		return labLiteLLMSidecarPlan{}, err
+	}
+	generated, err := generateLiteLLMConfig(state, includeCodexModels, enableCodexSessionMapper, models)
+	if err != nil {
+		return labLiteLLMSidecarPlan{}, fmt.Errorf("lab %q (orchestrator %q): %w", ref.Lab, ref.Orch, err)
+	}
+	liteLLMConfig, err := generated.render()
+	if err != nil {
+		return labLiteLLMSidecarPlan{}, err
+	}
+	callbacks := map[string]string{
+		"codex_session_mapper": liteLLMCodexSessionMapperAssetPath(state),
+		"anthropic_protocol":   liteLLMAnthropicProtocolAssetPath(state),
+		"chatgpt_pricing":      liteLLMChatGPTPricingAssetPath(state),
+	}
+	fingerprint, err := newLabGatewayFingerprint(generated, callbacks)
+	if err != nil {
+		return labLiteLLMSidecarPlan{}, err
+	}
+	tokenDir := liteLLMChatGPTTokenStateDir(authDir)
+	fingerprint.Mounts = []string{callbacks["codex_session_mapper"], callbacks["anthropic_protocol"], callbacks["chatgpt_pricing"], tokenDir}
+
+	langfuseEnv := ""
+	if langfuseEnabled {
+		fingerprint.Tracing = true
+		fingerprint.TracingEndpoint = countedEndpoint(proxy.InternalLangfuseBaseURL())
+		langfuseEnv = fmt.Sprintf(`      LANGFUSE_PUBLIC_KEY: %s
+      LANGFUSE_SECRET_KEY: %s
+      LANGFUSE_OTEL_HOST: %s
+`, langfusePublicKey, langfuseSecretKey, proxy.InternalLangfuseBaseURL())
+	}
+	configHash, err := fingerprint.hash()
+	if err != nil {
+		return labLiteLLMSidecarPlan{}, err
+	}
+
+	compose := fmt.Sprintf(labLiteLLMComposeTemplate, dbService, service, liteLLMKey, project+"_default", callbacks["codex_session_mapper"], tokenDir, langfuseEnv, dbAlias, routeService, callbacks["anthropic_protocol"], callbacks["chatgpt_pricing"], labLiteLLMDatabasePassword, labGatewayConfigLabel, configHash)
+
+	return labLiteLLMSidecarPlan{
+		Files: labLiteLLMSidecarFiles{
+			ComposePath: filepath.Join(labGatewayDir(labStateDir, ref), "litellm.compose.yml"),
+			Project:     project,
+			Service:     service,
+			DBService:   dbService,
+		},
+		ConfigHash:  configHash,
+		ref:         ref,
+		labStateDir: labStateDir,
+		tokenDir:    tokenDir,
+		config:      liteLLMConfig,
+		compose:     compose,
+		route:       labLiteLLMRoute{Lab: ref.Lab, Service: routeService, Project: project},
+	}, nil
+}
+
+func (plan labLiteLLMSidecarPlan) write() error {
+	labDir := filepath.Dir(plan.Files.ComposePath)
+	if err := os.MkdirAll(labDir, 0o700); err != nil {
+		return fmt.Errorf("create lab LiteLLM sidecar dir: %w", err)
+	}
+	// Compose mounts this directory. When it is missing, Docker creates it, as root on
+	// Linux, and taxiway credentials codex can then not write in it.
+	if err := os.MkdirAll(plan.tokenDir, 0o700); err != nil {
+		return fmt.Errorf("create LiteLLM ChatGPT auth directory: %w", err)
+	}
+	if err := writeLiteLLMConfig(labDir, plan.config); err != nil {
+		return err
+	}
+	if err := os.WriteFile(plan.Files.ComposePath, []byte(plan.compose), 0o600); err != nil {
+		return fmt.Errorf("write lab LiteLLM compose: %w", err)
+	}
+	return writeLabLiteLLMRoute(plan.labStateDir, plan.ref, plan.route)
 }
 
 func labLiteLLMModelNames(state *RootState, ref config.LabRef) ([]string, error) {
