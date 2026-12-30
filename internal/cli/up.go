@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -504,10 +505,11 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	}
 	// Before any phase: the start phase would refuse it only at the end.
 	if err := retiredModelError(state, ref); err != nil {
-		if !opts.prepareOnly {
+		if opts.prepareOnly {
+			warnRetiredModel(opts.out, err)
+		} else if !everyPhaseDone(ctx, state, ref, id, stateDir, opts) {
 			return err
 		}
-		warnRetiredModel(opts.out, err)
 	}
 	if !opts.prepareOnly {
 		if _, err := os.Stat(liteLLMModelsAssetPath(state)); err == nil {
@@ -712,6 +714,24 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	warnLabScriptsOutdated(ctx, state, ref, os.Stderr)
 
 	return nil
+}
+
+// everyPhaseDone reports whether up or run would only find phases that are done or
+// skipped, in a lab that runs: no script then needs the default models of the aliases.
+func everyPhaseDone(ctx context.Context, state *RootState, ref config.LabRef, id, stateDir string, opts runUpOpts) bool {
+	if opts.force || opts.profileChanged || opts.settingsChanged || !labRuns(ctx, state, ref) {
+		return false
+	}
+	for _, phase := range phases.Order[max(slices.Index(phases.Order, opts.from), 0):] {
+		switch {
+		case phase == phases.PhaseGateway && opts.skipGateway:
+		case phase == phases.PhaseWorkspace && (opts.skipWorkspace || !workspaceConfigured(ref)):
+		case phase == phases.PhaseAuth && opts.skipAuthCheck:
+		case phase == phases.PhaseAuth || !phases.Done(stateDir, id, phase):
+			return false
+		}
+	}
+	return true
 }
 
 func preflightResumePrerequisites(ctx context.Context, state *RootState, id, stateDir string, ref config.LabRef, opts runUpOpts, startIdx int) error {

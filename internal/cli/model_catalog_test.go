@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -457,6 +458,42 @@ models:
 	exists, err := state.Driver.Exists(context.Background(), idName("gastown"))
 	require.NoError(t, err)
 	require.False(t, exists)
+}
+
+func TestAnExpiredAliasDoesNotStopUpAndRunWhenEveryPhaseIsDone(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	root.AddCommand(newRunCmd(state))
+	setAliasRetirement := func(date string) {
+		setClaudeModels(t, state, `defaults: {anthropic: {sonnet: old}}
+models:
+  - {name: old, provider: anthropic, upstream: old, status: deprecated, retirement_date: '`+date+`'}
+  - {name: new, provider: anthropic, upstream: new}
+`)
+	}
+	up := []string{"up", "gastown", "--type", "gastown", "--skip-gateway"}
+	run := []string{"run", "gastown", "--skip-gateway"}
+	setAliasRetirement("2999-01-01")
+	_, _, err := execAlias(t, root, stdout, stderr, append(slices.Clone(up), "--skip-auth-check")...)
+	require.NoError(t, err)
+	require.Contains(t, mock.ExecLog, "start.sh")
+	setAliasRetirement("2000-01-01")
+
+	for _, command := range [][]string{up, run} {
+		mock.ExecLog = nil
+		_, _, err := execAlias(t, root, stdout, stderr, append(slices.Clone(command), "--skip-auth-check")...)
+		require.NoError(t, err)
+		require.NotContains(t, mock.ExecLog, "start.sh")
+
+		_, _, err = execAlias(t, root, stdout, stderr, append(slices.Clone(command), "--skip-auth-check=false")...)
+		require.ErrorContains(t, err, "default anthropic.sonnet", "the auth phase must run")
+	}
+
+	require.NoError(t, state.Driver.Stop(context.Background(), idName("gastown")))
+	for _, command := range [][]string{up, run} {
+		_, _, err = execAlias(t, root, stdout, stderr, append(slices.Clone(command), "--skip-auth-check")...)
+		require.ErrorContains(t, err, "default anthropic.sonnet", "the start phase must run")
+		require.False(t, labRuns(context.Background(), state, config.LabRef{Lab: "gastown", Orch: "gastown", Driver: "mock"}), "the refusal must come first")
+	}
 }
 
 func TestRetiredModelThatNobodyCanChangeAsksForAnUpgrade(t *testing.T) {
