@@ -663,7 +663,7 @@ func TestFlatVerbs_GatewayDryRunDoesNotCreateHostState(t *testing.T) {
 	out, _, err := execAlias(t, root, stdout, stderr, "gateway", "gastown", "--dry-run")
 	require.NoError(t, err)
 	require.Contains(t, out, "Configuring lab gateway environment")
-	require.Contains(t, out, "Reconciling LiteLLM sidecar")
+	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its configuration changed, or if Taxiway cannot tell")
 	require.Contains(t, out, "No changes were made.")
 	_, err = os.Stat(labGatewayDir(stateDir, ref))
 	require.ErrorIs(t, err, os.ErrNotExist)

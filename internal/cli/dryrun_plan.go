@@ -189,10 +189,22 @@ func planCreate(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 	return nil
 }
 
+const planGatewayConfigApplied = "Reconciling LiteLLM sidecar; a running one restarts if its configuration changed, or if Taxiway cannot tell"
+
+// planGatewayReconciled describes ensureLabLiteLLMSidecar with the same applyConfig.
+func planGatewayReconciled(plan *dryRunPlan, applyConfig bool) {
+	step := "Reconciling LiteLLM sidecar; a running one restarts if its container definition changed"
+	if applyConfig {
+		step = planGatewayConfigApplied
+	}
+	plan.Step("gateway", step)
+	plan.Step("gateway", "Reloading shared gateway proxy")
+}
+
 func planGateway(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 	plan.Step("gateway", "Configuring lab gateway environment")
 	plan.Detail(fmt.Sprintf("lab: %s", ref.Lab))
-	plan.Step("gateway", "Reconciling LiteLLM sidecar; a running one restarts if its configuration changed")
+	plan.Step("gateway", planGatewayConfigApplied)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	if labGatewayStateExists(stateDir, ref) {
 		plan.Detail("existing sidecar state will be inspected and updated")

@@ -100,10 +100,10 @@ func ensureLabGatewayEnv(state *RootState, ref config.LabRef) error {
 	return writeLabGatewayEnv(stateDir, ref, values)
 }
 
-// ensureLabLiteLLMSidecar brings the lab's gateway up, and applies a changed
-// Compose definition, such as another image or key. Both restart a running gateway,
-// which can interrupt agents at work, so a change in the mounted files alone, such as
-// the model list, needs applyConfig: without it, the gateway keeps its own and the
+// ensureLabLiteLLMSidecar brings the lab's gateway up. A running gateway restarts if
+// its Compose definition changed, such as its image or key. A change in the mounted
+// files alone, such as the model list, also takes a restart, which can interrupt agents
+// at work, so it needs applyConfig: without it, the gateway keeps its own list and the
 // command that applies the current one is printed.
 func ensureLabLiteLLMSidecar(ctx context.Context, state *RootState, ref config.LabRef, applyConfig bool) error {
 	if state.Flags.DryRun || state.Driver.Name() == "mock" {

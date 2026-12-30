@@ -72,7 +72,7 @@ case "$1" in
 info) echo 68719476736 ;;
 inspect) echo running ;;
 ps)
-    case "$*" in *status=running*) [ ! -e "$FAKE_GATEWAY/failing" ] || exit 0 ;; esac
+    case "$*" in *status=running*) [ ! -e "$FAKE_GATEWAY/stopped" ] || exit 0 ;; esac
     [ -e "$FAKE_GATEWAY/label" ] || exit 0
     read -r label <"$FAKE_GATEWAY/label"
     echo "running $label"
@@ -199,17 +199,17 @@ func TestRunningGatewayChangesModelsOnlyOnRequest(t *testing.T) {
 	require.Contains(t, run(true), restarting)
 	require.Equal(t, 3, starts())
 
-	// A stopped gateway takes the current configuration without a word, and so does
-	// one that keeps failing to start.
+	// A gateway that does not run takes the current configuration without a word,
+	// whether its container is gone or only stopped, for example by a failed start.
 	setCatalog(gatewayCatalogOne)
 	require.NoError(t, os.Remove(filepath.Join(docker, "label")))
 	require.Empty(t, run(false))
 	require.Equal(t, 4, starts())
 	require.NotContains(t, read(configPath), "model_name: two")
 	setCatalog(gatewayCatalogTwo)
-	require.NoError(t, os.WriteFile(filepath.Join(docker, "failing"), nil, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(docker, "stopped"), nil, 0o600))
 	require.Empty(t, run(false))
-	require.NoError(t, os.Remove(filepath.Join(docker, "failing")))
+	require.NoError(t, os.Remove(filepath.Join(docker, "stopped")))
 	require.Equal(t, 5, starts())
 	require.Contains(t, read(configPath), "model_name: two")
 	require.Empty(t, run(false))
@@ -315,7 +315,7 @@ func TestRunningGatewayAppliesAChangedDefinition(t *testing.T) {
 // by hand, then the catalog goes back: Compose sees no difference, but LiteLLM has
 // loaded the other catalog.
 func TestInterruptedGatewayChangeAlwaysRestartsTheGateway(t *testing.T) {
-	state, ref, stateDir, _ := gatewaySelectionTestState(t, gatewayCatalogOne, "anthropic", "")
+	state, ref, stateDir, authDir := gatewaySelectionTestState(t, gatewayCatalogOne, "anthropic", "")
 	docker := fakeGatewayDocker(t)
 	run := func(apply bool) string {
 		return stderrOf(t, func() {
@@ -341,6 +341,10 @@ func TestInterruptedGatewayChangeAlwaysRestartsTheGateway(t *testing.T) {
 		require.Contains(t, run(false), "still runs with an earlier configuration")
 		require.FileExists(t, path, "a gateway left alone gets its missing file back")
 	}
+	tokenDir := liteLLMChatGPTTokenStateDir(authDir)
+	require.NoError(t, os.RemoveAll(tokenDir))
+	require.Contains(t, run(false), "still runs with an earlier configuration")
+	require.DirExists(t, tokenDir, "a gateway left alone gets its missing directory back")
 	require.Equal(t, 1, starts())
 
 	require.Contains(t, run(true), "Restarting the gateway of lab \"demo\"")
@@ -377,6 +381,10 @@ func TestStartReportsAnOutdatedGateway(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, string(before), string(after))
 	require.Equal(t, calls, countLines(t, filepath.Join(docker, "compose")))
+
+	require.NoError(t, os.Remove(labLiteLLMRoutePath(stateDir, ref)))
+	require.Contains(t, report(), "still runs with an earlier configuration", "a lost route file hides nothing")
+	require.NoFileExists(t, labLiteLLMRoutePath(stateDir, ref), "start changes nothing")
 
 	require.NoError(t, writeLabGatewayEnv(stateDir, ref, map[string]string{labLiteLLMAPIKeyEnv: "fixture-key-b"}))
 	require.Contains(t, report(), "still runs with an earlier configuration", "start does not apply another definition")

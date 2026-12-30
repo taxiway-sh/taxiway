@@ -1038,7 +1038,7 @@ func TestResumeDryRunShowsStoppedLabRestart(t *testing.T) {
 	out, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "start", "--dry-run")
 	require.NoError(t, err)
 	require.Contains(t, out, "Starting existing Mock lab runtime")
-	require.Contains(t, out, "Reconciling LiteLLM sidecar")
+	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its container definition changed")
 	require.Contains(t, out, "Reloading shared gateway proxy")
 	running, err := state.Driver.Running(testCtx(t), idName("gastown"))
 	require.NoError(t, err)
@@ -1046,8 +1046,15 @@ func TestResumeDryRunShowsStoppedLabRestart(t *testing.T) {
 
 	out, _, err = execUpRoot(t, root, stdout, stderr, "create", "gastown", "--type", "gastown", "--dry-run")
 	require.NoError(t, err)
-	require.Contains(t, out, "Reconciling LiteLLM sidecar")
+	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its container definition changed")
 	require.Contains(t, out, "Reloading shared gateway proxy")
+
+	// With --set, the gateway also restarts for its model list alone. This comes last:
+	// the flags of a run stay set for the next one.
+	out, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "start", "--set", "model=claude-opus-4-8", "--dry-run")
+	require.NoError(t, err)
+	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its configuration changed, or if Taxiway cannot tell")
+	require.NotContains(t, out, "container definition")
 }
 
 func TestPhaseCommandOnStoppedLabSaysHowToStartIt(t *testing.T) {
@@ -1391,7 +1398,7 @@ func TestRunCommandDryRunDoesNotReconcileCachedGateway(t *testing.T) {
 	out, _, err := execUpRoot(t, root, stdout, stderr, "run", "gastown", "--skip-workspace", "--skip-auth-check", "--dry-run")
 	require.NoError(t, err)
 	require.Zero(t, ensured)
-	require.Contains(t, out, "Reconciling LiteLLM sidecar")
+	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its container definition changed")
 	require.Contains(t, out, "Reloading shared gateway proxy")
 	require.Contains(t, out, "gateway              (ready)")
 	require.Contains(t, out, "No changes were made.")

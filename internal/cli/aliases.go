@@ -46,8 +46,7 @@ func newCreateCmd(state *RootState) *cobra.Command {
 					return err
 				}
 				if phases.Done(config.StateDir(state.Flags.StateDir, state.RepoDir), idName(ref.Lab), phases.PhaseGateway) {
-					plan.Step("gateway", "Reconciling LiteLLM sidecar")
-					plan.Step("gateway", "Reloading shared gateway proxy")
+					planGatewayReconciled(plan, false)
 				}
 				plan.Finish()
 				return nil

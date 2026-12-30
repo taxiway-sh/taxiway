@@ -121,10 +121,11 @@ Taxiway sets Claude's alias mappings and installs a managed exact model list in
 the lab at `/etc/claude-code/managed-settings.json`, preserving other managed
 settings. This requires Claude Code 2.1.284 or later; startup reports an upgrade
 requirement for older clients. Project model lists cannot widen this policy.
-After a change to the catalog or to the lab's `model` setting, or after adding or
-removing the Codex credentials, run `taxiway gateway <lab>`, then
-`taxiway start <lab>`. For a renewed Codex login, see
-[Troubleshooting](#troubleshooting).
+After a change to the catalog, after adding or removing the Codex credentials, or
+when the lab's `model` setting names a model that the gateway does not serve yet, run
+`taxiway gateway <lab>`, then `taxiway start <lab>`. `start` names the gateway
+command when the running gateway's configuration is out of date. For a renewed Codex
+login, see [Troubleshooting](#troubleshooting).
 Codex keeps its own client catalog and capability metadata; gateway exposure
 does not replace that catalog or enable an unsupported client model.
 
