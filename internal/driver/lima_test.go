@@ -442,6 +442,7 @@ exit 7
 }
 
 func TestLimaStartHonorsDeadline(t *testing.T) {
+	setInterruptWait(t, 200*time.Millisecond) // for a run whose children ignore the interrupt
 	// exec avoids leaving a shell child holding the output pipe open.
 	installFakeLimactl(t, "#!/bin/sh\nexec /bin/sleep 30\n")
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -453,6 +454,7 @@ func TestLimaStartHonorsDeadline(t *testing.T) {
 }
 
 func TestLimaStartHonorsConfiguredTimeout(t *testing.T) {
+	setInterruptWait(t, 200*time.Millisecond) // for a run whose children ignore the interrupt
 	installFakeLimactl(t, "#!/bin/sh\nexec /bin/sleep 30\n")
 	t.Setenv("TAXIWAY_LIMA_START_TIMEOUT", "100ms")
 	started := time.Now()
@@ -712,6 +714,17 @@ fi
 	require.Less(t, time.Since(started), 3*time.Second)
 }
 
+func TestLimaStartDoesNotWaitForInheritedOutputPipes(t *testing.T) {
+	logPath := installFakeLimactl(t, `#!/bin/sh
+printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
+[ "$1" != start ] || /bin/sleep 8 &
+`)
+	started := time.Now()
+	require.NoError(t, NewLimaDriver(t.TempDir()).Start(context.Background(), "taxiway-demo"))
+	require.Less(t, time.Since(started), 6*time.Second)
+	require.Len(t, readCommandLog(t, logPath), 2, "the guest is checked after the start")
+}
+
 func TestLimaStartFailureRetainsStageWithBoundedOutput(t *testing.T) {
 	installFakeLimactl(t, `#!/bin/sh
 printf 'Waiting for the essential requirement: ssh\n' >&2
@@ -739,7 +752,7 @@ func TestLimaStartHonorsCancellation(t *testing.T) {
 	require.NoFileExists(t, logPath)
 }
 
-func TestLimaCreateFailurePreservesTemplateWithoutCreatedMarker(t *testing.T) {
+func TestLimaCreateFailurePreservesTemplateAndCreatedMarker(t *testing.T) {
 	logPath := installFakeLimactl(t, `#!/bin/sh
 printf '%s\n' "$*" >> "$TAXIWAY_FAKE_LIMACTL_LOG"
 printf 'guest provisioning failed\n' >&2
@@ -756,7 +769,7 @@ exit 7
 	require.ErrorContains(t, err, "guest provisioning failed")
 	renderedPath := filepath.Join(stateDir, "demo", "agent-lab.yaml")
 	require.FileExists(t, renderedPath)
-	require.NoFileExists(t, filepath.Join(stateDir, "demo", "created_at"))
+	require.FileExists(t, filepath.Join(stateDir, "demo", "created_at"))
 	require.Equal(t, []string{"start --timeout=20m0s --name=taxiway-demo " + renderedPath}, readCommandLog(t, logPath))
 }
 

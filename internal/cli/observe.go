@@ -1124,6 +1124,7 @@ func newObserveRmCmd(state *RootState) *cobra.Command {
 	var volumes bool
 	cmd := &cobra.Command{
 		Use:         "rm",
+		Aliases:     []string{"remove", "delete"},
 		Short:       "Remove the observability stack",
 		Long:        "Remove the observability stack. Runtime port state is cleared so the next up can allocate currently available ports.",
 		Args:        cobra.NoArgs,

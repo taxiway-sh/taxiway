@@ -3,7 +3,7 @@
 
 set -euo pipefail
 
-source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || true
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 # shellcheck source=../../infra/agents/npm-agent.sh
@@ -27,12 +27,14 @@ if taxiway_is_plan; then
   log "Verifying codex version and help"
   taxiway_plan_detail "codex --version"
   taxiway_plan_detail "codex --help"
+  log "Verifying that codex lists its bundled models"
+  taxiway_plan_detail "codex debug models --bundled"
   log "Checking Codex authentication configuration"
   taxiway_plan_detail "Taxiway LiteLLM gateway key"
   exit 0
 fi
 
-lab_emit_event phase start
+lab_emit_phase start
 
 CODEX="$(command -v codex || true)"
 [ -n "$CODEX" ] || fail "codex not found - run: taxiway install <lab>"
@@ -52,6 +54,17 @@ log "codex --help"
 "$CODEX" --help >/dev/null 2>&1 || fail "codex --help failed"
 pass "help OK"
 
+# The start phase configures Codex from this list and cannot do without it.
+log "codex debug models --bundled"
+models_err="$(mktemp -t codex-models.XXXXXX)"
+if ! "$CODEX" debug models --bundled >/dev/null 2>"$models_err"; then
+  cat "$models_err" >&2
+  rm -f "$models_err"
+  fail "codex cannot list its bundled models; Taxiway needs Codex 0.122.0 or later - run: taxiway install ${TAXIWAY_LAB:-<lab>} --set codex-version=<0.122.0 or later>"
+fi
+rm -f "$models_err"
+pass "bundled models OK"
+
 log "Auth status check"
 if [ -n "${TAXIWAY_LITELLM_API_KEY:-}" ]; then
   pass "LiteLLM gateway key is set - Codex will use Taxiway LiteLLM"
@@ -60,4 +73,4 @@ else
 fi
 
 log "Verify passed."
-lab_emit_event phase done
+lab_emit_phase done

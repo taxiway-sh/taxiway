@@ -3,7 +3,7 @@
 
 set -euo pipefail
 
-source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || true
+source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
 # shellcheck source=../../infra/commands/steps.sh
 source "$(dirname "${BASH_SOURCE[0]}")/../../infra/commands/steps.sh"
 # shellcheck source=../../infra/agents/npm-agent.sh
@@ -31,7 +31,7 @@ if taxiway_is_plan; then
   exit 0
 fi
 
-lab_emit_event phase start
+lab_emit_phase start
 
 CLAUDE="$(command -v claude || true)"
 [ -n "$CLAUDE" ] || fail "claude not found - run: taxiway install <lab>"
@@ -78,4 +78,4 @@ else
 fi
 
 log "Verify passed."
-lab_emit_event phase done
+lab_emit_phase done

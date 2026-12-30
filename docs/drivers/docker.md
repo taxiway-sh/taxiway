@@ -53,7 +53,9 @@ The driver:
 - keeps `/lab/work` as internal writable lab state inside the Docker volume;
 - bind-mounts the per-lab directory for bare Git remotes at `/lab/git`; only the
   lab runs Git there ([Workspace Repositories](../reference/concepts.md#workspace-repositories));
-- bind-mounts the host recordings directory at `/lab/recordings`.
+- bind-mounts the host recordings directory at `/lab/recordings`;
+- publishes no port: a dashboard that an orchestrator declares is forwarded from
+  Lima labs only.
 
 This matches the Lima driver contract: runtime assets are read-only, while
 `/lab/git` and `/lab/recordings` are host-visible writable per-lab state

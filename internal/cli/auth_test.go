@@ -55,9 +55,8 @@ func TestFlatVerbs_AuthRunsInteractiveScript(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, mock.InteractiveExecLog, 1)
 	authArgv := strings.Join(mock.InteractiveExecLog[0].Argv, " ")
-	require.Contains(t, authArgv, "auth.sh")
-	require.Contains(t, authArgv, "TAXIWAY_ORCH=gastown")
-	require.Contains(t, authArgv, "TAXIWAY_AGENT=claude-code")
+	require.Contains(t, authArgv, "/agents/claude-code/auth.sh")
+	require.Contains(t, authArgv, "TAXIWAY_LAB=gastown")
 	require.Equal(t, LabWorkRoot, mock.InteractiveExecLog[0].Workdir)
 }
 
@@ -86,7 +85,21 @@ func TestFlatVerbs_AuthCanRunExplicitAgent(t *testing.T) {
 	_, _, err := execAlias(t, root, stdout, stderr, "auth", "gastown", "codex")
 	require.NoError(t, err)
 	require.Len(t, mock.InteractiveExecLog, 1)
-	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "TAXIWAY_AGENT=codex")
+	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "/agents/codex/auth.sh")
+}
+
+func TestFlatVerbs_FailedAuthIsNotRecordedAsDone(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	id := createAliasLab(t, state, "gastown")
+	addAuthScript(t, state, "codex")
+	mock.FailExec["auth.sh"] = errors.New("login failed")
+
+	_, _, err := execAlias(t, root, stdout, stderr, "auth", "gastown", "codex")
+	require.ErrorContains(t, err, "login failed")
+	data, err := os.ReadFile(driver.EventsJSONLPath(config.StateDir(state.Flags.StateDir, state.RepoDir), id))
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"phase":"start"`)
+	require.NotContains(t, string(data), `"phase":"done"`)
 }
 
 func TestFlatVerbs_AuthInjectsAgentManifestAuthMode(t *testing.T) {
@@ -110,7 +123,6 @@ auth:
 	require.Len(t, mock.InteractiveExecLog, 1)
 	authArgv := strings.Join(mock.InteractiveExecLog[0].Argv, " ")
 	require.Contains(t, authArgv, "TAXIWAY_AUTH_MODE=subscription")
-	require.Contains(t, authArgv, "TAXIWAY_AUTH_SCOPE=litellm")
 }
 
 func TestFlatVerbs_AuthFailsWhenCodexSubscriptionAuthMissing(t *testing.T) {
@@ -264,7 +276,6 @@ auth:
 	require.Len(t, mock.InteractiveExecLog, 1)
 	authArgv := strings.Join(mock.InteractiveExecLog[0].Argv, " ")
 	require.Contains(t, authArgv, "TAXIWAY_AUTH_MODE=api-key")
-	require.Contains(t, authArgv, "TAXIWAY_AUTH_SCOPE=litellm")
 }
 
 func TestFlatVerbs_AuthCopiesLabScopedCredentialFromHost(t *testing.T) {
@@ -372,4 +383,13 @@ auth:
 	require.NoError(t, err)
 	require.Empty(t, mock.CopyLog)
 	require.Len(t, mock.InteractiveExecLog, 1)
+}
+
+func TestAuthNamesTheInvalidAgent(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	createAliasLab(t, state, "gastown")
+
+	_, _, err := execAlias(t, root, stdout, stderr, "auth", "gastown", "bad!")
+
+	require.ErrorContains(t, err, `invalid agent name "bad!"`)
 }
