@@ -95,16 +95,22 @@ A gateway needs at least one usable model. ChatGPT models count only once
 [`taxiway credentials codex`](#codex-subscription-routing) has prepared their
 credentials. Without them, `taxiway up` refuses to create a Codex lab. With
 `--prepare-only`, it creates the lab and stops before the gateway. An existing
-lab, or one created with `--skip-auth-check` or `auth_mode=api-key`, stops at the
+lab, or one created with `--skip-auth-check` or `auth-mode=api-key`, stops at the
 `gateway` phase, and the error names the missing credentials. When no model is
 usable for other reasons, it lists why each candidate was excluded.
 
 Run `taxiway describe codex` or `taxiway describe claude-code` to inspect the
 catalog. Deprecated models show their retirement date and replacement; they
 remain routable when explicitly selected as the main model or an alias default.
-Retired models are excluded and rejected with a replacement suggestion. There
-is no silent switch to another model. ChatGPT subscription retirement dates
-apply to the `chatgpt` route and do not imply retirement from the OpenAI API.
+Retired models are excluded. `taxiway up`, `run`, `gateway` and `start` refuse a
+lab that uses one, and say how to select its replacement. When the default model
+of an alias is retired, `up`, `run` and `start` ask for an upgrade of Taxiway
+instead; `up` and `run` still accept a running lab when every phase is done and
+`--skip-auth-check` is given. The commands that use no model, such as `prepare`,
+`auth` and `doctor`, still work: `prepare`, `up --prepare-only` and `doctor`
+warn about it. There is no silent switch to another model. ChatGPT subscription
+retirement dates apply to the `chatgpt` route and do not imply retirement from
+the OpenAI API.
 
 The `chatgpt` provider uses the ChatGPT subscription endpoint. With the pinned
 LiteLLM version, a catalog model's `api_base` does not override that endpoint.
@@ -256,7 +262,8 @@ supports_websockets = false
 
 The gateway uses the ChatGPT authentication cache prepared from the host Codex
 login; the lab client does not need that login file. `x-litellm-api-key`
-authenticates the gateway call. Taxiway deliberately does not send `x-litellm-session-id` for
+authenticates the gateway call, and `x-litellm-agent-id` tells the gateway which
+agent sends it. Taxiway deliberately does not send `x-litellm-session-id` for
 Codex because that header would override the native Codex session. LiteLLM maps
 Codex's `x-codex-turn-metadata.session_id` header into the Langfuse session
 when observability is enabled.

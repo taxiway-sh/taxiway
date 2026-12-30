@@ -55,9 +55,8 @@ func TestFlatVerbs_AuthRunsInteractiveScript(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, mock.InteractiveExecLog, 1)
 	authArgv := strings.Join(mock.InteractiveExecLog[0].Argv, " ")
-	require.Contains(t, authArgv, "auth.sh")
-	require.Contains(t, authArgv, "TAXIWAY_ORCH=gastown")
-	require.Contains(t, authArgv, "TAXIWAY_AGENT=claude-code")
+	require.Contains(t, authArgv, "/agents/claude-code/auth.sh")
+	require.Contains(t, authArgv, "TAXIWAY_LAB=gastown")
 	require.Equal(t, LabWorkRoot, mock.InteractiveExecLog[0].Workdir)
 }
 
@@ -86,7 +85,21 @@ func TestFlatVerbs_AuthCanRunExplicitAgent(t *testing.T) {
 	_, _, err := execAlias(t, root, stdout, stderr, "auth", "gastown", "codex")
 	require.NoError(t, err)
 	require.Len(t, mock.InteractiveExecLog, 1)
-	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "TAXIWAY_AGENT=codex")
+	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "/agents/codex/auth.sh")
+}
+
+func TestFlatVerbs_FailedAuthIsNotRecordedAsDone(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	id := createAliasLab(t, state, "gastown")
+	addAuthScript(t, state, "codex")
+	mock.FailExec["auth.sh"] = errors.New("login failed")
+
+	_, _, err := execAlias(t, root, stdout, stderr, "auth", "gastown", "codex")
+	require.ErrorContains(t, err, "login failed")
+	data, err := os.ReadFile(driver.EventsJSONLPath(config.StateDir(state.Flags.StateDir, state.RepoDir), id))
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"phase":"start"`)
+	require.NotContains(t, string(data), `"phase":"done"`)
 }
 
 func TestFlatVerbs_AuthInjectsAgentManifestAuthMode(t *testing.T) {
@@ -110,7 +123,6 @@ auth:
 	require.Len(t, mock.InteractiveExecLog, 1)
 	authArgv := strings.Join(mock.InteractiveExecLog[0].Argv, " ")
 	require.Contains(t, authArgv, "TAXIWAY_AUTH_MODE=subscription")
-	require.Contains(t, authArgv, "TAXIWAY_AUTH_SCOPE=litellm")
 }
 
 func TestFlatVerbs_AuthFailsWhenCodexSubscriptionAuthMissing(t *testing.T) {
@@ -162,7 +174,9 @@ func TestUpChecksHostLoginBeforeCreatingLab(t *testing.T) {
 		wantErrs []string
 	}{
 		{name: "missing login", args: []string{"up", "codex-lab", "--type", "codex"}, wantErrs: []string{missingLogin, "taxiway credentials codex"}},
-		{name: "undeclared auth mode", orch: "claude-code", args: []string{"up", "claude-lab", "--type", "claude-code", "--set", "auth_mode=typo"}, wantErrs: []string{`auth mode "typo" is not declared`}},
+		{name: "undeclared auth mode", orch: "claude-code", args: []string{"up", "claude-lab", "--type", "claude-code", "--set", "auth_mode=typo"}, wantErrs: []string{"not one of its modes (api-key, subscription)"}},
+		{name: "undeclared auth mode, auth check skipped", args: []string{"up", "codex-lab", "--type", "codex", "--skip-auth-check", "--set", "auth-mode=typo"}, created: true},
+		{name: "undeclared auth mode, prepare", args: []string{"prepare", "codex-lab", "--type", "codex", "--set", "auth-mode=typo"}, created: true},
 		{name: "login present", args: []string{"up", "codex-lab", "--type", "codex"}, login: true, created: true},
 		{name: "api-key mode", args: []string{"up", "codex-lab", "--type", "codex", "--set", "auth_mode=api-key"}, created: true},
 		{name: "auth check skipped", args: []string{"up", "codex-lab", "--type", "codex", "--skip-auth-check"}, created: true},
@@ -262,7 +276,6 @@ auth:
 	require.Len(t, mock.InteractiveExecLog, 1)
 	authArgv := strings.Join(mock.InteractiveExecLog[0].Argv, " ")
 	require.Contains(t, authArgv, "TAXIWAY_AUTH_MODE=api-key")
-	require.Contains(t, authArgv, "TAXIWAY_AUTH_SCOPE=litellm")
 }
 
 func TestFlatVerbs_AuthCopiesLabScopedCredentialFromHost(t *testing.T) {
@@ -370,4 +383,13 @@ auth:
 	require.NoError(t, err)
 	require.Empty(t, mock.CopyLog)
 	require.Len(t, mock.InteractiveExecLog, 1)
+}
+
+func TestAuthNamesTheInvalidAgent(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	createAliasLab(t, state, "gastown")
+
+	_, _, err := execAlias(t, root, stdout, stderr, "auth", "gastown", "bad!")
+
+	require.ErrorContains(t, err, `invalid agent name "bad!"`)
 }

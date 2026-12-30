@@ -22,6 +22,28 @@ func TestValidateOrchName(t *testing.T) {
 	}
 }
 
+func TestValidateAgentName(t *testing.T) {
+	require.NoError(t, ValidateAgentName("claude-code"))
+	require.EqualError(t, ValidateAgentName(""), "agent name is required")
+	require.EqualError(t, ValidateAgentName("bad!"), `invalid agent name "bad!" — must match ^[a-zA-Z0-9_-]+$`)
+}
+
+func TestManifestsNameTheInvalidAgent(t *testing.T) {
+	repoDir := t.TempDir()
+	for path, content := range map[string]string{
+		"orchestrators/demo/manifest.yaml": "name: demo\nagents: [\"bad!\"]\n",
+		"agents/demo/manifest.yaml":        "name: \"bad!\"\n",
+	} {
+		path = filepath.Join(repoDir, filepath.FromSlash(path))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+	_, err := LoadOrchManifest(repoDir, "demo")
+	require.ErrorContains(t, err, `invalid agent name "bad!"`)
+	_, err = LoadAgentManifest(repoDir, "demo")
+	require.ErrorContains(t, err, `invalid agent name "bad!"`)
+}
+
 func TestIDOf(t *testing.T) {
 	require.Equal(t, "taxiway-mon-lab", IDOf("mon-lab"))
 	require.Equal(t, "taxiway-gastown", IDOf("gastown"))
@@ -369,6 +391,29 @@ settings:
 	require.ErrorContains(t, err, `setting "version" has both default and default_note`)
 }
 
+// Gas City holds agents asleep after a few restarts of a lab that was stopped under them.
+func TestGascityStopsBeforeDown(t *testing.T) {
+	root := filepath.Join("..", "..")
+	manifest, err := LoadOrchManifest(root, "gascity")
+	require.NoError(t, err)
+	require.True(t, manifest.StopBeforeDown)
+}
+
+func TestShippedAdaptersThatStopBeforeDownHaveAStopScript(t *testing.T) {
+	root := filepath.Join("..", "..")
+	manifests, err := filepath.Glob(filepath.Join(root, "orchestrators", "*", "manifest.yaml"))
+	require.NoError(t, err)
+	require.NotEmpty(t, manifests)
+	for _, path := range manifests {
+		orch := filepath.Base(filepath.Dir(path))
+		manifest, err := LoadOrchManifest(root, orch)
+		require.NoError(t, err)
+		if manifest.StopBeforeDown {
+			require.FileExists(t, filepath.Join(root, "orchestrators", orch, "stop.sh"))
+		}
+	}
+}
+
 // Every shipped setting says what happens when it is omitted.
 func TestShippedSettingsDeclareTheirDefault(t *testing.T) {
 	root := filepath.Join("..", "..")
@@ -382,6 +427,45 @@ func TestShippedSettingsDeclareTheirDefault(t *testing.T) {
 		require.NotEmpty(t, manifest.Settings, orch)
 		for _, setting := range manifest.Settings {
 			require.NotEmpty(t, setting.Default+setting.DefaultNote, "%s: %s", orch, setting.Name)
+		}
+	}
+}
+
+func TestLoadOrchManifest_RejectsUnusablePorts(t *testing.T) {
+	for ports, want := range map[string]string{
+		"[{name: dashboard, guest_port: 0}]":                   "between 1 and 65535",
+		"[{name: dashboard, guest_port: 65536}]":               "between 1 and 65535",
+		"[{name: Dash_board, guest_port: 9100}]":               "invalid port name",
+		"[{guest_port: 9100}]":                                 "invalid port name",
+		"[{name: a, guest_port: 1}, {name: b, guest_port: 2}]": "only one entry",
+	} {
+		dir := t.TempDir()
+		orchDir := filepath.Join(dir, "orchestrators", "demo")
+		require.NoError(t, os.MkdirAll(orchDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(orchDir, "manifest.yaml"), []byte("name: demo\nports: "+ports+"\n"), 0o644))
+
+		_, err := LoadOrchManifest(dir, "demo")
+
+		require.ErrorContains(t, err, want, ports)
+	}
+}
+
+func TestLoadAgentManifest_RejectsAModelsVariableThatCouldReplaceAnother(t *testing.T) {
+	for name, wantErr := range map[string]bool{
+		"TAXIWAY_DEMO_AVAILABLE_MODELS": false, "TAXIWAY_LAB": true, "PATH": true, "bad-name": true,
+		"TAXIWAY_SET_AVAILABLE_MODELS": true,
+	} {
+		dir := t.TempDir()
+		agentDir := filepath.Join(dir, "agents", "demo")
+		require.NoError(t, os.MkdirAll(agentDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(agentDir, "manifest.yaml"), []byte("name: demo\nlitellm: {models_env: "+name+"}\n"), 0o644))
+
+		_, err := LoadAgentManifest(dir, "demo")
+
+		if wantErr {
+			require.ErrorContains(t, err, "litellm.models_env", name)
+		} else {
+			require.NoError(t, err, name)
 		}
 	}
 }

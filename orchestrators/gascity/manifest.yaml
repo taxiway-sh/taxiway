@@ -1,11 +1,16 @@
 name: gascity
 description: Gas City city, rig and workspace shell
 docs_url: https://github.com/gastownhall/gascity
+stop_before_down: true
 agents:
   - claude-code
+ports:
+  # The supervisor serves its API and dashboard on this port of 127.0.0.1.
+  - name: dashboard
+    guest_port: 8372
 settings:
   - name: version
-    description: Gas City release installed in the Lab; an exact release, verified against its published checksums. A lab that holds data keeps its installed release if the default would change Dolt.
+    description: Gas City release installed in the Lab; an exact release, verified against its published checksums. A lab that holds data keeps its installed release if another one would change Dolt, unless dolt-version is set.
     default: "1.5.0"
     examples:
       - "1.5.0"

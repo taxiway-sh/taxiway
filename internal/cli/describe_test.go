@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -62,6 +63,22 @@ func TestDescribeAgentVersionSettings(t *testing.T) {
 			require.Contains(t, out, "\n  "+setting+"\n")
 			require.Contains(t, out, "--set "+setting+"=latest")
 			require.Contains(t, out, "Phases: install, start")
+		})
+	}
+}
+
+func TestDescribeShowsTheAuthMode(t *testing.T) {
+	for _, orch := range []string{"claude-code", "codex", "gascity", "gastown"} {
+		t.Run(orch, func(t *testing.T) {
+			root, state, _, stdout, stderr := buildUpTestRoot(t)
+			var err error
+			state.RepoDir, err = filepath.Abs(filepath.Join("..", ".."))
+			require.NoError(t, err)
+			out, _, err := execUpRoot(t, root, stdout, stderr, "describe", orch)
+			require.NoError(t, err)
+			_, authMode, found := strings.Cut(out, "\n  auth-mode\n")
+			require.True(t, found)
+			require.Regexp(t, `^    How [a-z-]+ logs in\. api-key: .+ subscription: .+\n    Default: subscription\n    Examples:\n      --set auth-mode=api-key\n      --set auth-mode=subscription\n`, authMode)
 		})
 	}
 }

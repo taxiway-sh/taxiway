@@ -43,7 +43,7 @@ On every launch, including handoff, the launcher reloads the managed Lab gateway
 configuration from `~/.config/taxiway/env`. Gateway credentials are not placed
 in command arguments, and missing gateway configuration stops the launch.
 The launcher also reloads the selected Claude authentication mode. In
-`auth_mode=api-key`, every role and handoff receives the gateway key as the
+`auth-mode=api-key`, every role and handoff receives the gateway key as the
 native `ANTHROPIC_AUTH_TOKEN` credential. Subscription mode clears that managed
 override and uses the saved native OAuth login.
 This does not change Codex configuration or other Claude permission dialogs.
@@ -58,6 +58,7 @@ The adapter exposes these settings through `--set`:
 | `beads-version` | [Beads](https://github.com/gastownhall/beads) (Gas Town's Git-backed work-tracking unit) version override | Selected from the compatibility matrix |
 | `claude-code-version` | Claude Code CLI release used by Gas Town agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed through LiteLLM | `claude-opus-5-5` |
+| `auth-mode` | How the agent logs in: `subscription`, or `api-key`, which needs a provider API key in LiteLLM: see [Claude Code](claude-code.md) | `subscription` |
 | `tool-search` | Load MCP tool definitions on demand: `true`, `false`, `auto`, or `auto:N` | `true` |
 | `claudeai-mcp-servers` | Import Claude.ai connectors: `true` or `false` | `false` |
 
@@ -83,6 +84,20 @@ This lets Deacon attach its initial patrol without interrupting its own Claude
 session. The first installation downloads a verified Go toolchain and builds
 `gt`; its version identifies the backport as `1.2.1-taxiway-self-sling-4050`.
 
+### Installation per Driver
+
+The installation is the same on Docker and Lima labs:
+
+- `gt` and `bd` (Beads) come from their Linux release archives, except the build of
+  Gas Town 1.2.1 above;
+- Dolt comes from its own install script;
+- `sqlite3` and the ICU headers come from Ubuntu's packages.
+
+The services also start the same way: `gt daemon start` puts Gas Town's daemon in the
+background, without a systemd unit, even on Lima where systemd runs. For them, what
+differs is PID 1, which reaps the processes that the services leave behind: Docker's
+init in a Docker lab, systemd in a Lima lab.
+
 ## Shell Behavior
 
 `taxiway shell <lab>` opens an interactive shell in the Gas Town crew directory:
@@ -101,6 +116,9 @@ From this shell:
 | `gt crew status` | Show crew status |
 
 Without `--repo`, the shell opens in `$HOME`.
+
+On Lima, Taxiway forwards the Gas Town dashboard (guest port `8080`) to a per-lab
+host port and prints its URL at start. Docker labs do not publish it.
 
 ## Rig And Crew Name Sanitization
 

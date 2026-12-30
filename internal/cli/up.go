@@ -3,12 +3,15 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -111,8 +114,8 @@ By default, taxiway up runs prepare then run.
 
 ` + labNameHelpText() + `
 
---type <orch>   required when creating a new lab (defaults to claude-code)
-                ignored when resuming — type is read from ref.json instead
+--type <orch>   orchestrator of a new lab (defaults to claude-code)
+                an existing lab keeps its type; another one is refused
 
 auth            checks the auth mode and a required host login before
                 creating a lab, then checks declared agent authentication
@@ -140,10 +143,7 @@ Each phase is idempotent and can be run individually:
 Use --from <phase> to resume from a specific phase.`,
 		ValidArgsFunction: completeActiveLabs(state),
 		Args:              cobra.ExactArgs(1),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -190,13 +190,8 @@ Use --from <phase> to resume from a specific phase.`,
 					)
 				}
 
-				// Repo-switch guard: refuse if existing sidecar has a different repo URL.
-				if existing.Workspace != nil && repo != "" && existing.Workspace.Repo != repo {
-					return fmt.Errorf(
-						"refusing to switch workspace repo for lab %q: existing=%q requested=%q\n"+
-							anotherRepositoryAdvice,
-						ref.Lab, existing.Workspace.Repo, repo, repo, ref.Lab,
-					)
+				if err := checkWorkspaceRepo(ref.Lab, existing.Workspace, repo); err != nil {
+					return err
 				}
 
 				// Inherit existing workspace if none requested on this invocation.
@@ -273,6 +268,7 @@ Use --from <phase> to resume from a specific phase.`,
 					}
 				}
 			}
+			settingsSel.runsAuth = !prepareOnly && !skipAuthCheck && fromP != phases.PhaseStart
 			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
 				return err
 			}
@@ -287,6 +283,11 @@ Use --from <phase> to resume from a specific phase.`,
 	addTypeFlag(cmd, state, &orchType)
 	cmd.Flags().BoolVar(&force, "force", false, "re-run all phases even if already done")
 	cmd.Flags().StringVar(&fromPhase, "from", "", "resume from phase: create, bootstrap, install, verify, gateway, workspace, auth, start")
+	names := make([]string, len(phases.Order))
+	for i, phase := range phases.Order {
+		names[i] = string(phase)
+	}
+	completeValues(cmd, "from", names...)
 	cmd.Flags().BoolVar(&prepareOnly, "prepare-only", false, "run only prepare phases: create, bootstrap, install, verify")
 	cmd.Flags().BoolVar(&skipGateway, "skip-gateway", false, "skip the gateway phase")
 	cmd.Flags().BoolVar(&skipWorkspace, "skip-workspace", false, "skip the workspace phase")
@@ -295,7 +296,7 @@ Use --from <phase> to resume from a specific phase.`,
 	cmd.Flags().StringVar(&repo, "repo", "", "git URL of the workspace repository")
 	cmd.Flags().StringVar(&repoRef, "repo-ref", "", "branch, tag, or SHA to check out")
 	cmd.Flags().StringVar(&repoPath, "repo-path", "", "subdirectory inside the workspace repository to use as cwd")
-	addProfileFlags(cmd, &profileName, &noProfile)
+	addProfileFlags(cmd, state, &profileName, &noProfile)
 	addSetFlags(cmd, &setValues, &clearSet)
 
 	return cmd
@@ -317,10 +318,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 		Long:              "Run prepare phases: create -> bootstrap -> install -> verify.\n\n" + labNameHelpText() + "\n\nBecause prepare may create the lab, pass --type <orch>. If omitted, --type defaults to claude-code.\n\nUse --profile <name> to select an orchestrator profile for later runtime phases. Use --no-profile to clear the persisted profile.",
 		ValidArgsFunction: completeActiveLabs(state),
 		Args:              cobra.ExactArgs(1),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -383,7 +381,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 	addTypeFlag(cmd, state, &orchType)
 	cmd.Flags().BoolVar(&force, "force", false, "re-run prepare phases even if already done")
 	addDryRunFlag(cmd, state)
-	addProfileFlags(cmd, &profileName, &noProfile)
+	addProfileFlags(cmd, state, &profileName, &noProfile)
 	addSetFlags(cmd, &setValues, &clearSet)
 
 	return cmd
@@ -407,10 +405,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 		Long:              "Run runtime phases: gateway -> workspace -> auth -> start.\n\nUse --profile <name> to update the orchestrator profile before runtime phases. Use --no-profile to clear the persisted profile and return to orchestrator defaults.",
 		ValidArgsFunction: completeActiveLabs(state),
 		Args:              cobra.ExactArgs(1),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -450,6 +445,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 				return err
 			}
 			settingsBefore := ref.Settings
+			settingsSel.runsAuth = !skipAuthCheck
 			if opts.settingsChanged, err = applySettingsSelection(ctx, state, id, &ref, settingsSel); err != nil {
 				return err
 			}
@@ -466,7 +462,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 	cmd.Flags().BoolVar(&skipWorkspace, "skip-workspace", false, "skip the workspace phase")
 	cmd.Flags().BoolVar(&skipAuthCheck, "skip-auth-check", false, "skip declared agent authentication checks before start")
 	addDryRunFlag(cmd, state)
-	addProfileFlags(cmd, &profileName, &noProfile)
+	addProfileFlags(cmd, state, &profileName, &noProfile)
 	addSetFlags(cmd, &setValues, &clearSet)
 
 	return cmd
@@ -506,6 +502,14 @@ func preflightWorkspaceWorkingDirectory(state *RootState, ref config.LabRef, id,
 func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDir string, opts runUpOpts) error {
 	if opts.out == nil {
 		opts.out = os.Stdout
+	}
+	// Before any phase: the start phase would refuse it only at the end.
+	if err := retiredModelError(state, ref); err != nil {
+		if opts.prepareOnly {
+			warnRetiredModel(opts.out, err)
+		} else if !everyPhaseDone(ctx, state, ref, id, stateDir, opts) {
+			return err
+		}
 	}
 	if !opts.prepareOnly {
 		if _, err := os.Stat(liteLLMModelsAssetPath(state)); err == nil {
@@ -658,6 +662,14 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 			fmt.Fprintf(opts.out, "  ✓  %-20s (cached)\n", phase)
 			continue
 		}
+		missing, err := missingPhaseScript(state.RepoDir, ref.Orch, phase)
+		if err != nil {
+			return fmt.Errorf("phase %s: %w", phase, err)
+		}
+		if missing != "" && phase == phases.PhaseStart {
+			printNoPhaseScript(opts.out, phase, ref.Orch, missing)
+			continue
+		}
 		if opts.dryRun {
 			fmt.Fprintf(opts.out, "  ⏵  %-20s …\n", phase)
 			if err := planPhase(ctx, state, ref, phase, opts.out, opts.out, phasePlanOptions{
@@ -674,14 +686,17 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		if phase == phases.PhaseStart && opts.skipGateway {
 			warnLabGatewayOutdatedForStart(ctx, os.Stderr, state, ref)
 		}
-		var err error
 		if phase == phases.PhaseAuth {
 			err = runAuth(ctx, state, ref, false)
 		} else {
-			err = runPhaseWithProfile(ctx, state, ref, phase, opts.profileClear)
+			err = runPhaseWithProfile(ctx, state, ref, phase, opts.profileClear, opts.out)
 		}
 		if err != nil {
 			return fmt.Errorf("phase %s failed: %w", phase, err)
+		}
+		if missing != "" {
+			printNoPhaseScript(opts.out, phase, ref.Orch, missing)
+			continue
 		}
 
 		if err := phases.Mark(stateDir, id, phase); err != nil {
@@ -698,6 +713,24 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	warnLabScriptsOutdated(ctx, state, ref, os.Stderr)
 
 	return nil
+}
+
+// everyPhaseDone reports whether up or run would only find phases that are done or
+// skipped, in a lab that runs: no script then needs the default models of the aliases.
+func everyPhaseDone(ctx context.Context, state *RootState, ref config.LabRef, id, stateDir string, opts runUpOpts) bool {
+	if opts.force || opts.profileChanged || opts.settingsChanged || !labRuns(ctx, state, ref) {
+		return false
+	}
+	for _, phase := range phases.Order[max(slices.Index(phases.Order, opts.from), 0):] {
+		switch {
+		case phase == phases.PhaseGateway && opts.skipGateway:
+		case phase == phases.PhaseWorkspace && (opts.skipWorkspace || !workspaceConfigured(ref)):
+		case phase == phases.PhaseAuth && opts.skipAuthCheck:
+		case phase == phases.PhaseAuth || !phases.Done(stateDir, id, phase):
+			return false
+		}
+	}
+	return true
 }
 
 func preflightResumePrerequisites(ctx context.Context, state *RootState, id, stateDir string, ref config.LabRef, opts runUpOpts, startIdx int) error {
@@ -797,15 +830,18 @@ func prepareCommand(ref config.LabRef) string {
 }
 
 func resumeFromBeginningCommand(ref config.LabRef) string {
-	args := []string{"taxiway", "up", ref.Lab}
+	return upCommand("taxiway", ref, "--force")
+}
+
+func upCommand(taxiway string, ref config.LabRef, flags ...string) string {
+	args := []string{taxiway, "up", ref.Lab}
 	if ref.Driver != "" && ref.Driver != "mock" {
 		args = append(args, "--driver", ref.Driver)
 	}
 	if ref.Orch != "" {
 		args = append(args, "--type", ref.Orch)
 	}
-	args = append(args, "--force")
-	return strings.Join(args, " ")
+	return strings.Join(append(args, flags...), " ")
 }
 
 func isRunPhase(phase phases.Phase) bool {
@@ -841,11 +877,7 @@ var userLookup = func() (string, error) {
 // Returns an error if the host username cannot be resolved (gastown only).
 func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) {
 	orch := ref.Orch
-	env := map[string]string{
-		"TAXIWAY_ORCH": orch,
-		"TAXIWAY_LAB":  ref.Lab,
-		"TAXIWAY_ID":   idName(ref.Lab),
-	}
+	env := map[string]string{"TAXIWAY_LAB": ref.Lab}
 	if hqDir := os.Getenv("TAXIWAY_HQ_DIR"); hqDir != "" {
 		env["TAXIWAY_HQ_DIR"] = hqDir
 	}
@@ -857,49 +889,29 @@ func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) 
 	for key, value := range ref.Settings {
 		settings[key] = value
 	}
+	declared := map[string]bool{}
 	if manifest != nil {
 		for _, setting := range manifest.Settings {
+			declared[setting.Name] = true
 			if settings[setting.Name] == "" && setting.Default != "" {
 				settings[setting.Name] = setting.Default
 			}
 		}
 	}
-	if err := validateSettingEnvCollisions(settings); err != nil {
-		return nil, err
+	if name, other, found := sameSettings(settings); found {
+		if declared[other] {
+			name, other = other, name
+		}
+		return nil, fmt.Errorf("lab %[1]q has saved the setting %[2]q under another spelling, %[3]q\n"+
+			"  To set it, run: taxiway up %[1]s --set %[2]s=<value>\n"+
+			"  To go back to its default, run: taxiway up %[1]s --clear-set %[2]s", ref.Lab, name, other)
 	}
 	injectSettingsEnv(env, settings)
-	state := &RootState{RepoDir: repoDir}
-	if _, err := os.Stat(liteLLMModelsAssetPath(state)); err == nil {
-		catalog, models, err := resolveLabModels(state, ref)
-		if err != nil {
-			return nil, err
-		}
-		usesClaude := false
-		if manifest != nil {
-			for _, agent := range manifest.Agents {
-				usesClaude = usesClaude || agent == "claude-code"
-			}
-		}
-		if usesClaude {
-			byName := map[string]modelcatalog.Model{}
-			for _, model := range catalog.Models {
-				byName[model.Name] = model
-			}
-			for alias, name := range catalog.Defaults["anthropic"] {
-				if err := byName[name].SelectionError(modelNow()); err != nil {
-					return nil, fmt.Errorf("default anthropic.%s: %w", alias, err)
-				}
-				env["ANTHROPIC_DEFAULT_"+strings.ToUpper(alias)+"_MODEL"] = name
-			}
-			encoded, err := json.Marshal(models)
-			if err != nil {
-				return nil, err
-			}
-			env["TAXIWAY_CLAUDE_AVAILABLE_MODELS"] = string(encoded)
-		}
-	} else if !os.IsNotExist(err) {
+	modelEnv, err := labModelEnv(&RootState{RepoDir: repoDir}, ref)
+	if err != nil && !errors.Is(err, modelcatalog.ErrRetired) {
 		return nil, err
 	}
+	maps.Copy(env, modelEnv)
 
 	if ref.Workspace != nil {
 		name := repoBasename(ref.Workspace.Repo)
@@ -937,16 +949,70 @@ func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) 
 	return env, nil
 }
 
-// workspaceScript returns the path to orchestrators/<orch>/workspace.sh.
-// Returns ("", nil) when the file is absent (silent skip).
-func workspaceScript(repoDir, orch string) (string, error) {
-	p := filepath.Join(repoDir, "orchestrators", orch, "workspace.sh")
-	if _, err := os.Stat(p); os.IsNotExist(err) {
-		return "", nil
+// labModelEnv returns the variables that a start script reads to choose its models.
+func labModelEnv(state *RootState, ref config.LabRef) (map[string]string, error) {
+	if _, err := os.Stat(liteLLMModelsAssetPath(state)); os.IsNotExist(err) {
+		return nil, nil
 	} else if err != nil {
-		return "", err
+		return nil, err
 	}
-	return p, nil
+	catalog, models, err := resolveLabModels(state, ref)
+	if err != nil {
+		return nil, err
+	}
+	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
+	if err != nil {
+		return nil, err
+	}
+	providers, err := orchestratorModelProviders(state, manifest)
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string]modelcatalog.Model{}
+	for _, model := range catalog.Models {
+		byName[model.Name] = model
+	}
+	env := map[string]string{}
+	for provider := range providers {
+		for alias, name := range catalog.Defaults[provider] {
+			if byName[name].SelectionError(modelNow()) != nil {
+				return nil, fmt.Errorf("default %s.%s: %w", provider, alias, retiredInThisReleaseError(name))
+			}
+			env[strings.ToUpper(provider)+"_DEFAULT_"+strings.ToUpper(alias)+"_MODEL"] = name
+		}
+	}
+	encoded, err := json.Marshal(models)
+	if err != nil {
+		return nil, err
+	}
+	for _, agent := range manifestAgents(manifest) {
+		agentManifest, err := config.LoadAgentManifest(state.RepoDir, agent)
+		if err != nil {
+			return nil, err
+		}
+		if agentManifest != nil && agentManifest.LiteLLM != nil && agentManifest.LiteLLM.ModelsEnv != "" {
+			env[agentManifest.LiteLLM.ModelsEnv] = string(encoded)
+		}
+	}
+	return env, nil
+}
+
+// retiredModelError returns an error when the lab uses a retired model. The commands
+// that use a model refuse it; the others can still run.
+func retiredModelError(state *RootState, ref config.LabRef) error {
+	if _, err := labModelEnv(state, ref); errors.Is(err, modelcatalog.ErrRetired) {
+		return err
+	}
+	return nil
+}
+
+// retiredInThisReleaseError is for a model that no setting of the lab can replace.
+func retiredInThisReleaseError(model string) error {
+	return fmt.Errorf("model %q is %w\n  This Taxiway release still uses it: upgrade Taxiway", model, modelcatalog.ErrRetired)
+}
+
+func warnRetiredModel(w io.Writer, err error) {
+	fmt.Fprintf(w, "  WARN this lab cannot start with its models: %v\n", err)
 }
 
 func orchestratorOptionalScript(repoDir, orch, script string) (string, error) {
@@ -957,6 +1023,39 @@ func orchestratorOptionalScript(repoDir, orch, script string) (string, error) {
 		return "", err
 	}
 	return p, nil
+}
+
+// optionalPhaseScript is orchestratorOptionalScript for a command that reports a missing
+// script. An orchestrator that does not exist has no script either: that is an error.
+func optionalPhaseScript(repoDir, orch, script string) (string, error) {
+	p, err := orchestratorOptionalScript(repoDir, orch, script)
+	if err == nil && p == "" {
+		_, err = config.InstallScript(repoDir, orch)
+	}
+	return p, err
+}
+
+// missingPhaseScript names the script without which the workspace or start phase is not
+// marked as done, when the orchestrator does not have it.
+func missingPhaseScript(repoDir, orch string, phase phases.Phase) (string, error) {
+	name := ""
+	switch phase {
+	case phases.PhaseWorkspace:
+		name = "workspace.sh"
+	case phases.PhaseStart:
+		name = "start.sh"
+	default:
+		return "", nil
+	}
+	script, err := optionalPhaseScript(repoDir, orch, name)
+	if err != nil || script != "" {
+		return "", err
+	}
+	return name, nil
+}
+
+func printNoPhaseScript(w io.Writer, phase phases.Phase, orch, script string) {
+	fmt.Fprintf(w, "  ⏭  %-20s (no %s for orchestrator %q)\n", phase, script, orch)
 }
 
 func manifestAgents(manifest *config.OrchManifest) []string {
@@ -976,36 +1075,51 @@ func agentScript(repoDir, agent, script string) (string, error) {
 	return p, nil
 }
 
-func agentEnv(base map[string]string, agent string) map[string]string {
-	env := make(map[string]string, len(base)+1)
-	for k, v := range base {
-		env[k] = v
-	}
-	env["TAXIWAY_AGENT"] = agent
-	return env
-}
-
 func runAgentScripts(ctx context.Context, state *RootState, ref config.LabRef, scriptName string, baseEnv map[string]string) error {
 	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
 	if err != nil {
 		return err
 	}
 	for _, agent := range manifestAgents(manifest) {
-		script, err := agentScript(state.RepoDir, agent, scriptName)
-		if err != nil {
+		if err := runAgentScript(ctx, state, ref, agent, scriptName, baseEnv); err != nil {
 			return err
-		}
-		if script == "" {
-			return fmt.Errorf("agent %q has no agents/%s/%s", agent, agent, scriptName)
-		}
-		if err := execScriptWithRef(ctx, state, ref, script, agentEnv(baseEnv, agent)); err != nil {
-			return fmt.Errorf("agent %q %s: %w", agent, scriptName, err)
 		}
 	}
 	return nil
 }
 
-func runDoctor(ctx context.Context, state *RootState, ref config.LabRef, fix bool) error {
+func runAgentScript(ctx context.Context, state *RootState, ref config.LabRef, agent, scriptName string, baseEnv map[string]string) error {
+	script, err := agentScript(state.RepoDir, agent, scriptName)
+	if err != nil {
+		return err
+	}
+	if script == "" {
+		return fmt.Errorf("agent %q has no agents/%s/%s", agent, agent, scriptName)
+	}
+	if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
+		return fmt.Errorf("agent %q %s: %w", agent, scriptName, err)
+	}
+	return nil
+}
+
+// verifyLab runs the verify script of the orchestrator, when it has one, then those of
+// its agents.
+func verifyLab(ctx context.Context, state *RootState, ref config.LabRef, baseEnv map[string]string, out io.Writer) error {
+	script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "verify.sh")
+	if err != nil {
+		return err
+	}
+	if script == "" {
+		printNoPhaseScript(out, phases.PhaseVerify, ref.Orch, "verify.sh")
+	} else if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
+		return err
+	}
+	return runAgentScripts(ctx, state, ref, "verify.sh", baseEnv)
+}
+
+// runDoctor runs every diagnostic, also after one that fails, and returns all their
+// errors. The doctor.sh of an orchestrator or of an agent is optional.
+func runDoctor(ctx context.Context, state *RootState, ref config.LabRef, fix bool, out io.Writer) error {
 	state.checksLab = true
 	baseEnv, err := buildBaseEnv(state.RepoDir, ref)
 	if err != nil {
@@ -1014,29 +1128,75 @@ func runDoctor(ctx context.Context, state *RootState, ref config.LabRef, fix boo
 	if fix {
 		baseEnv["TAXIWAY_DOCTOR_FIX"] = "true"
 	}
-	if err := execScriptWithRef(ctx, state, ref, config.DoctorScript(state.RepoDir), baseEnv); err != nil {
-		return err
-	}
-
-	script, err := orchestratorOptionalScript(state.RepoDir, ref.Orch, "doctor.sh")
+	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
 	if err != nil {
 		return err
 	}
-	if script != "" {
-		if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
-			return err
-		}
+
+	diagnostics := []func() error{
+		func() error {
+			if err := execScriptWithRef(ctx, state, ref, config.DoctorScript(state.RepoDir), baseEnv); err != nil {
+				return fmt.Errorf("lab doctor.sh: %w", err)
+			}
+			return nil
+		},
+		func() error {
+			script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "doctor.sh")
+			if err != nil {
+				return err
+			}
+			if script == "" {
+				fmt.Fprintf(out, "  ⏭  orchestrator %q has no doctor.sh\n", ref.Orch)
+				return nil
+			}
+			if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
+				return fmt.Errorf("orchestrator %q doctor.sh: %w", ref.Orch, err)
+			}
+			return nil
+		},
+	}
+	for _, agent := range manifestAgents(manifest) {
+		diagnostics = append(diagnostics,
+			func() error { return runAgentScript(ctx, state, ref, agent, "verify.sh", baseEnv) },
+			func() error {
+				script, err := agentScript(state.RepoDir, agent, "doctor.sh")
+				if err != nil {
+					return err
+				}
+				if script == "" {
+					fmt.Fprintf(out, "  ⏭  agent %q has no doctor.sh\n", agent)
+					return nil
+				}
+				return runAgentScript(ctx, state, ref, agent, "doctor.sh", baseEnv)
+			},
+		)
 	}
 
-	return runAgentScripts(ctx, state, ref, "doctor.sh", baseEnv)
+	var failures []error
+	for _, diagnose := range diagnostics {
+		if err := diagnose(); err != nil {
+			failures = append(failures, err)
+			if !labRunsScripts(ctx, state, ref) {
+				break // The others would only repeat this error.
+			}
+		}
+	}
+	return errors.Join(failures...)
+}
+
+func labRunsScripts(ctx context.Context, state *RootState, ref config.LabRef) bool {
+	if scripts, err := state.labScriptsOnce(ctx, ref); err == nil && scripts.missing() {
+		return false
+	}
+	return labRuns(ctx, state, ref)
 }
 
 // runPhase dispatches to the appropriate driver/exec call for each phase.
 func runPhase(ctx context.Context, state *RootState, ref config.LabRef, phase phases.Phase) error {
-	return runPhaseWithProfile(ctx, state, ref, phase, false)
+	return runPhaseWithProfile(ctx, state, ref, phase, false, os.Stdout)
 }
 
-func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRef, phase phases.Phase, clearProfile bool) error {
+func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRef, phase phases.Phase, clearProfile bool, out io.Writer) error {
 	repoDir := state.RepoDir
 	orch := ref.Orch
 
@@ -1054,13 +1214,7 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		return execScriptWithRef(ctx, state, ref, config.BootstrapScript(repoDir), baseEnv)
 
 	case phases.PhaseVerify:
-		script, err := config.VerifyScript(repoDir, orch)
-		if err == nil {
-			if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
-				return err
-			}
-		}
-		return runAgentScripts(ctx, state, ref, "verify.sh", baseEnv)
+		return verifyLab(ctx, state, ref, baseEnv, out)
 
 	case phases.PhaseInstall:
 		script, err := config.InstallScript(repoDir, orch)
@@ -1093,12 +1247,9 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		if err := execScriptWithRef(ctx, state, ref, trustScript, baseEnv); err != nil {
 			return fmt.Errorf("trust workspace mirror: %w", err)
 		}
-		script, err := workspaceScript(repoDir, orch)
-		if err != nil {
+		script, err := optionalPhaseScript(repoDir, orch, "workspace.sh")
+		if err != nil || script == "" {
 			return err
-		}
-		if script == "" {
-			return nil // no workspace.sh = skip silently
 		}
 		if err := prepareOrchestratorProfileRuntime(ctx, state, ref, baseEnv, clearProfile); err != nil {
 			return err
@@ -1112,9 +1263,12 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 		return nil
 
 	case phases.PhaseStart:
-		script, err := config.StartScript(repoDir, orch)
-		if err != nil {
-			return nil // no start.sh = skip silently
+		script, err := optionalPhaseScript(repoDir, orch, "start.sh")
+		if err != nil || script == "" {
+			return err
+		}
+		if err := retiredModelError(state, ref); err != nil {
+			return err
 		}
 		if err := preparePortForward(ctx, state, ref, baseEnv); err != nil {
 			return err
@@ -1131,16 +1285,71 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 
 // ── taxiway down ─────────────────────────────────────────────────────────────────
 
+// stopBeforeDownTimeout limits the stop of the orchestrator before its lab stops. An
+// idle Gas City city takes 7 to 8 seconds.
+var stopBeforeDownTimeout = 30 * time.Second
+
+// stopScriptBeforeDown returns the stop.sh to run before the lab stops, and whether the
+// adapter asks for it.
+func stopScriptBeforeDown(state *RootState, ref config.LabRef) (string, bool) {
+	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
+	if err != nil || manifest == nil || !manifest.StopBeforeDown {
+		return "", false
+	}
+	script, err := orchestratorOptionalScript(state.RepoDir, ref.Orch, "stop.sh")
+	return script, err == nil && script != ""
+}
+
+// stopOrchestratorBeforeDown gives the orchestrator a limited time to stop its agents.
+// It only warns when that fails: the lab stops anyway. It sends no events, whose reader
+// would wait longer than the limit for a script that keeps its output open, and does
+// not compare the lab's scripts with the installed ones, whose advice is to run down.
+func stopOrchestratorBeforeDown(ctx context.Context, state *RootState, ref config.LabRef, d driver.Driver, w io.Writer) {
+	script, ok := stopScriptBeforeDown(state, ref)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, stopBeforeDownTimeout)
+	defer cancel()
+	running, err := d.Running(ctx, idName(ref.Lab))
+	if err == nil && !running {
+		return
+	}
+	var labScript string
+	if err == nil {
+		labScript, err = hostScriptToLab(state.RepoDir, script)
+	}
+	if err == nil {
+		fmt.Fprintf(w, "Stopping its agents first, for up to %s\n", stopBeforeDownTimeout)
+		var res driver.ExecResult
+		res, err = d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{
+			Workdir: LabRepoRoot,
+			Argv:    []string{"env", "TAXIWAY_GUEST_KIND=" + d.GuestKind(), "TAXIWAY_LAB=" + ref.Lab, "bash", labScript},
+		})
+		switch {
+		case err != nil || res.ExitCode == 0:
+		case res.ExitCode == 127: // what bash returns for a script that does not exist
+			err = errors.New("the stop script is missing in the lab, usually because Taxiway was updated while the lab was running")
+		default:
+			err = fmt.Errorf("exit code %d", res.ExitCode)
+		}
+	}
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		fmt.Fprintf(w, "  WARN the agents of lab %q did not stop within %s; stopping the lab anyway\n", ref.Lab, stopBeforeDownTimeout)
+	default:
+		fmt.Fprintf(w, "  WARN the agents of lab %q could not be stopped first (%v); stopping the lab anyway\n", ref.Lab, err)
+	}
+}
+
 func newDownCmd(state *RootState) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "down <lab>",
 		Short:             "Stop a lab and its gateway (preserves their state)",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1168,6 +1377,7 @@ func newDownCmd(state *RootState) *cobra.Command {
 			}
 			if exists {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Stopping lab %q\n", args[0])
+				stopOrchestratorBeforeDown(ctx, state, ref, d, cmd.ErrOrStderr())
 				if err := d.Stop(ctx, id); err != nil {
 					return err
 				}
@@ -1194,10 +1404,7 @@ func newShellCmd(state *RootState) *cobra.Command {
 		Short:             "Open a shell in the lab",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {

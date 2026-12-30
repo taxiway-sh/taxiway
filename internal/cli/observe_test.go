@@ -308,6 +308,20 @@ func TestObserveEnsureLiteLLMConfig_GeneratesFromModelCatalog(t *testing.T) {
 	assert.Contains(t, config, "database_url: os.environ/DATABASE_URL")
 }
 
+func TestLiteLLMConfigLoadsACallbackOnce(t *testing.T) {
+	state := &RootState{RepoDir: filepath.Join("..", "..")}
+
+	generated, err := generateLiteLLMConfig(state, true, []string{"chatgpt_pricing", "codex_session_mapper", "chatgpt_pricing"}, nil)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{
+		"chatgpt_pricing.proxy_handler_instance",
+		"codex_session_mapper.proxy_handler_instance",
+		"langfuse_otel",
+		"anthropic_protocol.proxy_handler_instance",
+	}, generated.LiteLLMSettings.Callbacks)
+}
+
 func TestObserveEnsureLiteLLMConfig_FiltersCodexModelsWhenAuthMissing(t *testing.T) {
 	repoDir := t.TempDir()
 	assetDir := filepath.Join(repoDir, "infra", "gateway")
@@ -704,6 +718,27 @@ func TestProxyRuntimeSupportsIsolatedE2EStack(t *testing.T) {
 	assert.Equal(t, "http://127.0.0.1:34001", runtime.BaseURL())
 }
 
+// The CLI's own calls go to IPv4 loopback and name the route in the Host header: they
+// must not depend on whether localhost gives 127.0.0.1 or ::1 first. The BaseURL
+// assertions hold the address; this test adds a real request and its Host header.
+func TestProxyHealthCheckUsesIPv4LoopbackWithTheRouteHost(t *testing.T) {
+	// Listens on IPv4 only, like a port published without IPv6.
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	require.NoError(t, err)
+	var host atomic.Value
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		host.Store(r.Host)
+	}))
+	require.NoError(t, server.Listener.Close())
+	server.Listener = listener
+	server.Start()
+	t.Cleanup(server.Close)
+
+	proxy := proxyRuntime{Port: listener.Addr().(*net.TCPAddr).Port}
+	require.True(t, waitForLangfuseViaProxy(proxy, 3*time.Second))
+	require.Equal(t, langfuseProxyHost, host.Load())
+}
+
 func TestObserveEnsureLiteLLMConfig_RejectsUnknownSelectedModel(t *testing.T) {
 	repoDir := t.TempDir()
 	assetDir := filepath.Join(repoDir, "infra", "gateway")
@@ -736,8 +771,8 @@ func TestObserveLiteLLMAssets_MapCodexSessionBeforeLangfuse(t *testing.T) {
 	config, err := renderLiteLLMConfig(&RootState{RepoDir: repoDir}, true, true, nil)
 	require.NoError(t, err)
 	configText := string(config)
-	require.Contains(t, configText, `codex_session_mapper.proxy_handler_instance`)
-	require.Contains(t, configText, `langfuse_otel`)
+	mapper := requireSubstringIndex(t, configText, `codex_session_mapper.proxy_handler_instance`)
+	requireSubstringIndexAfter(t, configText, `langfuse_otel`, mapper)
 
 	callbacks, err := os.ReadFile(filepath.Join(repoDir, "infra", "gateway", "litellm", "callbacks", "codex_session_mapper.py"))
 	require.NoError(t, err)

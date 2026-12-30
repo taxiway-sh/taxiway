@@ -38,11 +38,11 @@ inside the lab.
 | `internal/config` | Runtime paths, state paths, lab metadata, orchestrator validation |
 | `internal/phases` | Canonical phase names, ordering, and phase marker files |
 | `internal/driver` | Driver interface shared by Lima, Docker, and dry-run execution |
-| `internal/event` | `LAB_AGENT_EVENT` parsing and formatting |
+| `internal/event` | `LAB_AGENT_EVENT` parsing and the lab's `events.jsonl` file |
 | `internal/cli/proxy.go` | Shared Caddy proxy runtime, route registry, and generated Caddyfile |
 | `internal/cli/lab_gateway.go` | Per-lab LiteLLM sidecar, Postgres, route, and gateway environment generation |
 | `orchestrators/<type>` | Adapter scripts for install, verify, workspace, auth, start, doctor |
-| `agents/<agent>` | Agent CLI install, verify, auth, and doctor scripts |
+| `agents/<agent>` | Agent CLI install, verify and auth scripts, and an optional doctor script |
 | `infra/` | Runtime assets copied or mounted into labs |
 
 ## Runtime Assets and User State
@@ -125,6 +125,32 @@ flowchart LR
 | `auth` | Agent scripts | Run interactive authentication when needed |
 | `start` | Orchestrator adapter | Start runtime sessions |
 
+An orchestrator can have no `verify.sh`, `workspace.sh` or `start.sh`.
+`taxiway up`, and the command of the phase alone, then say that the script is
+missing. Without `verify.sh`, the agents are still verified and the phase is done.
+Without `workspace.sh`, Taxiway still prepares the lab's copy of the repository,
+but the phase is not marked as done. Without `start.sh`, nothing runs and the
+phase is not marked as done.
+
+### Verify and doctor
+
+An orchestrator names its agents in its manifest: one or more, and an agent can
+have the name of its orchestrator, as `claude-code` and `codex` do. Each side has
+its own scripts:
+
+- `verify.sh` checks, while the lab is prepared, that the tools are installed and
+  answer. An agent must have one.
+- `doctor.sh` is optional. It looks for problems of a lab that is already set up,
+  such as a session that no longer runs. An agent has one only when it checks more
+  than its `verify.sh`.
+
+`taxiway doctor` checks the tools of the lab, then runs the orchestrator's
+`doctor.sh`, then the `verify.sh` and the `doctor.sh` of each agent. It names each
+missing `doctor.sh`, goes on after a failed check, and reports all failures at the
+end. It stops early only when the lab is down or no longer sees Taxiway's scripts.
+With `--fix`, the scripts get `TAXIWAY_DOCTOR_FIX=true`: Gas Town and Gas City
+then run their own repair, and Claude Code and Codex say that they have none.
+
 ## Driver Boundary
 
 All lab operations go through `internal/driver.Driver`. CLI commands do not call
@@ -152,7 +178,8 @@ Driver-specific runtime behavior is documented in [Drivers](../README.md#drivers
 
 Orchestrator adapters live under `orchestrators/<type>/`. Agent installers live
 under `agents/<agent>/`. The adapter manifest declares which agents are
-currently supported by that adapter.
+currently supported by that adapter, and the guest port, if any, that Taxiway
+forwards from a Lima lab to the host.
 
 ```mermaid
 flowchart LR
@@ -170,6 +197,9 @@ stopping the specific orchestrator. Before `taxiway reset` clears `/lab/work`,
 Taxiway runs the adapter's optional `stop.sh`, which stops the services it
 started; `infra/commands/reset.sh` only clears the workspace and knows no
 orchestrator. A failing `stop.sh` aborts the reset before anything is deleted.
+`taxiway down` runs `stop.sh` before it stops the lab only when the adapter's
+manifest sets `stop_before_down: true`, for a limited time; a failure is only a
+warning there.
 
 Every script Taxiway runs in a lab (phase scripts, agent hooks and
 `reset.sh`) receives `TAXIWAY_GUEST_KIND`, declared by the lab's driver:
@@ -191,16 +221,44 @@ granted, while each agent owns its native configuration format.
 
 ## Events and Observability
 
-Adapter and agent scripts can emit `LAB_AGENT_EVENT {json}` lines. The driver
-execution path parses those lines and writes structured events to a local JSONL
-file for lab debugging.
+Adapter and agent scripts can print `LAB_AGENT_EVENT {json}` lines on their
+standard output. The driver execution path parses those lines and adds them to
+the lab's `events.jsonl` file. On standard error, or over 1 MiB, such a line is
+ordinary output and is not recorded. Taxiway itself records the start and the end
+of an agent login.
 
 ```mermaid
 flowchart LR
   scripts[Adapter and agent scripts] --> eventLine[LAB_AGENT_EVENT JSON lines]
   eventLine --> parser[internal/event parser]
   parser --> jsonl[Local JSONL events]
+  login[Agent login, recorded by Taxiway] --> jsonl
 ```
+
+The file is a local trace to read by hand. Taxiway never reads it back. Each line
+is one JSON object:
+
+| Key | Value |
+|---|---|
+| `type` | `phase` when a step starts or ends, `agent-version` when an installed agent is checked |
+| `source` | `stdout` for a line printed by a script in the lab, `taxiway` for an event of Taxiway itself |
+| `ts` | Time of the event, in UTC |
+| `lab_name` | The lab's id, only in the events of an agent login |
+| `fields` | The rest of the event: `phase` (`start` or `done`), and `agent` for a login; `agent`, `requested`, `actual` and `executable` for `agent-version` |
+
+These steps record a `start` and a `done`: the install, verify, workspace, start and
+doctor scripts of an adapter, the install and verify scripts of an agent, and agent
+logins. When one of them fails, its `done` is missing, and its `start` too if it
+failed before recording it. The other steps, such as `bootstrap`, `stop` and
+`reset`, record nothing, and neither does a dry run.
+
+The record of a script does not name the script, so the file alone does not say
+which step failed. `taxiway doctor` also runs verify scripts, which add their own
+records: a `done` may come from one of them while the diagnosis itself failed.
+
+The output of a login goes to the terminal, and Taxiway does not read events from
+it. The file grows with each command; lines written by an earlier release keep
+their form.
 
 Langfuse traces come from LiteLLM model traffic, not from Taxiway's internal
 phase events.
@@ -209,11 +267,12 @@ phase events.
 
 | Extension | Files to add or change |
 |---|---|
-| New orchestrator adapter | `orchestrators/<type>/manifest.yaml`, phase scripts and optional `stop.sh` |
-| New supported agent CLI | `agents/<agent>/install.sh`, `verify.sh`, `auth.sh`, `doctor.sh`, and optional `trust-workspace.sh` |
+| New orchestrator adapter | `orchestrators/<type>/manifest.yaml`, phase scripts, and optional `doctor.sh` and `stop.sh` |
+| New supported agent CLI | `agents/<agent>/install.sh`, `verify.sh`, `auth.sh`, and optional `trust-workspace.sh` and `doctor.sh` |
 | New driver | Implementation of `internal/driver.Driver` and driver selection wiring |
 | New phase behavior | `internal/phases`, corresponding CLI command, and driver/adapter calls |
 | New local event sink | `internal/event` and driver execution wiring |
+| What an agent needs from the lab's gateway | `litellm` in `agents/<agent>/manifest.yaml`: its `providers`, its LiteLLM `callbacks` among those that the gateway mounts, and `models_env`, the variable that gives its scripts the lab's models |
 
 The preferred extension path is to add narrow adapters or drivers behind
 existing interfaces rather than expanding the CLI command surface first.

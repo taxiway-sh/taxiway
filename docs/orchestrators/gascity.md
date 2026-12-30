@@ -42,6 +42,36 @@ whole repositories, so `--repo-path` is ignored with a warning. Without
 `gc init` fetches the selected template's pack from GitHub, pinned by commit, so
 the lab needs network access to GitHub when the city is created.
 
+### The Commit in Your Repository
+
+Gas City keeps the task store of a rig in the repository itself, under `.beads/`.
+`gc rig add` therefore leaves one local commit in the lab's clone, `/lab/work/<repo>`:
+`bd init: initialize beads issue tracking`. Uncommitted changes to `.gitignore` and to
+files under `.beads/` follow. This is expected.
+
+A push from this checkout stays in the
+[lab's own copy](../reference/concepts.md#workspace-repositories) of your repository,
+but takes Gas City's commit with it, whether you or an agent runs it. To push a change
+of your own without that commit, start another worktree from the branch that the lab
+works on, the one of `--repo-ref` or the default one:
+
+```bash
+cd /lab/work/<repo>
+git fetch origin
+git worktree add --no-track -b my-change /lab/work/my-change '@{upstream}'
+cd /lab/work/my-change
+# edit and commit, then:
+git push origin my-change
+```
+
+If `--repo-ref` is a tag, there is no such branch: give the tag instead of
+`'@{upstream}'`. Polecats see your change once `git push origin HEAD:<branch>`, from a
+worktree started from `origin/<branch>`, has put it in the branch that they start from:
+the repository's default branch, or the target set on their task.
+
+Do not remove the commit with `git reset --hard`: that also deletes files under
+`.beads/` that Gas City uses.
+
 ## Gateway Routing
 
 Taxiway edits only two keys of Gas City's own `city.toml`: one
@@ -65,7 +95,7 @@ for where it does appear). Rewriting the whole fragment keeps restarts
 idempotent and applies to every session Gas City creates later, including
 restarts (`gc session reset`) and new sessions (`gc session new`).
 
-In `auth_mode=api-key`, the upstream also renders the gateway key as the native
+In `auth-mode=api-key`, the upstream also renders the gateway key as the native
 `ANTHROPIC_AUTH_TOKEN` credential. Subscription mode omits it, clears any
 inherited token before the supervisor starts, and uses the saved native OAuth
 login, as with the other Claude Code adapters.
@@ -76,8 +106,41 @@ login, as with the other Claude Code adapters.
 then starts them again with Gas City's official method for the lab's
 environment type (`TAXIWAY_GUEST_KIND`), so the supervisor carries the current
 lab environment and fragment. Unless the city is
-[suspended](#pause-the-city), it then waits (bounded, 240 seconds by default)
-until the city reports active agent sessions and none is still being created.
+[suspended](#pause-the-city), it then waits for the permanent agents of the city:
+the named sessions with `mode = "always"` in its configuration, and the agents
+with `min_active_sessions`. It does not wait for suspended agents, including those
+suspended with `gc session suspend`, or for temporary ones such as Gas Town's
+dogs; it names the temporary ones still being created.
+
+| Permanent agent | What the start does |
+|---|---|
+| Being created | Waits, for up to 240 seconds by default, then fails and names it, with the exception below |
+| Asleep, or without a session | Waits for 60 seconds, then names it and succeeds if another permanent agent is active; otherwise waits for up to 240 seconds |
+| Active earlier in the wait, then ended or starting again | Does not wait for it if another permanent agent is active; otherwise waits for up to 240 seconds |
+| Held asleep by Gas City | Names it, with the time when the hold ends, and succeeds if another agent is active |
+
+Gas City holds an agent for about 5 minutes after early ends, or about 30 minutes
+after a usage limit. An agent can also ask for a hold with `gc runtime heartbeat`:
+if it is asleep, Gas City starts it again only after that time, unless it has
+assigned work.
+
+Gas City can also pause a temporary agent for about 5 minutes when its start is
+interrupted about five times in a row, for example by repeated `taxiway start`.
+It then starts the agent by itself: wait until the agent has been active for a
+minute before you run `taxiway start` again.
+
+When no agent of the city is active, the start fails after 240 seconds, unless
+the city has no permanent agent to wait for: run `taxiway up` again after the
+hold. There is one exception: when an agent was active and none was being created
+at one of the looks of the start, the start succeeds in the end. It names the
+agents that are missing, or says that Gas City no longer lists its sessions. The
+start then ends after 60 seconds if a permanent agent is active, or after 240
+seconds if none is and one can still start. After the first 60 seconds, a line
+names the agents that the start still waits for.
+
+A city with no permanent agent to wait for starts at once. The start then says
+why: the city's configuration has none, or all are suspended.
+
 It then opens the `gascity` tmux session used by `taxiway shell` and
 `taxiway record`.
 
@@ -104,7 +167,7 @@ the enabled user unit `~/.local/share/systemd/user/gascity-supervisor.service`
 (mode `0600`). The unit stores `TAXIWAY_LITELLM_API_KEY`,
 `TAXIWAY_LITELLM_BASE_URL` and every `ANTHROPIC_*` variable of the start
 environment, including `ANTHROPIC_AUTH_TOKEN` (the gateway key) in
-`auth_mode=api-key` and the `ANTHROPIC_DEFAULT_*_MODEL` aliases. The unit
+`auth-mode=api-key` and the `ANTHROPIC_DEFAULT_*_MODEL` aliases. The unit
 persists across `taxiway reset` until the lab is removed. Docker labs have no
 such unit.
 
@@ -143,6 +206,7 @@ The adapter exposes these settings through `--set`:
 | `template` | Template for a new city: `gastown` or `minimal` (both define always-on sessions, which start waits for) | `gastown` |
 | `claude-code-version` | Claude Code CLI release used by Gas City agents: `latest` or an exact release; distinct from `version` | `latest` |
 | `model` | Claude Code model name passed with `--model` to every agent through LiteLLM | `claude-opus-5-5` |
+| `auth-mode` | How the agent logs in: `subscription`, or `api-key`, which needs a provider API key in LiteLLM: see [Claude Code](claude-code.md) | `subscription` |
 | `effort` | Claude Code effort passed with `--effort` to every agent: `low`, `medium`, `high`, `xhigh`, or `max` | `max` (Gas City's default) |
 | `tool-search` | Load MCP tool definitions on demand: `true`, `false`, `auto`, or `auto:N` | `true` |
 | `claudeai-mcp-servers` | Import Claude.ai connectors: `true` or `false` | `false` |
@@ -226,6 +290,16 @@ cd /lab/work/gc && gc resume
 `gc resume`, even when the lab is stopped and started again. Taxiway's start
 phase keeps it suspended: it does not wait for agents, prints the command that
 resumes the city and opens the `gascity` session.
+
+## Stop the Lab
+
+`taxiway down` runs the adapter's `stop.sh`, which stops the city and the
+supervisor, before it stops the lab. Agents at work get Gas City's normal stop:
+it interrupts them, then ends their sessions after a few seconds. Without it, Gas
+City takes agents that were cut off with their lab for failed ones, and after
+three such restarts in a few minutes it holds them asleep for about five minutes.
+See [`taxiway down`](../reference/commands.md#labs) for its time limit and for
+what `Ctrl-C` does.
 
 ## Reset
 

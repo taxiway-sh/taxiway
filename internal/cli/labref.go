@@ -19,7 +19,10 @@ const defaultOrchType = "claude-code"
 func addTypeFlag(cmd *cobra.Command, state *RootState, p *string) {
 	usage := buildTypeFlagUsage(state.RepoDir)
 	cmd.Flags().StringVarP(p, "type", "t", defaultOrchType, usage)
-	_ = cmd.RegisterFlagCompletionFunc("type", completeOrchestrators(state))
+	// The arguments given before the flag, such as the lab's name, do not matter.
+	_ = cmd.RegisterFlagCompletionFunc("type", func(cmd *cobra.Command, _ []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+		return completeOrchestrators(state)(cmd, nil, toComplete)
+	})
 }
 
 // buildTypeFlagUsage constructs the --type flag usage string.

@@ -2,8 +2,10 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"sort"
@@ -11,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
+	"github.com/taxiway-sh/taxiway/internal/modelcatalog"
 	"github.com/taxiway-sh/taxiway/internal/phases"
 )
 
@@ -113,11 +116,13 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 		}
 		return planAgentScripts(ctx, state, ref, "install.sh", stdout, stderr, baseEnv, opts)
 	case phases.PhaseVerify:
-		script, err := config.VerifyScript(state.RepoDir, ref.Orch)
+		script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "verify.sh")
 		if err != nil {
 			return err
 		}
-		if err := planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts); err != nil {
+		if script == "" {
+			printNoPhaseScript(stdout, phase, ref.Orch, "verify.sh")
+		} else if err := planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts); err != nil {
 			return err
 		}
 		return planAgentScripts(ctx, state, ref, "verify.sh", stdout, stderr, baseEnv, opts)
@@ -126,20 +131,35 @@ func planPhase(ctx context.Context, state *RootState, ref config.LabRef, phase p
 			(&dryRunPlan{out: stdout}).Step("workspace", "No repository configured; workspace phase would be skipped")
 			return nil
 		}
-		script, err := workspaceScript(state.RepoDir, ref.Orch)
-		if err != nil || script == "" {
+		script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "workspace.sh")
+		if err != nil {
 			return err
+		}
+		if script == "" {
+			printNoPhaseScript(stdout, phase, ref.Orch, "workspace.sh")
+			return nil
 		}
 		return planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts)
 	case phases.PhaseAuth:
 		return planAuth(ctx, state, ref, stdout, stderr, nil, opts)
 	case phases.PhaseStart:
-		script, err := config.StartScript(state.RepoDir, ref.Orch)
+		script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "start.sh")
 		if err != nil {
+			return err
+		}
+		if script == "" {
+			printNoPhaseScript(stdout, phase, ref.Orch, "start.sh")
+			return nil
+		}
+		if err := retiredModelError(state, ref); err != nil {
 			return err
 		}
 		return planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts)
 	case phases.PhaseGateway:
+		// The gateway only checks the selected models, not the defaults of the aliases.
+		if _, err := labLiteLLMModelNames(state, ref); errors.Is(err, modelcatalog.ErrRetired) {
+			return err
+		}
 		return planGateway(state, ref, &dryRunPlan{out: stdout})
 	default:
 		return fmt.Errorf("phase %q does not have a semantic dry-run plan", phase)
@@ -204,6 +224,10 @@ func planDown(state *RootState, ref config.LabRef, plan *dryRunPlan) error {
 		return err
 	}
 	if exists {
+		running, err := d.Running(context.Background(), idName(ref.Lab))
+		if _, ok := stopScriptBeforeDown(state, ref); ok && err == nil && running {
+			plan.Step("down", fmt.Sprintf("Stopping the agents, for up to %s", stopBeforeDownTimeout))
+		}
 		plan.Step("down", "Stopping lab runtime")
 	}
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
@@ -259,7 +283,7 @@ func planAuth(ctx context.Context, state *RootState, ref config.LabRef, stdout, 
 		if script == "" {
 			return fmt.Errorf("auth agent %q has no agents/%s/auth.sh", agent, agent)
 		}
-		env := agentEnv(baseEnv, agent)
+		env := maps.Clone(baseEnv)
 		if _, err := injectAgentAuthEnv(state.RepoDir, agent, env); err != nil {
 			return err
 		}
@@ -294,7 +318,7 @@ func planAgentScripts(ctx context.Context, state *RootState, ref config.LabRef, 
 		if script == "" {
 			return fmt.Errorf("agent %q has no agents/%s/%s", agent, agent, scriptName)
 		}
-		if err := planScript(ctx, state, ref, script, stdout, stderr, agentEnv(baseEnv, agent), opts); err != nil {
+		if err := planScript(ctx, state, ref, script, stdout, stderr, baseEnv, opts); err != nil {
 			return fmt.Errorf("agent %q %s plan: %w", agent, scriptName, err)
 		}
 	}

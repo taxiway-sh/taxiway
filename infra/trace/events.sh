@@ -1,22 +1,18 @@
 #!/usr/bin/env bash
-# infra/trace/events.sh — helper for emitting LAB_AGENT_EVENT lines
-# from install/verify scripts.
+# infra/trace/events.sh — helper for the phase events that lab scripts print.
 #
 # Usage:
-#   source "$(dirname "$0")/../../infra/trace/events.sh" 2>/dev/null || true
-#   lab_emit_event phase start
+#   source "$(dirname "${BASH_SOURCE[0]}")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
+#   lab_emit_phase start
 #   # ... work ...
-#   lab_emit_event phase done
+#   lab_emit_phase done
 #
-# Format: LAB_AGENT_EVENT {"type":"<type>","source":"<source>","ts":"<ts>","fields":{"phase":"<phase>"}}
+# Without this file, the script runs and prints no event.
+#
+# Format: LAB_AGENT_EVENT {"type":"phase","ts":"<ts>","phase":"<start|done>"}
+# Taxiway adds where it read the line.
 
-lab_emit_event() {
-  local type="${1:-phase}"
-  local phase="${2:-}"
-  local source="${LAB_SOURCE:-${ID:-unknown}}"
-  local ts
-  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || echo "1970-01-01T00:00:00Z")"
-
-  printf 'LAB_AGENT_EVENT {"type":"%s","source":"%s","ts":"%s","fields":{"phase":"%s"}}\n' \
-    "$type" "$source" "$ts" "$phase"
+lab_emit_phase() {
+  printf 'LAB_AGENT_EVENT {"type":"phase","ts":"%s","phase":"%s"}\n' \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1"
 }

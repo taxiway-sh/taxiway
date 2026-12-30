@@ -28,10 +28,7 @@ func newCreateCmd(state *RootState) *cobra.Command {
 		Long:              "Create the lab, or start an existing one. A gateway that is already set up is started with it.\n\n" + labNameHelpText() + "\n\nPass --type <orch> to choose the orchestrator type. If omitted, --type defaults to claude-code.",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -104,13 +101,11 @@ func newRmCmd(state *RootState) *cobra.Command {
 	var yes bool
 	cmd := &cobra.Command{
 		Use:               "rm <lab>",
+		Aliases:           []string{"remove", "delete"},
 		Short:             "Delete a lab",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -198,10 +193,7 @@ func newStartCmd(state *RootState) *cobra.Command {
 		Short:             "Start lab runtime sessions",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -220,12 +212,19 @@ func newStartCmd(state *RootState) *cobra.Command {
 			if state.Flags.DryRun {
 				return planSinglePhase(ctx, cmd, state, ref, phases.PhaseStart)
 			}
-			script, err := config.StartScript(state.RepoDir, ref.Orch)
+			script, err := optionalPhaseScript(state.RepoDir, ref.Orch, "start.sh")
 			if err != nil {
 				return err
 			}
+			if script == "" {
+				printNoPhaseScript(cmd.OutOrStdout(), phases.PhaseStart, ref.Orch, "start.sh")
+				return nil
+			}
 			env, err := buildBaseEnv(state.RepoDir, ref)
 			if err != nil {
+				return err
+			}
+			if err := retiredModelError(state, ref); err != nil {
 				return err
 			}
 			if force {
@@ -255,10 +254,7 @@ func newGatewayCmd(state *RootState) *cobra.Command {
 		Short:             "Reconcile lab gateway access; restarts a gateway whose configuration changed",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -295,10 +291,7 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 		Short:             "Prepare the lab workspace",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -318,7 +311,7 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 				}
 			}
 			// A refused repository must not leave the new settings saved.
-			if err := checkWorkspaceRepo(ref, repo); err != nil {
+			if err := checkWorkspaceRepo(ref.Lab, ref.Workspace, repo); err != nil {
 				return err
 			}
 			if _, err := applySettingsFromFlags(ctx, state, id, &ref, setValues, clearSet); err != nil {
@@ -335,8 +328,16 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 				return nil
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
+			missing, err := missingPhaseScript(state.RepoDir, ref.Orch, phases.PhaseWorkspace)
+			if err != nil {
+				return err
+			}
 			if err := runPhase(ctx, state, ref, phases.PhaseWorkspace); err != nil {
 				return err
+			}
+			if missing != "" {
+				printNoPhaseScript(cmd.OutOrStdout(), phases.PhaseWorkspace, ref.Orch, missing)
+				return nil
 			}
 			return markPhase(state, stateDir, id, phases.PhaseWorkspace)
 		},
@@ -349,18 +350,19 @@ func newWorkspaceCmd(state *RootState) *cobra.Command {
 	return cmd
 }
 
-func checkWorkspaceRepo(ref config.LabRef, repo string) error {
+// checkWorkspaceRepo refuses a repository other than the one saved for the lab.
+func checkWorkspaceRepo(lab string, saved *config.Workspace, repo string) error {
 	if repo == "" {
 		return nil
 	}
 	if err := validateRepoURL(repo); err != nil {
 		return err
 	}
-	if ref.Workspace != nil && ref.Workspace.Repo != "" && ref.Workspace.Repo != repo {
+	if saved != nil && saved.Repo != "" && saved.Repo != repo {
 		return fmt.Errorf(
 			"refusing to switch workspace repo for lab %q: existing=%q requested=%q\n"+
 				anotherRepositoryAdvice,
-			ref.Lab, ref.Workspace.Repo, repo, repo, ref.Lab,
+			lab, saved.Repo, repo, repo, lab,
 		)
 	}
 	return nil
@@ -389,10 +391,7 @@ func newInstallCmd(state *RootState) *cobra.Command {
 		Short:             "Install the lab orchestrator and agents",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -431,10 +430,7 @@ func newVerifyCmd(state *RootState) *cobra.Command {
 		Short:             "Verify the lab orchestrator and agents",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -458,14 +454,7 @@ func newVerifyCmd(state *RootState) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			script, err := config.VerifyScript(state.RepoDir, ref.Orch)
-			if err != nil {
-				return err
-			}
-			if err := execScriptWithRef(ctx, state, ref, script, env); err != nil {
-				return err
-			}
-			if err := runAgentScripts(ctx, state, ref, "verify.sh", env); err != nil {
+			if err := verifyLab(ctx, state, ref, env, cmd.OutOrStdout()); err != nil {
 				return err
 			}
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
@@ -484,10 +473,7 @@ func newBootstrapCmd(state *RootState) *cobra.Command {
 		Short:             "Install system dependencies in the lab",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -529,10 +515,7 @@ func newDoctorCmd(state *RootState) *cobra.Command {
 		Short:             "Diagnose the lab environment",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
@@ -545,13 +528,19 @@ func newDoctorCmd(state *RootState) *cobra.Command {
 			if _, err := applySettingsFromFlags(ctx, state, id, &ref, setValues, clearSet); err != nil {
 				return err
 			}
-			return runDoctor(ctx, state, ref, fix)
+			if err := retiredModelError(state, ref); err != nil {
+				warnRetiredModel(cmd.ErrOrStderr(), err)
+			}
+			return runDoctor(ctx, state, ref, fix, cmd.OutOrStdout())
 		},
 	}
-	cmd.Flags().BoolVar(&fix, "fix", false, "attempt doctor fixes when supported")
+	cmd.Flags().BoolVar(&fix, "fix", false, "also apply the fixes of the orchestrator's own doctor, when it has some")
 	addSetFlags(cmd, &setValues, &clearSet)
 	return cmd
 }
+
+// resetScope says what reset does: see stop.sh and infra/commands/reset.sh.
+const resetScope = "stop the agent or orchestrator, delete everything in /lab/work, uncommitted and unpushed work included, except its .gitkeep and .taxiway-* files, and clear phase markers."
 
 // newResetCmd: taxiway reset <lab>
 func newResetCmd(state *RootState) *cobra.Command {
@@ -561,29 +550,27 @@ func newResetCmd(state *RootState) *cobra.Command {
 		Short:             "Reset the lab and clear phase markers",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, a []string) error {
-			if a[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, a []string) error {
 			return validateLabArg(a[0])
 		},
 		RunE: func(cmd *cobra.Command, a []string) error {
 			ctx := context.Background()
 			id := idName(a[0])
 			stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-			if !state.Flags.DryRun && !yes {
-				return fmt.Errorf("reset requires --yes: interactive confirmation is not supported")
-			}
 			ref, err := loadLabRef(ctx, state, id)
 			if err != nil {
 				return err
 			}
 			// The adapter stops its own services; reset.sh only clears the workspace.
-			stopScript, hasStop := config.StopScript(state.RepoDir, ref.Orch)
+			// One that cannot be read is an error: they may still use the workspace.
+			stopScript, err := orchestratorOptionalScript(state.RepoDir, ref.Orch, "stop.sh")
+			if err != nil {
+				return err
+			}
 			stopEnv := map[string]string{"TAXIWAY_LAB": ref.Lab}
 			if state.Flags.DryRun {
 				plan := newDryRunPlan(cmd.OutOrStdout(), "operation", "reset", ref.Lab)
-				if hasStop {
+				if stopScript != "" {
 					if err := execPlannableScriptToWithRef(ctx, state, ref, stopScript, cmd.OutOrStdout(), cmd.ErrOrStderr(), stopEnv); err != nil {
 						return err
 					}
@@ -595,7 +582,20 @@ func newResetCmd(state *RootState) *cobra.Command {
 				plan.Finish()
 				return nil
 			}
-			if hasStop {
+			if !yes {
+				fmt.Fprintf(cmd.OutOrStdout(), "Reset lab %q? This will %s [y/N] ", ref.Lab, resetScope)
+				scanner := bufio.NewScanner(os.Stdin)
+				if !scanner.Scan() {
+					// A script that forgot --yes must not go on as if the lab was reset.
+					fmt.Fprintln(cmd.OutOrStdout())
+					return fmt.Errorf("reset got no answer, and changed nothing: answer y, or pass --yes")
+				}
+				if strings.ToLower(strings.TrimSpace(scanner.Text())) != "y" {
+					fmt.Fprintln(cmd.OutOrStdout(), "Aborted.")
+					return nil
+				}
+			}
+			if stopScript != "" {
 				if err := execScriptWithRef(ctx, state, ref, stopScript, stopEnv); err != nil {
 					return err
 				}

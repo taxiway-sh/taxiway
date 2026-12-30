@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"cmp"
 	"context"
 	"fmt"
-	"sort"
+	"maps"
+	"os"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -16,7 +19,13 @@ import (
 type settingsSelection struct {
 	values map[string]string
 	clears []string
+
+	runsAuth   bool     // the command also runs the auth phase
+	authAgents []string // the agents it is limited to, if any
 }
+
+// authModeSetting is declared by the agents' manifests, not by the orchestrators'.
+const authModeSetting = "auth-mode"
 
 func addSetFlags(cmd *cobra.Command, setValues *[]string, clearSet *[]string) {
 	cmd.Flags().StringArrayVar(setValues, "set", nil, "orchestrator setting key=value; list supported keys with: taxiway describe <orch>")
@@ -43,9 +52,102 @@ func settingsSelectionFromFlags(setValues, clearSet []string) (settingsSelection
 			return settingsSelection{}, fmt.Errorf("invalid --clear-set key %q: %w", key, err)
 		}
 	}
-	if err := validateSettingEnvCollisions(sel.values); err != nil {
-		return settingsSelection{}, err
+	if key, other, found := sameSettings(sel.values); found {
+		return settingsSelection{}, fmt.Errorf("setting %q normalizes to %s, which conflicts with %q", other, settingEnvName(other), key)
 	}
+	return sel, nil
+}
+
+// labSettings returns the settings that --set accepts for an orchestrator: those of
+// its manifest, and the auth mode of its agents.
+func labSettings(repoDir string, manifest *config.OrchManifest) ([]config.OrchSetting, error) {
+	if manifest == nil {
+		return nil, nil
+	}
+	settings := slices.Clone(manifest.Settings)
+	for _, agent := range manifest.Agents {
+		agentManifest, err := config.LoadAgentManifest(repoDir, agent)
+		if err != nil {
+			return nil, err
+		}
+		if agentManifest == nil || agentManifest.Auth == nil {
+			continue
+		}
+		setting := config.OrchSetting{
+			Name:        authModeSetting,
+			Description: "How " + agent + " logs in.",
+			Default:     agentManifest.Auth.DefaultMode,
+			Examples:    slices.Sorted(maps.Keys(agentManifest.Auth.Modes)),
+		}
+		for _, mode := range setting.Examples {
+			if description := agentManifest.Auth.Modes[mode].Description; description != "" {
+				setting.Description += " " + mode + ": " + description
+			}
+		}
+		// The agents of a lab all get the same mode. With several agents, only the
+		// modes of the first one are listed, while checkSettings covers them all.
+		return append(settings, setting), nil
+	}
+	return settings, nil
+}
+
+// checkSettings returns a selection whose new settings have the names that the
+// orchestrator declares, and warns about each one that it does not declare.
+// It refuses a wrong auth mode only when the auth phase of the same command would,
+// and warns otherwise. No message holds a value, which may be a misplaced secret.
+func checkSettings(repoDir, orch string, sel settingsSelection) (settingsSelection, error) {
+	if orch == "" || len(sel.values) == 0 {
+		return sel, nil
+	}
+	manifest, err := config.LoadOrchManifest(repoDir, orch)
+	if err != nil {
+		return sel, err
+	}
+	settings, err := labSettings(repoDir, manifest)
+	if err != nil {
+		return sel, err
+	}
+	// Several spellings of a key name the same variable.
+	declared := map[string]string{}
+	for _, setting := range settings {
+		declared[settingEnvName(setting.Name)] = setting.Name
+	}
+	names := slices.Sorted(maps.Values(declared))
+	agents := sel.authAgents
+	if len(agents) == 0 {
+		agents = manifestAgents(manifest)
+	}
+	values := map[string]string{}
+	var messages []string
+	for _, key := range slices.Sorted(maps.Keys(sel.values)) {
+		env := settingEnvName(key)
+		name := cmp.Or(declared[env], key)
+		values[name] = sel.values[key]
+		if declared[env] == "" {
+			messages = append(messages, fmt.Sprintf("Warning: %s does not declare the setting %q. Supported settings: %s.\n  If it is saved in the lab, remove it with: --clear-set %s",
+				orch, key, cmp.Or(strings.Join(names, ", "), "none"), key))
+			continue
+		}
+		if name != key {
+			messages = append(messages, fmt.Sprintf("Setting %q is another spelling of %q, which is used instead.", key, name))
+		}
+		if name != authModeSetting {
+			continue
+		}
+		for _, agent := range agents {
+			_, err := injectAgentAuthEnv(repoDir, agent, map[string]string{env: sel.values[key]})
+			if err != nil && sel.runsAuth {
+				return sel, err
+			}
+			if err != nil {
+				messages = append(messages, fmt.Sprintf("Warning: %v\n  This command does not run the auth phase, which will refuse it", err))
+			}
+		}
+	}
+	for _, message := range messages {
+		fmt.Fprintln(os.Stderr, message)
+	}
+	sel.values = values
 	return sel, nil
 }
 
@@ -76,44 +178,32 @@ func settingEnvName(key string) string {
 	return b.String()
 }
 
-func validateSettingEnvCollisions(settings map[string]string) error {
+// sameSettings returns two keys that name the same variable, if there are any.
+func sameSettings(settings map[string]string) (string, string, bool) {
 	seen := map[string]string{}
-	keys := make([]string, 0, len(settings))
-	for key := range settings {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
+	for _, key := range slices.Sorted(maps.Keys(settings)) {
 		env := settingEnvName(key)
-		if prev, ok := seen[env]; ok && prev != key {
-			return fmt.Errorf("setting %q normalizes to %s, which conflicts with %q", key, env, prev)
+		if prev, ok := seen[env]; ok {
+			return prev, key, true
 		}
 		seen[env] = key
 	}
-	return nil
+	return "", "", false
 }
 
-func mergeSettings(current map[string]string, sel settingsSelection) (map[string]string, error) {
-	if len(current) == 0 && len(sel.values) == 0 && len(sel.clears) == 0 {
-		return nil, nil
-	}
+// mergeSettings applies a selection to the saved settings. A new or cleared key
+// replaces every saved spelling of it.
+func mergeSettings(current map[string]string, sel settingsSelection) map[string]string {
 	next := map[string]string{}
-	for key, value := range current {
-		next[key] = value
+	maps.Copy(next, current)
+	for _, key := range slices.Concat(sel.clears, slices.Collect(maps.Keys(sel.values))) {
+		maps.DeleteFunc(next, func(saved, _ string) bool { return settingEnvName(saved) == settingEnvName(key) })
 	}
-	for _, key := range sel.clears {
-		delete(next, key)
-	}
-	for key, value := range sel.values {
-		next[key] = value
-	}
+	maps.Copy(next, sel.values)
 	if len(next) == 0 {
-		return nil, nil
+		return nil
 	}
-	if err := validateSettingEnvCollisions(next); err != nil {
-		return nil, err
-	}
-	return next, nil
+	return next
 }
 
 // agentVersionChanged reports whether an agent must be installed and verified again.
@@ -125,10 +215,11 @@ func applySettingsSelection(ctx context.Context, state *RootState, id string, re
 	if len(sel.values) == 0 && len(sel.clears) == 0 {
 		return false, nil
 	}
-	next, err := mergeSettings(ref.Settings, sel)
+	sel, err := checkSettings(state.RepoDir, ref.Orch, sel)
 	if err != nil {
 		return false, err
 	}
+	next := mergeSettings(ref.Settings, sel)
 	versionChanged := agentVersionChanged(ref.Settings, next)
 	ref.Settings = next
 

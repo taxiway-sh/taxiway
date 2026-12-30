@@ -115,22 +115,6 @@ func (s *JSONLSink) Close() error {
 	return nil
 }
 
-// StderrSink pretty-prints events to stderr (for TTY use).
-type StderrSink struct {
-	w io.Writer
-}
-
-func NewStderrSink() *StderrSink {
-	return &StderrSink{w: os.Stderr}
-}
-
-func (s *StderrSink) Handle(_ context.Context, ev Event) error {
-	_, err := fmt.Fprintf(s.w, "  \033[1;34m%s\033[0m\n", ev.Format())
-	return err
-}
-
-func (s *StderrSink) Close() error { return nil }
-
 // CollectorSink accumulates events in memory (for testing).
 type CollectorSink struct {
 	mu     sync.Mutex

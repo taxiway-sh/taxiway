@@ -19,8 +19,9 @@ type profileSelection struct {
 	clear bool
 }
 
-func addProfileFlags(cmd *cobra.Command, profileName *string, noProfile *bool) {
+func addProfileFlags(cmd *cobra.Command, state *RootState, profileName *string, noProfile *bool) {
 	cmd.Flags().StringVar(profileName, "profile", "", "orchestrator profile name")
+	_ = cmd.RegisterFlagCompletionFunc("profile", completeProfiles(state))
 	cmd.Flags().BoolVar(noProfile, "no-profile", false, "clear the orchestrator profile and use orchestrator defaults")
 }
 
@@ -99,5 +100,9 @@ func prepareOrchestratorProfileRuntime(ctx context.Context, state *RootState, re
 }
 
 func profileSourceDir(repoDir, orch, name string) string {
-	return filepath.Join(repoDir, "orchestrators", orch, "profiles", name)
+	return filepath.Join(profilesDir(repoDir, orch), name)
+}
+
+func profilesDir(repoDir, orch string) string {
+	return filepath.Join(repoDir, "orchestrators", orch, "profiles")
 }

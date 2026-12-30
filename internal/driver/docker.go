@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,7 +25,6 @@ import (
 	"time"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
-	"github.com/taxiway-sh/taxiway/internal/event"
 )
 
 // DefaultDockerImage is the ubuntu:24.04 image used by Docker-backed labs.
@@ -64,12 +64,12 @@ func (d *DockerDriver) idDir(id string) string {
 	return filepath.Join(d.stateDir, config.LabDirOf(id))
 }
 
-// dockerCmd runs a docker command and returns the combined output.
-// It is a helper that sets no-TTY mode suitable for non-interactive calls.
+// dockerCmd runs a docker command without a terminal and returns its stdout. When
+// docker itself runs and fails, the error is an *exec.ExitError with its stderr.
 func dockerCmd(ctx context.Context, args ...string) ([]byte, error) {
 	//nolint:gosec
-	cmd := exec.CommandContext(ctx, "docker", args...)
-	return cmd.Output()
+	out, err := exec.CommandContext(ctx, "docker", args...).Output()
+	return out, commandError(ctx, err)
 }
 
 // Exists reports whether a container named id exists (regardless of state).
@@ -143,7 +143,7 @@ func labVolumeName(id string) string {
 //	/lab/work                     → internal writable lab state
 //	/lab/git                      → opts.GitDir bind mount (writable)
 //	/lab/recordings               → opts.RecordingsDir bind mount (writable)
-func (d *DockerDriver) Create(_ context.Context, id string, opts CreateOptions) error {
+func (d *DockerDriver) Create(ctx context.Context, id string, opts CreateOptions) error {
 	if opts.Lab == "" || opts.Orch == "" || opts.RepoDir == "" || opts.GitDir == "" || opts.RecordingsDir == "" {
 		return fmt.Errorf("docker driver: Lab, Orch, RepoDir, GitDir, RecordingsDir are all required")
 	}
@@ -173,18 +173,18 @@ func (d *DockerDriver) Create(_ context.Context, id string, opts CreateOptions) 
 	volName := labVolumeName(id)
 
 	// 1. Create the named volume for /lab.
-	if out, err := exec.Command("docker", "volume", "create", volName).CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := runTool(ctx, nil, "docker", append(append([]string{"volume", "create"}, dockerLabelArgs(opts.Labels)...), volName)...); err != nil {
 		return fmt.Errorf("docker volume create %s: %w\n%s", volName, err, out)
 	}
 
 	// 2. Start the container with the named volume mounted at /lab and the
 	// same read-only/writable runtime mounts used by Lima.
 	runArgs := dockerRunArgs(id, volName, opts, image)
-	if out, err := exec.Command("docker", runArgs...).CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := runTool(ctx, nil, "docker", runArgs...); err != nil {
 		return fmt.Errorf("docker run: %w\n%s", err, out)
 	}
 
-	return setupDockerGuest(id)
+	return setupDockerGuest(ctx, id)
 }
 
 // dockerSystemctlStubPath is made executable by the last setup step, so an
@@ -193,7 +193,7 @@ const dockerSystemctlStubPath = "/usr/local/bin/systemctl"
 
 // setupDockerGuest prepares a new container for the lab scripts. Every step can
 // run again: Start calls it for a container whose creation was interrupted.
-func setupDockerGuest(id string) error {
+func setupDockerGuest(ctx context.Context, id string) error {
 	// Install sudo — the lab scripts are written for Lima labs where sudo is
 	// present. The ubuntu:24.04 base image ships without it, so we install it
 	// here to keep all code paths identical between Docker and Lima.
@@ -201,12 +201,12 @@ func setupDockerGuest(id string) error {
 	// written before docker run, so the lab is intentionally visible in
 	// `taxiway list`. The user can run `taxiway up` again to finish the setup, or
 	// `taxiway rm` to clean up.
-	if out, err := exec.Command("docker", "exec", id, //nolint:gosec
-		"apt-get", "update", "-qq").CombinedOutput(); err != nil {
+	if out, err := runTool(ctx, nil, "docker", "exec", id,
+		"apt-get", "update", "-qq"); err != nil {
 		return fmt.Errorf("docker: apt-get update in %s: %w\n%s", id, err, out)
 	}
-	if out, err := exec.Command("docker", "exec", id, //nolint:gosec
-		"apt-get", "install", "-y", "-qq", "sudo").CombinedOutput(); err != nil {
+	if out, err := runTool(ctx, nil, "docker", "exec", id,
+		"apt-get", "install", "-y", "-qq", "sudo"); err != nil {
 		return fmt.Errorf("docker: apt-get install sudo in %s: %w\n%s", id, err, out)
 	}
 
@@ -221,7 +221,7 @@ func setupDockerGuest(id string) error {
 		"mkdir -p /lab/work /lab/git /lab/recordings",
 		"chown -R " + dockerShellQuote(dockerLabUser+":"+dockerLabUser) + " /lab/work /lab/git /lab/recordings",
 	}, " && ")
-	if out, err := exec.Command("docker", "exec", id, "sh", "-c", setupUserCmd).CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := runTool(ctx, nil, "docker", "exec", id, "sh", "-c", setupUserCmd); err != nil {
 		return fmt.Errorf("docker: setup lab user in %s: %w\n%s", id, err, out)
 	}
 
@@ -248,12 +248,10 @@ func setupDockerGuest(id string) error {
 	// container so that no shell quoting or escaping of newlines is needed on
 	// the host.
 	systemctlStub := dockerSystemctlStub
-	teeCmd := exec.Command("docker", "exec", "-i", id, "tee", dockerSystemctlStubPath) //nolint:gosec
-	teeCmd.Stdin = strings.NewReader(systemctlStub)
-	if out, err := teeCmd.CombinedOutput(); err != nil {
+	if out, err := runTool(ctx, strings.NewReader(systemctlStub), "docker", "exec", "-i", id, "tee", dockerSystemctlStubPath); err != nil {
 		return fmt.Errorf("docker: write systemctl stub in %s: %w\n%s", id, err, out)
 	}
-	if out, err := exec.Command("docker", "exec", id, "chmod", "+x", dockerSystemctlStubPath).CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := runTool(ctx, nil, "docker", "exec", id, "chmod", "+x", dockerSystemctlStubPath); err != nil {
 		return fmt.Errorf("docker: chmod systemctl stub in %s: %w\n%s", id, err, out)
 	}
 
@@ -272,6 +270,14 @@ done
 echo "[docker-shim] systemctl $* — no-op (no systemd in container)" >&2
 exit 0
 `
+
+func dockerLabelArgs(labels map[string]string) []string {
+	var args []string
+	for _, name := range slices.Sorted(maps.Keys(labels)) {
+		args = append(args, "--label", name+"="+labels[name])
+	}
+	return args
+}
 
 func dockerRunArgs(id, volName string, opts CreateOptions, image string) []string {
 	args := []string{
@@ -298,6 +304,7 @@ func dockerRunArgs(id, volName string, opts CreateOptions, image string) []strin
 	if opts.RecordingsDir != "" {
 		args = append(args, "-v", opts.RecordingsDir+":/lab/recordings")
 	}
+	args = append(args, dockerLabelArgs(opts.Labels)...)
 	args = append(args, image, "sleep", "infinity")
 	return args
 }
@@ -310,7 +317,7 @@ const dockerResumePackagesCmd = `i=0; while grep -qsxE 'apt-get|dpkg' /proc/[0-9
 // Start starts an existing container, which may already be running, and
 // finishes a guest setup that an interrupted Create left incomplete.
 func (d *DockerDriver) Start(ctx context.Context, id string) error {
-	if out, err := exec.Command("docker", "start", id).CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := runTool(ctx, nil, "docker", "start", id); err != nil {
 		return fmt.Errorf("docker start %s: %w\n%s", id, err, out)
 	}
 	_, err := dockerCmd(ctx, "exec", id, "test", "-x", dockerSystemctlStubPath)
@@ -323,15 +330,15 @@ func (d *DockerDriver) Start(ctx context.Context, id string) error {
 		return inspectionError("docker: check guest setup in "+id, err)
 	}
 	fmt.Fprintf(os.Stderr, "Finishing the interrupted setup of %s; waiting up to 2 minutes for a package installation that still runs\n", id)
-	if out, err := exec.Command("docker", "exec", id, "sh", "-c", dockerResumePackagesCmd).CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := runTool(ctx, nil, "docker", "exec", id, "sh", "-c", dockerResumePackagesCmd); err != nil {
 		return fmt.Errorf("docker: resume package setup in %s: %w\n%s", id, err, out)
 	}
-	return setupDockerGuest(id)
+	return setupDockerGuest(ctx, id)
 }
 
 // Stop stops a running container (does not remove it).
-func (d *DockerDriver) Stop(_ context.Context, id string) error {
-	if out, err := exec.Command("docker", "stop", id).CombinedOutput(); err != nil { //nolint:gosec
+func (d *DockerDriver) Stop(ctx context.Context, id string) error {
+	if out, err := runTool(ctx, nil, "docker", "stop", id); err != nil {
 		return fmt.Errorf("docker stop %s: %w\n%s", id, err, out)
 	}
 	return nil
@@ -341,20 +348,20 @@ func (d *DockerDriver) Stop(_ context.Context, id string) error {
 // directory. Both the container and the volume may be absent (e.g. Create
 // failed partway through); those cases are silently tolerated so that
 // `taxiway rm` always succeeds for partially-created labs.
-func (d *DockerDriver) Delete(_ context.Context, id string) error {
+func (d *DockerDriver) Delete(ctx context.Context, id string) error {
 	// docker rm -f: tolerate "no such container" (partial create or already removed).
-	if out, err := exec.Command("docker", "rm", "-f", id).CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := runTool(ctx, nil, "docker", "rm", "-f", id); err != nil {
 		if !strings.Contains(strings.ToLower(string(out)), "no such container") {
 			return fmt.Errorf("docker rm -f %s: %w\n%s", id, err, out)
 		}
 	}
 	// docker volume rm: tolerate "no such volume" (volume may not have been created).
-	if out, err := exec.Command("docker", "volume", "rm", labVolumeName(id)).CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := runTool(ctx, nil, "docker", "volume", "rm", labVolumeName(id)); err != nil {
 		if !strings.Contains(strings.ToLower(string(out)), "no such volume") {
 			return fmt.Errorf("docker volume rm %s: %w\n%s", labVolumeName(id), err, out)
 		}
 	}
-	if err := d.removeSharedDirs(id); err != nil {
+	if err := d.removeSharedDirs(ctx, id); err != nil {
 		return err
 	}
 	return os.RemoveAll(d.idDir(id))
@@ -364,7 +371,7 @@ func (d *DockerDriver) Delete(_ context.Context, id string) error {
 // Linux these files belong to the lab's user: when the host user may not delete
 // them, a short-lived container does. The rest of the state directory goes last,
 // so that a failure leaves the lab listed and `taxiway rm` can be run again.
-func (d *DockerDriver) removeSharedDirs(id string) error {
+func (d *DockerDriver) removeSharedDirs(ctx context.Context, id string) error {
 	args := []string{"run", "--rm", "--network", "none"}
 	var refused, mounted []string
 	for _, name := range []string{"git", "recordings"} {
@@ -390,7 +397,7 @@ func (d *DockerDriver) removeSharedDirs(id string) error {
 		image = DefaultDockerImage
 	}
 	args = append(append(append(args, image, "find"), mounted...), "-mindepth", "1", "-delete")
-	if out, err := exec.Command("docker", args...).CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := runTool(ctx, nil, "docker", args...); err != nil {
 		return fmt.Errorf("docker: empty %s: %w\n%s", strings.Join(refused, " and "), err, out)
 	}
 	for _, dir := range refused {
@@ -422,10 +429,7 @@ func normaliseDockerState(raw string) string {
 
 // Status returns the current status of a container.
 func (d *DockerDriver) Status(ctx context.Context, id string) (Status, error) {
-	out, err := exec.CommandContext(ctx, "docker", "inspect", //nolint:gosec
-		"--format", "{{.State.Status}}",
-		id,
-	).Output()
+	out, err := dockerCmd(ctx, "inspect", "--format", "{{.State.Status}}", id)
 	if err != nil {
 		if dockerNotFound(err, id) {
 			return Status{Name: id, State: "absent", Driver: "docker"}, nil
@@ -489,48 +493,30 @@ func (d *DockerDriver) List(ctx context.Context) ([]Status, error) {
 }
 
 // Copy copies a file from the host into the container using docker cp.
-func (d *DockerDriver) Copy(_ context.Context, id, srcHost, dstlab string) error {
+func (d *DockerDriver) Copy(ctx context.Context, id, srcHost, dstlab string) error {
 	dest := id + ":" + dstlab
-	if out, err := exec.Command("docker", "cp", srcHost, dest).CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := runTool(ctx, nil, "docker", "cp", srcHost, dest); err != nil {
 		return fmt.Errorf("docker cp %s %s: %w\n%s", srcHost, dest, err, out)
 	}
-	if out, err := exec.Command("docker", "exec", id, "chown", "-R", dockerLabUser+":"+dockerLabUser, dstlab).CombinedOutput(); err != nil { //nolint:gosec
+	if out, err := runTool(ctx, nil, "docker", "exec", id, "chown", "-R", dockerLabUser+":"+dockerLabUser, dstlab); err != nil {
 		return fmt.Errorf("docker chown %s:%s %s:%s: %w\n%s", dockerLabUser, dockerLabUser, id, dstlab, err, out)
 	}
 	return nil
 }
 
 // Shell opens an interactive bash shell inside the container.
-func (d *DockerDriver) Shell(_ context.Context, id, workdir string) error {
-	if workdir == "" {
-		workdir = "/lab"
-	}
-	args := append(dockerUserExecArgs(), "-it", "-w", workdir, id, "bash", "-l")
-	cmd := exec.Command("docker", args...) //nolint:gosec
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+func (d *DockerDriver) Shell(ctx context.Context, id, workdir string) error {
+	args := append(dockerUserExecArgs(), "-it", "-w", guestWorkdir(workdir), id, "bash", "-l")
+	return runSession(ctx, nil, "docker", args...)
 }
 
 // ShellExec opens an interactive shell and executes shellCmd inside the container.
-func (d *DockerDriver) ShellExec(_ context.Context, id, workdir, shellCmd string) error {
-	if workdir == "" {
-		workdir = "/lab"
-	}
-	args := append(dockerUserExecArgs(), "-it", "-w", workdir, id, "bash", "-c", shellCmd)
-	cmd := exec.Command("docker", args...) //nolint:gosec
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+func (d *DockerDriver) ShellExec(ctx context.Context, id, workdir, shellCmd string) error {
+	args := append(dockerUserExecArgs(), "-it", "-w", guestWorkdir(workdir), id, "bash", "-c", shellCmd)
+	return runSession(ctx, nil, "docker", args...)
 }
 
 func (d *DockerDriver) InteractiveExec(ctx context.Context, id string, req InteractiveExecRequest) error {
-	workdir := req.Workdir
-	if workdir == "" {
-		workdir = "/lab"
-	}
 	if len(req.Argv) == 0 {
 		return fmt.Errorf("docker: InteractiveExec called with empty argv")
 	}
@@ -542,15 +528,10 @@ func (d *DockerDriver) InteractiveExec(ctx context.Context, id string, req Inter
 	for k, v := range req.Env {
 		args = append(args, "-e", k+"="+v)
 	}
-	args = append(args, "-w", workdir, id)
+	args = append(args, "-w", guestWorkdir(req.Workdir), id)
 	args = append(args, req.Argv...)
 
-	//nolint:gosec
-	cmd := exec.CommandContext(ctx, "docker", args...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
+	return runSession(ctx, nil, "docker", args...)
 }
 
 func isTerminal(f *os.File) bool {
@@ -566,34 +547,20 @@ func (d *DockerDriver) Exec(ctx context.Context, id string, req ExecRequest) (Ex
 		return ExecResult{}, fmt.Errorf("docker: Exec called with empty argv")
 	}
 
-	workdir := req.Workdir
-	if workdir == "" {
-		workdir = "/lab"
-	}
-
-	// docker exec -w <workdir> <id> <argv...>
-	execArgs := dockerUserExecArgs()
+	// docker exec -e KEY=VALUE ... -w <workdir> <id> <argv...>
+	args := dockerUserExecArgs()
 	if req.Stdin != nil {
-		execArgs = append(execArgs, "-i") // Without it, docker exec drops the input.
+		args = append(args, "-i") // Without it, docker exec drops the input.
 	}
-	dockerArgs := append(slices.Clone(execArgs), "-w", workdir, id) //nolint:gocritic
-	dockerArgs = append(dockerArgs, req.Argv...)
+	for _, k := range slices.Sorted(maps.Keys(req.Env)) {
+		args = append(args, "-e", k+"="+req.Env[k])
+	}
+	args = append(args, "-w", guestWorkdir(req.Workdir), id)
+	args = append(args, req.Argv...)
 
 	//nolint:gosec
-	cmd := exec.CommandContext(ctx, "docker", dockerArgs...)
-
-	// Build environment: docker exec -e KEY=VALUE ...
-	if len(req.Env) > 0 {
-		envArgs := make([]string, 0, len(req.Env)*2+len(dockerArgs))
-		envArgs = append(envArgs, execArgs...)
-		for k, v := range req.Env {
-			envArgs = append(envArgs, "-e", k+"="+v)
-		}
-		envArgs = append(envArgs, "-w", workdir, id)
-		envArgs = append(envArgs, req.Argv...)
-		//nolint:gosec
-		cmd = exec.CommandContext(ctx, "docker", envArgs...)
-	}
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	limitOutputWait(ctx, cmd)
 	cmd.Stdin = req.Stdin
 
 	stdout := req.Stdout
@@ -608,54 +575,16 @@ func (d *DockerDriver) Exec(ctx context.Context, id string, req ExecRequest) (Ex
 	start := time.Now()
 
 	if req.Events != nil {
-		pr, pw, err := os.Pipe()
-		if err != nil {
-			return ExecResult{}, err
-		}
-		cmd.Stdout = pw
 		cmd.Stderr = stderr
-
-		errCh := make(chan error, 1)
-		go func() {
-			event.SplitOutput(ctx, pr, stdout, req.Events, "stdout")
-			errCh <- pr.Close()
-		}()
-
-		runErr := cmd.Run()
-		pw.Close()
-		<-errCh
-
-		dur := time.Since(start)
-		code := 0
-		if runErr != nil {
-			if exitErr, ok := runErr.(*exec.ExitError); ok {
-				code = exitErr.ExitCode()
-			} else if ctx.Err() != nil {
-				return ExecResult{ExitCode: -1, Duration: dur}, fmt.Errorf("docker exec: %w", ErrExecTimeout)
-			} else {
-				return ExecResult{}, runErr
-			}
-		}
-		return ExecResult{ExitCode: code, Duration: dur}, nil
+		runErr := runWithEvents(ctx, cmd, stdout, req.Events)
+		return execResult(ctx, "docker exec", runErr, time.Since(start))
 	}
 
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 
 	runErr := cmd.Run()
-	dur := time.Since(start)
-
-	code := 0
-	if runErr != nil {
-		if exitErr, ok := runErr.(*exec.ExitError); ok {
-			code = exitErr.ExitCode()
-		} else if ctx.Err() != nil {
-			return ExecResult{ExitCode: -1, Duration: dur}, fmt.Errorf("docker exec: %w", ErrExecTimeout)
-		} else {
-			return ExecResult{}, runErr
-		}
-	}
-	return ExecResult{ExitCode: code, Duration: dur}, nil
+	return execResult(ctx, "docker exec", runErr, time.Since(start))
 }
 
 func dockerUserExecArgs() []string {
