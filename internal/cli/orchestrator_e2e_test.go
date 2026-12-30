@@ -113,7 +113,8 @@ func e2eExpectations(t *testing.T, orch string) e2eOrchestratorExpectations {
 			workspaceTrustedBeforeStart: true, assertSessions: assertE2EGascitySessions,
 			checkHandoff: runE2EGascityHandoff, readinessActions: runE2EGascityReadinessActions,
 			upSettings: []string{"effort=high"}, settingsFile: true,
-			resetStopLabel:        "Stopping the Gas City city, supervisor and nudge pollers when present",
+			resetStopLabel:        "Stopping the Gas City session, city, supervisor and nudge pollers when present",
+			assertServicesRunning: assertE2EGascityRunning,
 			assertServicesStopped: assertE2EGascityStopped,
 			assertRestarted:       assertE2EGascityNoAgentHeld,
 		}
@@ -3119,17 +3120,31 @@ func assertE2ENoProcessInDeletedDirectory(t *testing.T, state *RootState, id str
 	require.Zero(t, res.ExitCode, "processes still running in a deleted directory after reset: %s%s", stdout.String(), stderr.String())
 }
 
-// After reset, the stop hook left no Gas City supervisor or deferred-nudge
-// poller running in the guest.
+// A shell alone works in /lab/work too, so the supervisor and the city's tmux server are named.
+func assertE2EGascityRunning(t *testing.T, state *RootState, id string) {
+	t.Helper()
+	assertE2EProcessInWorkspace(t, state, id)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for _, argv := range [][]string{{"pgrep", "-f", "^[^ ]*gc supervisor run"}, {"tmux", "-L", e2eGascitySocket, "list-sessions"}} {
+		res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: argv})
+		require.NoError(t, err)
+		require.Zero(t, res.ExitCode, "Gas City must run before reset: %v found nothing", argv)
+	}
+}
+
+// After reset, the stop hook left no Gas City supervisor, deferred-nudge poller,
+// tmux server of the city or process in the deleted workspace.
 func assertE2EGascityStopped(t *testing.T, state *RootState, id string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
 	res, err := state.Driver.Exec(ctx, id, driver.ExecRequest{Argv: []string{"bash", "-c",
-		`pgrep -f '^[^ ]*gc (supervisor run|nudge poll)' && exit 1 || exit 0`}, Stdout: &stdout, Stderr: &stderr})
+		`! pgrep -lf '^[^ ]*gc (supervisor run|nudge poll)' && ! { tmux -L ` + e2eGascitySocket + ` list-sessions 2>/dev/null && echo "the city's tmux server"; }`}, Stdout: &stdout, Stderr: &stderr})
 	require.NoError(t, err)
 	require.Zero(t, res.ExitCode, "Gas City processes still running after reset: %s", stdout.String())
+	assertE2ENoProcessInDeletedDirectory(t, state, id)
 }
 
 // assertE2EGascityNoAgentHeld follows several restarts in a few minutes, two of them in

@@ -705,6 +705,7 @@ func TestFlatVerbs_ResetStopsAdapterServicesBeforeClearing(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"stop.sh", "reset.sh"}, mock.ExecLog)
 	require.Equal(t, "gastown", mock.ExecEnvLog[0]["TAXIWAY_LAB"], "the hook's messages name the lab")
+	require.NotContains(t, mock.ExecEnvLog[0], "TAXIWAY_STOP_BEFORE_DOWN", "the hook would not check the workspace before it is deleted")
 }
 
 func TestFlatVerbs_ResetWithoutStopHookOnlyClears(t *testing.T) {

@@ -298,14 +298,36 @@ it interrupts them, then ends their sessions after a few seconds. Without it, Ga
 City takes agents that were cut off with their lab for failed ones, and after
 three such restarts in a few minutes it holds them asleep for about five minutes.
 See [`taxiway down`](../reference/commands.md#labs) for its time limit and for
-what `Ctrl-C` does.
+what `Ctrl-C` does. A shell that you left open in `/lab/work` does not hold it up,
+and ends with the lab.
 
 ## Reset
 
-`taxiway reset` runs the adapter's `stop.sh`, which stops the city, the
-supervisor and the remaining `gc nudge poll` processes, before clearing
-`/lab/work`. If the supervisor does not stop after one bounded retry, reset
-fails without deleting anything.
+`taxiway reset` stops the city, the supervisor and the remaining `gc nudge poll`
+processes and closes the `gascity` session. Before it clears `/lab/work`, it looks
+for processes of the lab's user that work in that directory or name it in their
+arguments; one that only has a file open there is not seen. An open `taxiway shell`
+is closed with every command started in it, even one started with `nohup`, and a
+recording ends.
+
+The check takes about 5 seconds, because a task database can come back just after
+the stop. A city whose supervisor has died is stopped too, which takes about a
+minute.
+
+If something does not stop, reset names it and deletes nothing. A process of your
+own counts too, for example a shell that you opened in `/lab/work` in another way.
+The city, or a part of it, is stopped by then. To use it again, run
+`taxiway down <lab>`, then `taxiway up <lab>`: this ends every process in the lab,
+your own too. `taxiway shell` is usually closed by then; do not use the
+`--from start --force` that it advises, which starts the city beside what still
+runs. To reset, end what reset names yourself, or restart the lab without its city,
+then reset again:
+
+```bash
+taxiway down <lab>
+taxiway up <lab> --prepare-only
+taxiway reset <lab> --yes
+```
 
 ## Limitations
 

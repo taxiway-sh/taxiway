@@ -1702,7 +1702,7 @@ func TestDown_StopsTheOrchestratorWhileTheLabRuns(t *testing.T) {
 	_, errOut, err := execUpRoot(t, root, stdout, stderr, "down", "gastown")
 
 	require.NoError(t, err)
-	require.Equal(t, [][]string{{"env", "TAXIWAY_GUEST_KIND=container", "TAXIWAY_LAB=gastown", "bash", "/lab/orchestrators/gastown/stop.sh"}}, calls)
+	require.Equal(t, [][]string{{"env", "TAXIWAY_GUEST_KIND=container", "TAXIWAY_LAB=gastown", "TAXIWAY_STOP_BEFORE_DOWN=true", "bash", "/lab/orchestrators/gastown/stop.sh"}}, calls)
 	require.True(t, ranInRunningLab)
 	require.NotContains(t, errOut, "WARN")
 	requireLabStopped(t, mock)

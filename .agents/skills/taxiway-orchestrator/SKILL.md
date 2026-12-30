@@ -58,7 +58,7 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
   the `model` of `agents/<agent>/manifest.yaml`, but the scripts get no
   `TAXIWAY_SET_MODEL`. `stop_before_down: true` makes `taxiway down` run
   `stop.sh` first: set it only when the orchestrator treats agents cut off with
-  their lab as failed.
+  their lab as failed. The script then gets `TAXIWAY_STOP_BEFORE_DOWN=true`.
 - `ports` in the same manifest: the `name` and `guest_port` of a dashboard or
   API, one at most. Taxiway forwards it to the host for a Lima lab only, and
   `start.sh` gets the host port in `TAXIWAY_<PORT NAME>_HOST_PORT`, for example
