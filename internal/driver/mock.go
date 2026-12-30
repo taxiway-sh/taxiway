@@ -54,7 +54,8 @@ type MockDriver struct {
 	// RepoDir is set by tests so Exec can translate /lab/ lab paths back to
 	// real host paths for local script execution.
 	RepoDir string
-	// FailExec maps basename(script) → error to inject for that script execution.
+	// FailExec maps basename(script) → error to inject for that script execution,
+	// by Exec or InteractiveExec.
 	// Example: FailExec["install.sh"] = errors.New("injected failure")
 	FailExec map[string]error
 	// ExecLog records the basename of each script passed to Exec (in order).
@@ -253,8 +254,12 @@ func (m *MockDriver) InteractiveExec(ctx context.Context, id string, req Interac
 		Argv:    append([]string(nil), req.Argv...),
 		Env:     env,
 	})
-	m.CallLog = append(m.CallLog, "interactive:"+filepath.Base(req.Argv[len(req.Argv)-1]))
-	return m.reach(ctx, id)
+	base := filepath.Base(req.Argv[len(req.Argv)-1])
+	m.CallLog = append(m.CallLog, "interactive:"+base)
+	if err := m.reach(ctx, id); err != nil {
+		return err
+	}
+	return m.FailExec[base]
 }
 
 // Copy records the copy operation in the CopyLog. As with the Docker driver, it

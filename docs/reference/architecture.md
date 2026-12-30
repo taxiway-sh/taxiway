@@ -38,7 +38,7 @@ inside the lab.
 | `internal/config` | Runtime paths, state paths, lab metadata, orchestrator validation |
 | `internal/phases` | Canonical phase names, ordering, and phase marker files |
 | `internal/driver` | Driver interface shared by Lima, Docker, and dry-run execution |
-| `internal/event` | `LAB_AGENT_EVENT` parsing and formatting |
+| `internal/event` | `LAB_AGENT_EVENT` parsing and the lab's `events.jsonl` file |
 | `internal/cli/proxy.go` | Shared Caddy proxy runtime, route registry, and generated Caddyfile |
 | `internal/cli/lab_gateway.go` | Per-lab LiteLLM sidecar, Postgres, route, and gateway environment generation |
 | `orchestrators/<type>` | Adapter scripts for install, verify, workspace, auth, start, doctor |
@@ -195,16 +195,44 @@ granted, while each agent owns its native configuration format.
 
 ## Events and Observability
 
-Adapter and agent scripts can emit `LAB_AGENT_EVENT {json}` lines. The driver
-execution path parses those lines and writes structured events to a local JSONL
-file for lab debugging.
+Adapter and agent scripts can print `LAB_AGENT_EVENT {json}` lines on their
+standard output. The driver execution path parses those lines and adds them to
+the lab's `events.jsonl` file. On standard error, or over 1 MiB, such a line is
+ordinary output and is not recorded. Taxiway itself records the start and the end
+of an agent login.
 
 ```mermaid
 flowchart LR
   scripts[Adapter and agent scripts] --> eventLine[LAB_AGENT_EVENT JSON lines]
   eventLine --> parser[internal/event parser]
   parser --> jsonl[Local JSONL events]
+  login[Agent login, recorded by Taxiway] --> jsonl
 ```
+
+The file is a local trace to read by hand. Taxiway never reads it back. Each line
+is one JSON object:
+
+| Key | Value |
+|---|---|
+| `type` | `phase` when a step starts or ends, `agent-version` when an installed agent is checked |
+| `source` | `stdout` for a line printed by a script in the lab, `taxiway` for an event of Taxiway itself |
+| `ts` | Time of the event, in UTC |
+| `lab_name` | The lab's id, only in the events of an agent login |
+| `fields` | The rest of the event: `phase` (`start` or `done`), and `agent` for a login; `agent`, `requested`, `actual` and `executable` for `agent-version` |
+
+These steps record a `start` and a `done`: the install, verify, workspace, start and
+doctor scripts of an adapter, the install and verify scripts of an agent, and agent
+logins. When one of them fails, its `done` is missing, and its `start` too if it
+failed before recording it. The other steps, such as `bootstrap`, `stop` and
+`reset`, record nothing, and neither does a dry run.
+
+The record of a script does not name the script, so the file alone does not say
+which step failed. `taxiway doctor` also runs verify scripts, which add their own
+records: a `done` may come from one of them while the diagnosis itself failed.
+
+The output of a login goes to the terminal, and Taxiway does not read events from
+it. The file grows with each command; lines written by an earlier release keep
+their form.
 
 Langfuse traces come from LiteLLM model traffic, not from Taxiway's internal
 phase events.

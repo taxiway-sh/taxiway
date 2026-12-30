@@ -88,6 +88,20 @@ func TestFlatVerbs_AuthCanRunExplicitAgent(t *testing.T) {
 	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "/agents/codex/auth.sh")
 }
 
+func TestFlatVerbs_FailedAuthIsNotRecordedAsDone(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	id := createAliasLab(t, state, "gastown")
+	addAuthScript(t, state, "codex")
+	mock.FailExec["auth.sh"] = errors.New("login failed")
+
+	_, _, err := execAlias(t, root, stdout, stderr, "auth", "gastown", "codex")
+	require.ErrorContains(t, err, "login failed")
+	data, err := os.ReadFile(driver.EventsJSONLPath(config.StateDir(state.Flags.StateDir, state.RepoDir), id))
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"phase":"start"`)
+	require.NotContains(t, string(data), `"phase":"done"`)
+}
+
 func TestFlatVerbs_AuthInjectsAgentManifestAuthMode(t *testing.T) {
 	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 	createAliasLab(t, state, "codex-lab")
