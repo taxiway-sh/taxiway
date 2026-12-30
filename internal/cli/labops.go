@@ -464,8 +464,13 @@ func driverForRef(state *RootState, ref config.LabRef) (driver.Driver, error) {
 	return d, nil
 }
 
+// markPhase records a phase as done. Verify and start are not recorded while install is
+// still to run: they saw a release that the next `up` replaces.
 func markPhase(state *RootState, stateDir, id string, phase phases.Phase) error {
 	if state.Flags.DryRun {
+		return nil
+	}
+	if (phase == phases.PhaseVerify || phase == phases.PhaseStart) && !phases.Done(stateDir, id, phases.PhaseInstall) {
 		return nil
 	}
 	return phases.Mark(stateDir, id, phase)

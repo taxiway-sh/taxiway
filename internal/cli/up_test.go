@@ -2923,15 +2923,20 @@ func TestTheNextUpAppliesASavedSetting(t *testing.T) {
 		args  []string
 		fails string
 		runs  []string
+		then  []string
 	}{
-		{"release whose install failed", []string{"up", "gastown", "--set", "version=2.0.0"}, "install.sh", all},
-		{"model whose install failed", []string{"up", "gastown", "--set", "model=other"}, "install.sh", []string{"start.sh"}},
-		{"model whose start failed", []string{"up", "gastown", "--set", "model=other"}, "start.sh", []string{"start.sh"}},
-		{"model saved by prepare", []string{"prepare", "gastown", "--type", "gastown", "--set", "model=other"}, "", []string{"start.sh"}},
-		{"model saved by verify", []string{"verify", "gastown", "--set", "model=other"}, "", []string{"start.sh"}},
-		{"setting of the workspace", []string{"prepare", "gastown", "--type", "gastown", "--set", "template=other"}, "", []string{"start.sh"}},
-		{"model applied at once", []string{"start", "gastown", "--set", "model=other"}, "", nil},
-		{"setting that nothing declares", []string{"prepare", "gastown", "--type", "gastown", "--set", "modle=other"}, "", nil},
+		{"release whose install failed", []string{"up", "gastown", "--set", "version=2.0.0"}, "install.sh", all, nil},
+		{"release whose install failed, then start", []string{"up", "gastown", "--set", "version=2.0.0"}, "install.sh", all, []string{"start", "gastown"}},
+		{"release saved by verify", []string{"verify", "gastown", "--set", "version=2.0.0"}, "", all, nil},
+		{"release saved by start", []string{"start", "gastown", "--set", "version=2.0.0"}, "", all, nil},
+		{"release saved by up --from start", []string{"up", "gastown", "--from", "start", "--set", "version=2.0.0"}, "", all, nil},
+		{"model whose install failed", []string{"up", "gastown", "--set", "model=other"}, "install.sh", []string{"start.sh"}, nil},
+		{"model whose start failed", []string{"up", "gastown", "--set", "model=other"}, "start.sh", []string{"start.sh"}, nil},
+		{"model saved by prepare", []string{"prepare", "gastown", "--type", "gastown", "--set", "model=other"}, "", []string{"start.sh"}, nil},
+		{"model saved by verify", []string{"verify", "gastown", "--set", "model=other"}, "", []string{"start.sh"}, nil},
+		{"setting of the workspace", []string{"prepare", "gastown", "--type", "gastown", "--set", "template=other"}, "", []string{"start.sh"}, nil},
+		{"model applied at once", []string{"start", "gastown", "--set", "model=other"}, "", nil, nil},
+		{"setting that nothing declares", []string{"prepare", "gastown", "--type", "gastown", "--set", "modle=other"}, "", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root, state, mock, out, errOut := buildUpTestRoot(t)
@@ -2957,6 +2962,10 @@ func TestTheNextUpAppliesASavedSetting(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
+			if tc.then != nil {
+				_, _, err = execUpRoot(t, root, out, errOut, tc.then...)
+				require.NoError(t, err)
+			}
 			require.True(t, phases.Done(state.Flags.StateDir, id, phases.PhaseWorkspace), "the workspace phase must not run again")
 			mock.ExecLog, gatewayApplies = nil, nil
 
@@ -2979,6 +2988,45 @@ func TestTheNextUpAppliesASavedSetting(t *testing.T) {
 	}
 }
 
+// verify runs on the installed release, not on the one it saves.
+func TestRunAfterVerifySavedAnotherReleaseAsksForPrepare(t *testing.T) {
+	root, state, mock, out, errOut := buildUpTestRoot(t)
+	setManifest(t, state, "gastown", savedSettingsManifest)
+	_, _, err := execUpRoot(t, root, out, errOut, "up", "gastown", "--type", "gastown")
+	require.NoError(t, err)
+	_, _, err = execUpRoot(t, root, out, errOut, "verify", "gastown", "--set", "version=2.0.0")
+	require.NoError(t, err)
+
+	plan, _, err := execUpRoot(t, root, out, errOut, "run", "gastown", "--dry-run")
+	require.NoError(t, err)
+	require.Contains(t, plan, "taxiway prepare gastown")
+
+	mock.ExecLog = nil
+	_, _, err = execUpRoot(t, root, out, errOut, "run", "gastown", "--dry-run=false")
+	require.ErrorContains(t, err, "taxiway prepare gastown")
+	require.Empty(t, mock.ExecLog)
+}
+
+func TestUpLeavesTheGatewayRunningWithoutAStartScript(t *testing.T) {
+	root, state, _, out, errOut := buildUpTestRoot(t)
+	require.NoError(t, os.Remove(filepath.Join(state.RepoDir, "orchestrators", "gastown", "start.sh")))
+	var applied []bool
+	original := ensureLabLiteLLMSidecarForUp
+	ensureLabLiteLLMSidecarForUp = func(_ context.Context, _ *RootState, _ config.LabRef, applyConfig bool) error {
+		applied = append(applied, applyConfig)
+		return nil
+	}
+	t.Cleanup(func() { ensureLabLiteLLMSidecarForUp = original })
+	_, _, err := execUpRoot(t, root, out, errOut, "up", "gastown", "--type", "gastown")
+	require.NoError(t, err)
+	applied = nil
+
+	_, _, err = execUpRoot(t, root, out, errOut, "up", "gastown", "--type", "gastown")
+
+	require.NoError(t, err)
+	require.Equal(t, []bool{false}, applied)
+}
+
 func TestPhasesToRunAgain(t *testing.T) {
 	repoDir, err := filepath.Abs(filepath.Join("..", ".."))
 	require.NoError(t, err)
@@ -2997,6 +3045,10 @@ func TestPhasesToRunAgain(t *testing.T) {
 		{"gascity", "dolt-version", install},
 		{"gascity", "template", start},
 		{"gastown", "beads-version", install},
+		// A former spelling that is still saved.
+		{"gastown", "BEADS_VERSION", install},
+		{"claude-code", "Auth_Mode", start},
+		{"codex", "CODEX.VERSION", install},
 		{"gastown", "model", start},
 	} {
 		saved := map[string]string{tc.setting: "new"}

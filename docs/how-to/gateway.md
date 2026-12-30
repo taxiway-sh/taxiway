@@ -142,7 +142,9 @@ and say so, except with `--skip-gateway` or `--prepare-only`:
   it again, even with `--force`
 - `taxiway up <lab>` and `taxiway run <lab>` when the `start` phase is not done,
   for example after a failed start or a [setting that is saved but not applied
-  yet](../reference/concepts.md#phases)
+  yet](../reference/concepts.md#phases). `taxiway start <lab> --set model=<model>` and
+  `taxiway up <lab> --skip-gateway --set model=<model>` complete that phase without the
+  gateway: run `taxiway gateway <lab>` to update it
 
 **The restart can interrupt model responses in progress in that lab.** The
 gateway accepts no new call until it is back, and a response that needs more

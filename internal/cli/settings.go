@@ -206,9 +206,22 @@ func mergeSettings(current map[string]string, sel settingsSelection) map[string]
 	return next
 }
 
+// settingChanged compares a setting under any saved spelling of its name.
+func settingChanged(before, after map[string]string, name string) bool {
+	value := func(settings map[string]string) string {
+		for _, key := range slices.Sorted(maps.Keys(settings)) {
+			if settingEnvName(key) == settingEnvName(name) {
+				return settings[key]
+			}
+		}
+		return ""
+	}
+	return value(before) != value(after)
+}
+
 // agentVersionChanged reports whether an agent must be installed and verified again.
 func agentVersionChanged(before, after map[string]string) bool {
-	return before["claude-code-version"] != after["claude-code-version"] || before["codex-version"] != after["codex-version"]
+	return settingChanged(before, after, "claude-code-version") || settingChanged(before, after, "codex-version")
 }
 
 // phasesToRunAgain returns the phases that apply a change of settings, for the next
@@ -229,7 +242,7 @@ func phasesToRunAgain(repoDir, orch string, before, after map[string]string) ([]
 			return nil, err
 		}
 		for _, setting := range settings {
-			if before[setting.Name] != after[setting.Name] {
+			if settingChanged(before, after, setting.Name) {
 				start = true
 				install = install || slices.Contains(setting.Phases, string(phases.PhaseInstall))
 			}

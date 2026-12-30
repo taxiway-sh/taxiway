@@ -291,6 +291,7 @@ func TestFlatVerbs_Verify(t *testing.T) {
 func TestVerifyWithoutAnOrchestratorScriptStillVerifiesTheAgents(t *testing.T) {
 	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 	id := createAliasLab(t, state, "codex")
+	require.NoError(t, phases.Mark(state.Flags.StateDir, id, phases.PhaseInstall))
 	setAgents(t, state, "codex", "codex")
 	addAgentScript(t, state, "codex", "verify.sh")
 	require.NoError(t, os.Remove(filepath.Join(state.RepoDir, "orchestrators", "codex", "verify.sh")))

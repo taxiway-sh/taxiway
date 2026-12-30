@@ -508,8 +508,10 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	if opts.out == nil {
 		opts.out = os.Stdout
 	}
-	// Agents that are about to start need the gateway to serve the saved model.
-	opts.applyGatewayConfig = opts.settingsChanged || !phases.Done(stateDir, id, phases.PhaseStart)
+	// Agents that are about to start need the gateway to serve the saved model. Without a
+	// start script, the phase is never done. The phase itself reports an unreadable one.
+	noStart, _ := missingPhaseScript(state.RepoDir, ref.Orch, phases.PhaseStart)
+	opts.applyGatewayConfig = opts.settingsChanged || noStart == "" && !phases.Done(stateDir, id, phases.PhaseStart)
 	// Before any phase: the start phase would refuse it only at the end.
 	if err := retiredModelError(state, ref); err != nil {
 		if opts.prepareOnly {
@@ -706,7 +708,7 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 			continue
 		}
 
-		if err := phases.Mark(stateDir, id, phase); err != nil {
+		if err := markPhase(state, stateDir, id, phase); err != nil {
 			return fmt.Errorf("phase %s: failed to write marker: %w", phase, err)
 		}
 
