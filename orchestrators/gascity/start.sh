@@ -296,6 +296,7 @@ if [[ "$GUEST_KIND" == container ]]; then
     # $TAXIWAY_LITELLM_API_KEY references); no service unit is installed.
     echo "Starting the Gas City supervisor detached (container guest)"
     timeout 120 gc supervisor start || supervisor_failed
+    echo "Gas City's dashboard address answers only inside the lab"
     echo "gc start may report that a per-user systemd instance is not available:" \
         "expected in a container guest, which uses the detached supervisor above"
 else
