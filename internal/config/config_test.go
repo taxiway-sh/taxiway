@@ -22,6 +22,28 @@ func TestValidateOrchName(t *testing.T) {
 	}
 }
 
+func TestValidateAgentName(t *testing.T) {
+	require.NoError(t, ValidateAgentName("claude-code"))
+	require.EqualError(t, ValidateAgentName(""), "agent name is required")
+	require.EqualError(t, ValidateAgentName("bad!"), `invalid agent name "bad!" — must match ^[a-zA-Z0-9_-]+$`)
+}
+
+func TestManifestsNameTheInvalidAgent(t *testing.T) {
+	repoDir := t.TempDir()
+	for path, content := range map[string]string{
+		"orchestrators/demo/manifest.yaml": "name: demo\nagents: [\"bad!\"]\n",
+		"agents/demo/manifest.yaml":        "name: \"bad!\"\n",
+	} {
+		path = filepath.Join(repoDir, filepath.FromSlash(path))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+	_, err := LoadOrchManifest(repoDir, "demo")
+	require.ErrorContains(t, err, `invalid agent name "bad!"`)
+	_, err = LoadAgentManifest(repoDir, "demo")
+	require.ErrorContains(t, err, `invalid agent name "bad!"`)
+}
+
 func TestIDOf(t *testing.T) {
 	require.Equal(t, "taxiway-mon-lab", IDOf("mon-lab"))
 	require.Equal(t, "taxiway-gastown", IDOf("gastown"))
@@ -354,4 +376,76 @@ func TestValidateLabName(t *testing.T) {
 func TestValidateLabName_MaxLength(t *testing.T) {
 	require.NoError(t, ValidateLabName(strings.Repeat("a", 48)))
 	require.EqualError(t, ValidateLabName(strings.Repeat("a", 49)), "invalid lab name: must be 48 characters or fewer")
+}
+
+func TestLoadOrchManifest_RefusesTwoDefaults(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "orchestrators", "myorch"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "orchestrators", "myorch", "manifest.yaml"), []byte(`name: myorch
+settings:
+  - name: version
+    default: latest
+    default_note: selected from a table
+`), 0o644))
+	_, err := LoadOrchManifest(dir, "myorch")
+	require.ErrorContains(t, err, `setting "version" has both default and default_note`)
+}
+
+// Gas City holds agents asleep after a few restarts of a lab that was stopped under them.
+func TestGascityStopsBeforeDown(t *testing.T) {
+	root := filepath.Join("..", "..")
+	manifest, err := LoadOrchManifest(root, "gascity")
+	require.NoError(t, err)
+	require.True(t, manifest.StopBeforeDown)
+}
+
+func TestShippedAdaptersThatStopBeforeDownHaveAStopScript(t *testing.T) {
+	root := filepath.Join("..", "..")
+	manifests, err := filepath.Glob(filepath.Join(root, "orchestrators", "*", "manifest.yaml"))
+	require.NoError(t, err)
+	require.NotEmpty(t, manifests)
+	for _, path := range manifests {
+		orch := filepath.Base(filepath.Dir(path))
+		manifest, err := LoadOrchManifest(root, orch)
+		require.NoError(t, err)
+		if _, hasStop := StopScript(root, orch); manifest.StopBeforeDown {
+			require.True(t, hasStop, orch)
+		}
+	}
+}
+
+// Every shipped setting says what happens when it is omitted.
+func TestShippedSettingsDeclareTheirDefault(t *testing.T) {
+	root := filepath.Join("..", "..")
+	manifests, err := filepath.Glob(filepath.Join(root, "orchestrators", "*", "manifest.yaml"))
+	require.NoError(t, err)
+	require.NotEmpty(t, manifests)
+	for _, path := range manifests {
+		orch := filepath.Base(filepath.Dir(path))
+		manifest, err := LoadOrchManifest(root, orch)
+		require.NoError(t, err)
+		require.NotEmpty(t, manifest.Settings, orch)
+		for _, setting := range manifest.Settings {
+			require.NotEmpty(t, setting.Default+setting.DefaultNote, "%s: %s", orch, setting.Name)
+		}
+	}
+}
+
+func TestLoadOrchManifest_RejectsUnusablePorts(t *testing.T) {
+	for ports, want := range map[string]string{
+		"[{name: dashboard, guest_port: 0}]":                   "between 1 and 65535",
+		"[{name: dashboard, guest_port: 65536}]":               "between 1 and 65535",
+		"[{name: Dash_board, guest_port: 9100}]":               "invalid port name",
+		"[{guest_port: 9100}]":                                 "invalid port name",
+		"[{name: a, guest_port: 1}, {name: b, guest_port: 2}]": "only one entry",
+	} {
+		dir := t.TempDir()
+		orchDir := filepath.Join(dir, "orchestrators", "demo")
+		require.NoError(t, os.MkdirAll(orchDir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(orchDir, "manifest.yaml"), []byte("name: demo\nports: "+ports+"\n"), 0o644))
+
+		_, err := LoadOrchManifest(dir, "demo")
+
+		require.ErrorContains(t, err, want, ports)
+	}
 }

@@ -200,6 +200,30 @@
       }
     }
 
+    // A recorder that was killed can leave its last event cut, and one that still runs
+    // can be writing it. The player refuses the whole cast then, so leave out that
+    // event, and only that: a cast that is broken elsewhere still shows an error.
+    function withoutCutEvent(cast) {
+      const lastLine = cast.lastIndexOf("\n") + 1;
+      if (cast[lastLine] !== "[") {
+        return cast;
+      }
+      try {
+        JSON.parse(cast.slice(lastLine));
+        return cast;
+      } catch {
+        return cast.slice(0, lastLine);
+      }
+    }
+
+    async function loadCast(file) {
+      const response = await fetch(file, { cache: "no-store" });
+      if (!response.ok) {
+        throw new Error(file + " returned HTTP " + response.status);
+      }
+      return withoutCutEvent(await response.text());
+    }
+
     function loadPlayer(file) {
       if (player) {
         player.dispose();
@@ -207,7 +231,7 @@
       }
 
       playerTarget.replaceChildren();
-      player = AsciinemaPlayer.create(file, playerTarget, {
+      player = AsciinemaPlayer.create({ data: () => loadCast(file) }, playerTarget, {
         autoPlay: false,
         controls: true,
         fit: "width"

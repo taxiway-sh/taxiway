@@ -1,6 +1,7 @@
 # CLI Usage
 
 Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
+`taxiway <command> help` shows the same page as `taxiway <command> --help`.
 
 ## Lifecycle
 
@@ -18,7 +19,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway bootstrap <lab>` | Install system dependencies |
 | `taxiway install <lab>` | Install the orchestrator and agents |
 | `taxiway verify <lab>` | Verify the orchestrator and agents |
-| `taxiway gateway <lab>` | Reconcile generated lab gateway access |
+| `taxiway gateway <lab>` | Reconcile generated lab gateway access; [restarts the gateway](../how-to/gateway.md#models-and-lifecycle) when its configuration changed |
 | `taxiway workspace <lab>` | Prepare the lab workspace |
 | `taxiway auth <lab> [agent...]` | Run lab agent authentication interactively |
 | `taxiway start <lab>` | Start lab runtime sessions |
@@ -40,7 +41,23 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway doctor <lab>` | Diagnose the lab environment |
 | `taxiway down <lab>` | Stop a lab and its gateway, and preserve their state; `taxiway up <lab>` starts them again |
 | `taxiway rm <lab>` | Delete a lab |
-| `taxiway reset <lab> --yes` | Stop the agent or orchestrator, reset a lab and clear phase markers after success; `taxiway up` starts it again |
+| `taxiway reset <lab> [--yes]` | Ask for confirmation, stop the agent or orchestrator, reset a lab and clear phase markers after success; `taxiway up` starts it again. `--yes` skips the question |
+
+Every `list` command also answers to `ls`, and every `rm` command, `taxiway observe
+rm` included, to `remove` and `delete`.
+
+`taxiway down` of a Gas City lab stops the city before the lab, which takes a few
+seconds more: agents at work get Gas City's normal stop instead of being cut off.
+After 30 seconds, or if that stop fails, Taxiway prints a warning and stops the
+lab anyway. `Ctrl-C` during that stop leaves the lab running, perhaps without
+its agents, and the stop may go on in the lab: run `taxiway down <lab>` again,
+then `taxiway up <lab>` if you want its agents back.
+
+A lab that cannot be inspected is listed with the status `unknown`.
+`taxiway list` and `taxiway status` still show every other lab, then print the
+error and exit with a nonzero status. `taxiway list` itself needs the program
+of the selected driver, `docker` or `limactl`. States such as `paused`, `dead`
+or `broken` are shown under their own name instead of `stopped`.
 
 ## Runtime
 
@@ -49,7 +66,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway init` | Initialize the Taxiway runtime, including proxy and observability |
 | `taxiway status` | Show global Taxiway runtime status: labs, proxy, lab gateways, and optional Langfuse |
 | `taxiway access` | Show service URLs and credentials for Langfuse and lab gateways |
-| `taxiway repair` | Restore generated Taxiway runtime state and restart an initialized proxy if needed |
+| `taxiway repair` | Restore generated Taxiway runtime state; start an initialized proxy that is missing or stopped, or reload the configuration of one that runs |
 | `taxiway destroy` | Destroy labs, gateways, observability, proxy, volumes, and generated runtime state |
 | `taxiway credentials codex` | Prepare host Codex auth for LiteLLM gateways |
 | `taxiway observe up` | Start optional local Langfuse trace storage |

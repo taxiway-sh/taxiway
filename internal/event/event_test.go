@@ -1,11 +1,15 @@
 package event
 
 import (
+	"bytes"
 	"context"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -27,6 +31,24 @@ func TestParse_UnknownType(t *testing.T) {
 	require.Equal(t, "bar", ev.Fields["foo"])
 }
 
+func TestParse_FieldsLeaveOutTheEnvelope(t *testing.T) {
+	ev, ok := Parse(`LAB_AGENT_EVENT {"type":"phase","lab_name":"demo","ts":"2026-01-02T03:04:05Z","phase":"start"}`)
+	require.True(t, ok)
+	require.Equal(t, TypePhase, ev.Type)
+	require.Equal(t, "demo", ev.LabName)
+	require.Equal(t, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), ev.Timestamp)
+	require.Equal(t, map[string]any{"phase": "start"}, ev.Fields)
+}
+
+func TestParse_FieldsKeepWhatCannotBeRead(t *testing.T) {
+	ev, ok := Parse(`LAB_AGENT_EVENT {"type":5,"lab_name":null,"ts":"yesterday","phase":"start"}`)
+	require.True(t, ok)
+	require.Empty(t, ev.Type)
+	require.Empty(t, ev.LabName)
+	require.WithinDuration(t, time.Now(), ev.Timestamp, time.Minute)
+	require.Equal(t, map[string]any{"type": float64(5), "lab_name": nil, "ts": "yesterday", "phase": "start"}, ev.Fields)
+}
+
 func TestParse_NotAnEvent(t *testing.T) {
 	lines := []string{
 		"",
@@ -39,13 +61,6 @@ func TestParse_NotAnEvent(t *testing.T) {
 		_, ok := Parse(l)
 		require.False(t, ok, "expected not-event for: %q", l)
 	}
-}
-
-func TestParse_ExitEvent(t *testing.T) {
-	line := `LAB_AGENT_EVENT {"type":"exit","code":0,"duration_ms":1234}`
-	ev, ok := Parse(line)
-	require.True(t, ok)
-	require.Equal(t, TypeExit, ev.Type)
 }
 
 func TestJSONLSink(t *testing.T) {
@@ -76,7 +91,7 @@ func TestCollectorSink(t *testing.T) {
 	ev, _ := Parse(`LAB_AGENT_EVENT {"type":"log","msg":"hello"}`)
 	require.NoError(t, sink.Handle(ctx, ev))
 	require.Len(t, sink.Events, 1)
-	require.Equal(t, TypeLog, sink.Events[0].Type)
+	require.Equal(t, Type("log"), sink.Events[0].Type)
 }
 
 func TestMultiSink(t *testing.T) {
@@ -87,6 +102,25 @@ func TestMultiSink(t *testing.T) {
 	require.NoError(t, multi.Handle(ctx, ev))
 	require.Len(t, c1.Events, 1)
 	require.Len(t, c2.Events, 1)
+}
+
+func TestSplitOutputReadsTheShellHelper(t *testing.T) {
+	helper := filepath.Join("..", "..", "infra", "trace", "events.sh")
+	output, err := exec.Command("bash", "-c", `source "$1" && lab_emit_phase start && lab_emit_phase done`, "bash", helper).Output()
+	require.NoError(t, err)
+	sink := &CollectorSink{}
+
+	SplitOutput(context.Background(), bytes.NewReader(output), io.Discard, sink, "stdout")
+
+	require.Len(t, sink.Events, 2)
+	for i, phase := range []string{"start", "done"} {
+		ev := sink.Events[i]
+		require.Equal(t, TypePhase, ev.Type)
+		require.Equal(t, "stdout", ev.Source)
+		require.Equal(t, phase, ev.Fields["phase"])
+		require.NotContains(t, ev.Fields, "source", "only Taxiway knows where it read the line")
+		require.WithinDuration(t, time.Now(), ev.Timestamp, time.Minute)
+	}
 }
 
 func TestSplitOutputReadsPastLongLines(t *testing.T) {

@@ -52,7 +52,14 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
 **Adapter**
 
 - `orchestrators/<name>/manifest.yaml`: name, description, `docs_url`,
-  supported agents and settings (defaults, examples, phases).
+  supported agents and settings (examples, phases, and either a fixed `default`
+  or a `default_note` that says what an omitted setting does).
+  `stop_before_down: true` makes `taxiway down` run `stop.sh` first: set it only
+  when the orchestrator treats agents cut off with their lab as failed.
+- `ports` in the same manifest: the `name` and `guest_port` of a dashboard or
+  API, one at most. Taxiway forwards it to the host for a Lima lab only, and
+  `start.sh` gets the host port in `TAXIWAY_<PORT NAME>_HOST_PORT`, for example
+  `TAXIWAY_DASHBOARD_HOST_PORT`.
 - `orchestrators/<name>/install.sh`, `verify.sh`, `workspace.sh`, `start.sh`,
   `doctor.sh`, and `stop.sh` when the adapter starts services; shared helpers
   in `orchestrators/<name>/lib.sh`.
@@ -63,8 +70,6 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
 [#181](https://github.com/taxiway-sh/taxiway/issues/181); add nothing beyond
 these)
 
-- `internal/cli/port_forward.go`: the guest port of a dashboard or API to
-  forward (`orchestratorPortForwards`), with `port_forward_test.go`.
 - `internal/cli/labref.go`: the orchestrator types listed in help text.
 - `internal/cli/up.go` (`buildBaseEnv`): only if the orchestrator needs
   workspace variables the shared environment lacks; prefer the manifest and
@@ -138,9 +143,8 @@ This section is the only statement of these principles. The mechanics adapters
 rely on (the `TAXIWAY_GUEST_KIND` value, PID 1, systemd availability) are the
 [guest runtime contract](../../../docs/reference/architecture.md#adapter-boundary).
 Decided in [#179](https://github.com/taxiway-sh/taxiway/issues/179), which
-stays open for the remaining product work (process reaping checks, removing
-the Docker `systemctl` stub with the engine install, container engine as a
-lab capability).
+stays open for the remaining product work (removing the Docker `systemctl`
+stub with the engine install, container engine as a lab capability).
 
 - **Official method per environment type.** Install and run each tool the way
   it officially supports for that environment: its container guidance in
@@ -197,8 +201,8 @@ Limitations section of `docs/orchestrators/<name>.md`.
 
 ## Keeping this skill current
 
-When [#181](https://github.com/taxiway-sh/taxiway/issues/181) moves port
-forwards, workspace variables and shell targets into manifests and removes
-orchestrator names from Go, update the Go touch points and the manifest entry
-of the [checklist](#file-checklist) in the same PR. Update the checklist
-whenever an orchestrator addition touches a file category it does not list.
+When [#181](https://github.com/taxiway-sh/taxiway/issues/181) moves workspace
+variables and shell targets into manifests and removes orchestrator names from
+Go, update the Go touch points and the manifest entry of the
+[checklist](#file-checklist) in the same PR. Update the checklist whenever an
+orchestrator addition touches a file category it does not list.

@@ -24,11 +24,10 @@ func TestNormaliseDockerState(t *testing.T) {
 		{"running", "running"},
 		{"exited", "stopped"},
 		{"created", "stopped"}, // container stuck at docker run (never started)
-		{"paused", "stopped"},
-		{"dead", "stopped"},
-		{"restarting", "stopped"},
-		{"removing", "stopped"},
-		{"", "stopped"},
+		{"paused", "paused"},
+		{"dead", "dead"},
+		{"restarting", "restarting"},
+		{"removing", "removing"},
 	}
 	for _, tc := range cases {
 		got := normaliseDockerState(tc.in)
@@ -113,13 +112,14 @@ exit 0
 		RepoDir:       repoDir,
 		GitDir:        gitDir,
 		RecordingsDir: recordingsDir,
+		Labels:        map[string]string{"example.b": "two", "example.a": "one"},
 	})
 
 	require.NoError(t, err)
 	lines := readCommandLog(t, logPath)
 	require.Equal(t, []string{
-		"volume create taxiway-taxiway-demo-lab",
-		"run -d --init --name taxiway-demo --add-host demo.litellm.internal:host-gateway -e USER=taxiway -e HOME=/home/taxiway -e SHELL=/bin/bash -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 -e LC_CTYPE=C.UTF-8 -e TERM=xterm-256color -v taxiway-taxiway-demo-lab:/lab -v " + repoDir + "/infra:/lab/infra:ro -v " + repoDir + "/agents:/lab/agents:ro -v " + repoDir + "/orchestrators/gastown:/lab/orchestrators/gastown:ro -v " + gitDir + ":/lab/git -v " + recordingsDir + ":/lab/recordings ubuntu:test sleep infinity",
+		"volume create --label example.a=one --label example.b=two taxiway-taxiway-demo-lab",
+		"run -d --init --name taxiway-demo --add-host demo.litellm.internal:host-gateway -e USER=taxiway -e HOME=/home/taxiway -e SHELL=/bin/bash -e LANG=C.UTF-8 -e LC_ALL=C.UTF-8 -e LC_CTYPE=C.UTF-8 -e TERM=xterm-256color -v taxiway-taxiway-demo-lab:/lab -v " + repoDir + "/infra:/lab/infra:ro -v " + repoDir + "/agents:/lab/agents:ro -v " + repoDir + "/orchestrators/gastown:/lab/orchestrators/gastown:ro -v " + gitDir + ":/lab/git -v " + recordingsDir + ":/lab/recordings --label example.a=one --label example.b=two ubuntu:test sleep infinity",
 		"exec taxiway-demo apt-get update -qq",
 		"exec taxiway-demo apt-get install -y -qq sudo",
 		"exec taxiway-demo sh -c id -u 'taxiway' >/dev/null 2>&1 || useradd -m -s '/bin/bash' 'taxiway' && usermod -aG sudo 'taxiway' && printf '%s\\n' 'taxiway ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/taxiway-taxiway && chmod 0440 /etc/sudoers.d/taxiway-taxiway && mkdir -p /lab/work /lab/git /lab/recordings && chown -R 'taxiway:taxiway' /lab/work /lab/git /lab/recordings",
@@ -214,6 +214,20 @@ exit 7
 	require.Equal(t, []string{
 		"exec -u taxiway -e USER=taxiway -e HOME=/home/taxiway -e SHELL=/bin/bash -e TAXIWAY_AGENT=codex -w /lab/work taxiway-demo sh -c echo hi",
 	}, readCommandLog(t, logPath))
+}
+
+func TestDockerExecForwardsInput(t *testing.T) {
+	for _, env := range []map[string]string{nil, {"TAXIWAY_AGENT": "codex"}} {
+		// As the real command does, read the input only with -i.
+		logPath := installFakeDocker(t, `#!/bin/sh
+case " $* " in *" -i "*) /bin/cat >> "$TAXIWAY_FAKE_DOCKER_LOG" ;; esac
+`)
+		_, err := NewDockerDriver(t.TempDir()).Exec(context.Background(), "taxiway-demo", ExecRequest{
+			Argv: []string{"cat"}, Env: env, Stdin: strings.NewReader("one line\n"),
+		})
+		require.NoError(t, err)
+		require.Equal(t, []string{"one line"}, readCommandLog(t, logPath))
+	}
 }
 
 func TestDockerShellExecUsesRawInteractiveOutput(t *testing.T) {
@@ -419,6 +433,14 @@ exit 1
 	require.Equal(t, "stopped", status.State)
 	require.Equal(t, "docker", status.Driver)
 	require.False(t, status.Created.IsZero())
+}
+
+func TestDockerStatusWithoutReportedStateFails(t *testing.T) {
+	installFakeDocker(t, "#!/bin/sh\nexit 0\n")
+
+	_, err := NewDockerDriver(t.TempDir()).Status(context.Background(), "taxiway-demo")
+
+	require.ErrorContains(t, err, "docker inspect taxiway-demo: no state reported")
 }
 
 func TestDockerMissingInspectionMeansAbsent(t *testing.T) {

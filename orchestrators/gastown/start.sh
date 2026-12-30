@@ -164,13 +164,9 @@ PY
 }
 
 start_dashboard() {
-    local dashboard_host_port dashboard_port_file dashboard_url
+    local dashboard_host_port dashboard_url
     DASHBOARD_SESSION="dashboard"
     dashboard_host_port="${TAXIWAY_DASHBOARD_HOST_PORT:-}"
-    dashboard_port_file="$HQ_DIR/.runtime/dashboard.port"
-    if [[ -z "$dashboard_host_port" && -f "$dashboard_port_file" ]]; then
-        dashboard_host_port="$(<"$dashboard_port_file")"
-    fi
     dashboard_url=""
     if [[ -n "$dashboard_host_port" ]]; then
         dashboard_url="http://127.0.0.1:$dashboard_host_port"
@@ -184,10 +180,6 @@ start_dashboard() {
         return
     fi
 
-    mkdir -p "$HQ_DIR/.runtime"
-    if [[ -n "$dashboard_host_port" ]]; then
-        printf '%s\n' "$dashboard_host_port" > "$dashboard_port_file"
-    fi
     tmux new-session -d -s "$DASHBOARD_SESSION" -c "$HQ_DIR" "gt dashboard --bind 127.0.0.1"
 
     if [[ -n "$dashboard_url" ]]; then
@@ -296,8 +288,8 @@ wait_for_gastown_daemon_heartbeat() {
     return 1
 }
 
-source "$(dirname "$0")/../../infra/trace/events.sh" 2>/dev/null || true
-lab_emit_event phase start
+source "$(dirname "$0")/../../infra/trace/events.sh" 2>/dev/null || lab_emit_phase() { :; }
+lab_emit_phase start
 
 require_litellm_env
 
@@ -351,4 +343,4 @@ fi
 tmux new-session -d -s "$SESSION" -c "$start_dir" "${SHELL:-/bin/bash}" -l
 echo "tmux session '$SESSION' created (cwd: $start_dir)"
 
-lab_emit_event phase done
+lab_emit_phase done

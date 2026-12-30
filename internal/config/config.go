@@ -26,6 +26,7 @@ const (
 )
 
 var orchNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+var portNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 var labHostSlugRe = regexp.MustCompile(`[^a-z0-9-]+`)
 
 // reservedLabNames are words that Cobra treats as built-in sub-commands or
@@ -42,6 +43,17 @@ func ValidateOrchName(name string) error {
 	}
 	if !orchNameRe.MatchString(name) {
 		return fmt.Errorf("invalid orchestrator name %q — must match ^[a-zA-Z0-9_-]+$", name)
+	}
+	return nil
+}
+
+// ValidateAgentName returns an error if name is empty or contains invalid chars.
+func ValidateAgentName(name string) error {
+	if name == "" {
+		return fmt.Errorf("agent name is required")
+	}
+	if !orchNameRe.MatchString(name) {
+		return fmt.Errorf("invalid agent name %q — must match ^[a-zA-Z0-9_-]+$", name)
 	}
 	return nil
 }
@@ -261,7 +273,8 @@ func StartScript(repoDir, orch string) (string, error) {
 }
 
 // StopScript returns the path to the optional orchestrators/<orch>/stop.sh,
-// which stops the orchestrator's services before a reset, and whether it exists.
+// which stops the orchestrator's services before a reset, and before `taxiway down`
+// when the manifest sets stop_before_down, and whether it exists.
 func StopScript(repoDir, orch string) (string, bool) {
 	p := filepath.Join(repoDir, "orchestrators", orch, "stop.sh")
 	if _, err := os.Stat(p); err != nil {
@@ -295,6 +308,17 @@ type OrchManifest struct {
 	Agents      []string       `yaml:"agents,omitempty"`
 	Shell       *ShellManifest `yaml:"shell,omitempty"`
 	Settings    []OrchSetting  `yaml:"settings,omitempty"`
+	Ports       []OrchPort     `yaml:"ports,omitempty"`
+	// StopBeforeDown makes `taxiway down` run the adapter's stop.sh before it stops the
+	// lab, for an orchestrator that takes agents cut off with their lab for failed ones.
+	StopBeforeDown bool `yaml:"stop_before_down,omitempty"`
+}
+
+// OrchPort is a port of the guest that Taxiway forwards to the host. The start script
+// gets the host port in TAXIWAY_<NAME>_HOST_PORT.
+type OrchPort struct {
+	Name      string `yaml:"name"`
+	GuestPort int    `yaml:"guest_port"`
 }
 
 // AgentManifest represents agents/<agent>/manifest.yaml.
@@ -332,9 +356,12 @@ type AgentAuthCredentialFile struct {
 
 // OrchSetting documents one orchestrator-scoped --set key.
 type OrchSetting struct {
-	Name        string   `yaml:"name"`
-	Description string   `yaml:"description"`
-	Default     string   `yaml:"default,omitempty"`
+	Name        string `yaml:"name"`
+	Description string `yaml:"description"`
+	Default     string `yaml:"default,omitempty"`
+	// DefaultNote says what an omitted setting does when it has no fixed default,
+	// for example "unset (uses the underlying tool's behavior)".
+	DefaultNote string   `yaml:"default_note,omitempty"`
 	Examples    []string `yaml:"examples,omitempty"`
 	Phases      []string `yaml:"phases,omitempty"`
 }
@@ -381,6 +408,12 @@ func LoadOrchManifest(repoDir, orch string) (*OrchManifest, error) {
 		return nil, fmt.Errorf("config: cannot parse %s: %w", path, err)
 	}
 
+	for _, setting := range m.Settings {
+		if setting.Default != "" && setting.DefaultNote != "" {
+			return nil, fmt.Errorf("config: orchestrators/%s/manifest.yaml: setting %q has both default and default_note", orch, setting.Name)
+		}
+	}
+
 	// Validate shell.command: if shell: is present it must have a non-empty command.
 	if m.Shell != nil && len(m.Shell.Command) == 0 {
 		return nil, fmt.Errorf(
@@ -388,8 +421,20 @@ func LoadOrchManifest(repoDir, orch string) (*OrchManifest, error) {
 			orch,
 		)
 	}
+	// The state directory of a lab holds the host port of one forward.
+	if len(m.Ports) > 1 {
+		return nil, fmt.Errorf("config: orchestrators/%s/manifest.yaml: only one entry is supported in ports", orch)
+	}
+	for _, port := range m.Ports {
+		if !portNameRe.MatchString(port.Name) {
+			return nil, fmt.Errorf("config: orchestrators/%s/manifest.yaml: invalid port name %q: must match %s", orch, port.Name, portNameRe)
+		}
+		if port.GuestPort < 1 || port.GuestPort > 65535 {
+			return nil, fmt.Errorf("config: orchestrators/%s/manifest.yaml: port %q: guest_port must be between 1 and 65535", orch, port.Name)
+		}
+	}
 	for _, agent := range m.Agents {
-		if err := ValidateOrchName(agent); err != nil {
+		if err := ValidateAgentName(agent); err != nil {
 			return nil, fmt.Errorf(
 				"config: orchestrators/%s/manifest.yaml: invalid agent %q: %w",
 				orch, agent, err,
@@ -417,7 +462,7 @@ func LoadAgentManifest(repoDir, agent string) (*AgentManifest, error) {
 		return nil, fmt.Errorf("config: cannot parse %s: %w", path, err)
 	}
 	if m.Name != "" {
-		if err := ValidateOrchName(m.Name); err != nil {
+		if err := ValidateAgentName(m.Name); err != nil {
 			return nil, fmt.Errorf("config: agents/%s/manifest.yaml: invalid name %q: %w", agent, m.Name, err)
 		}
 	}

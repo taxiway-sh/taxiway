@@ -17,7 +17,7 @@ func TestVersion(t *testing.T) {
 	state.Flags.StateDir = ""
 	out, _, err := execRoot(t, root, stdout, stderr, "version")
 	require.NoError(t, err)
-	require.Equal(t, "Taxiway:\n  version: 0.1.0\n  commit: dev\n  build_date: unknown\n", out)
+	require.Equal(t, "Taxiway:\n  version: dev\n  commit: unknown\n  build_date: unknown\n", out)
 	require.Empty(t, stderr.String())
 }
 
@@ -36,7 +36,7 @@ func TestVersionShowsDevObservabilityContext(t *testing.T) {
 	out, _, err := execRoot(t, root, stdout, stderr, "version")
 
 	require.NoError(t, err)
-	require.Equal(t, "Taxiway dev environment (a1b2c3d4):\n  version: 0.1.0\n  commit: dev\n  build_date: unknown\n", out)
+	require.Equal(t, "Taxiway dev environment (a1b2c3d4):\n  version: dev\n  commit: unknown\n  build_date: unknown\n", out)
 	require.NoFileExists(t, filepath.Join(observabilityDir, "runtime.json"))
 	require.Empty(t, stderr.String())
 }

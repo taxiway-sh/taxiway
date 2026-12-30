@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,8 +46,30 @@ func TestCreate_PassesStateMountDirs(t *testing.T) {
 	// Lab should be passed through
 	require.Equal(t, "gastown", mock.LastCreateOptions.Lab)
 
+	require.Equal(t, contextLabels(state.proxyRuntime()), mock.LastCreateOptions.Labels)
+	require.NotEmpty(t, mock.LastCreateOptions.Labels[contextLabel])
+
 	// RepoDir should match state.RepoDir
 	require.Equal(t, state.RepoDir, mock.LastCreateOptions.RepoDir)
+}
+
+func TestCreate_HasNoLabelWhenItsContextIsNotKnown(t *testing.T) {
+	for name, proxy := range map[string]proxyRuntime{
+		"no id":           {Context: "dev"},
+		"another context": {Context: "staging"},
+		"malformed id":    {Context: "e2e", ContextID: "Not/an id"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, state, mock, _, _ := buildUpTestRoot(t)
+			t.Setenv("TAXIWAY_CONTEXT_ID", "")
+			state.Proxy = proxy
+
+			require.NoError(t, labUp(context.Background(), state, config.LabRef{Lab: "gastown", Orch: "gastown"}, io.Discard))
+
+			require.Equal(t, "gastown", mock.LastCreateOptions.Lab)
+			require.Empty(t, mock.LastCreateOptions.Labels)
+		})
+	}
 }
 
 func TestStart_RecreatesMissingStateMountDirs(t *testing.T) {

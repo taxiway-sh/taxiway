@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -37,6 +38,14 @@ func validateRepoURL(url string) error {
 	}
 	return nil
 }
+
+// anotherRepositoryAdvice ends the refusal of another repository; it takes the
+// requested URL and the lab's name.
+const anotherRepositoryAdvice = "  To work on another repository, create another lab: taxiway up <new-lab> --type <type> --repo %s\n" +
+	"  " + labDeletionWarning
+
+// labDeletionWarning takes the lab's name.
+const labDeletionWarning = "`taxiway rm %s` would delete this lab, with its work, pushes, tasks, recordings and traces."
 
 // sanitizeIdentifier replaces every byte outside [A-Za-z0-9_] with '_'.
 // Gas Town forbids hyphens, dots, spaces and path separators in rig/crew names.
@@ -103,12 +112,13 @@ By default, taxiway up runs prepare then run.
 
 ` + labNameHelpText() + `
 
---type <orch>   required when creating a new lab (defaults to claude-code)
-                ignored when resuming — type is read from ref.json instead
+--type <orch>   orchestrator of a new lab (defaults to claude-code)
+                an existing lab keeps its type; another one is refused
 
-auth            checks declared agent authentication during auth and may
-                prompt interactively. Use --skip-auth-check only for tests or
-                intentionally unmanaged labs.
+auth            checks the auth mode and a required host login before
+                creating a lab, then checks declared agent authentication
+                during auth and may prompt interactively. Use --skip-auth-check
+                only for tests or intentionally unmanaged labs.
 
 --profile <name>
                 selects an orchestrator profile from
@@ -131,10 +141,7 @@ Each phase is idempotent and can be run individually:
 Use --from <phase> to resume from a specific phase.`,
 		ValidArgsFunction: completeActiveLabs(state),
 		Args:              cobra.ExactArgs(1),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -170,7 +177,9 @@ Use --from <phase> to resume from a specific phase.`,
 					ref.Orch = existing.Orch
 				} else if existing.Orch != "" && existing.Orch != ref.Orch {
 					fmt.Fprintf(cmd.ErrOrStderr(),
-						"⚠  Lab %q already exists with --type=%s\n   Omit --type to re-use the existing lab, or run: taxiway rm %s first.\n",
+						"⚠  Lab %q already exists with --type=%s\n"+
+							"   Omit --type to re-use the existing lab, or create another lab: taxiway up <new-lab> --type <type>\n"+
+							"   "+labDeletionWarning+"\n",
 						ref.Lab, existing.Orch, ref.Lab,
 					)
 					return fmt.Errorf(
@@ -179,13 +188,8 @@ Use --from <phase> to resume from a specific phase.`,
 					)
 				}
 
-				// Repo-switch guard: refuse if existing sidecar has a different repo URL.
-				if existing.Workspace != nil && repo != "" && existing.Workspace.Repo != repo {
-					return fmt.Errorf(
-						"refusing to switch workspace repo for lab %q: existing=%q requested=%q\n"+
-							"  To change repos, run: taxiway rm %s && taxiway up %s --repo %s",
-						ref.Lab, existing.Workspace.Repo, repo, ref.Lab, ref.Lab, repo,
-					)
+				if err := checkWorkspaceRepo(ref.Lab, existing.Workspace, repo); err != nil {
+					return err
 				}
 
 				// Inherit existing workspace if none requested on this invocation.
@@ -276,6 +280,11 @@ Use --from <phase> to resume from a specific phase.`,
 	addTypeFlag(cmd, state, &orchType)
 	cmd.Flags().BoolVar(&force, "force", false, "re-run all phases even if already done")
 	cmd.Flags().StringVar(&fromPhase, "from", "", "resume from phase: create, bootstrap, install, verify, gateway, workspace, auth, start")
+	names := make([]string, len(phases.Order))
+	for i, phase := range phases.Order {
+		names[i] = string(phase)
+	}
+	completeValues(cmd, "from", names...)
 	cmd.Flags().BoolVar(&prepareOnly, "prepare-only", false, "run only prepare phases: create, bootstrap, install, verify")
 	cmd.Flags().BoolVar(&skipGateway, "skip-gateway", false, "skip the gateway phase")
 	cmd.Flags().BoolVar(&skipWorkspace, "skip-workspace", false, "skip the workspace phase")
@@ -284,7 +293,7 @@ Use --from <phase> to resume from a specific phase.`,
 	cmd.Flags().StringVar(&repo, "repo", "", "git URL of the workspace repository")
 	cmd.Flags().StringVar(&repoRef, "repo-ref", "", "branch, tag, or SHA to check out")
 	cmd.Flags().StringVar(&repoPath, "repo-path", "", "subdirectory inside the workspace repository to use as cwd")
-	addProfileFlags(cmd, &profileName, &noProfile)
+	addProfileFlags(cmd, state, &profileName, &noProfile)
 	addSetFlags(cmd, &setValues, &clearSet)
 
 	return cmd
@@ -306,10 +315,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 		Long:              "Run prepare phases: create -> bootstrap -> install -> verify.\n\n" + labNameHelpText() + "\n\nBecause prepare may create the lab, pass --type <orch>. If omitted, --type defaults to claude-code.\n\nUse --profile <name> to select an orchestrator profile for later runtime phases. Use --no-profile to clear the persisted profile.",
 		ValidArgsFunction: completeActiveLabs(state),
 		Args:              cobra.ExactArgs(1),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -372,7 +378,7 @@ func newPrepareCmd(state *RootState) *cobra.Command {
 	addTypeFlag(cmd, state, &orchType)
 	cmd.Flags().BoolVar(&force, "force", false, "re-run prepare phases even if already done")
 	addDryRunFlag(cmd, state)
-	addProfileFlags(cmd, &profileName, &noProfile)
+	addProfileFlags(cmd, state, &profileName, &noProfile)
 	addSetFlags(cmd, &setValues, &clearSet)
 
 	return cmd
@@ -396,10 +402,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 		Long:              "Run runtime phases: gateway -> workspace -> auth -> start.\n\nUse --profile <name> to update the orchestrator profile before runtime phases. Use --no-profile to clear the persisted profile and return to orchestrator defaults.",
 		ValidArgsFunction: completeActiveLabs(state),
 		Args:              cobra.ExactArgs(1),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -455,7 +458,7 @@ func newRunCmd(state *RootState) *cobra.Command {
 	cmd.Flags().BoolVar(&skipWorkspace, "skip-workspace", false, "skip the workspace phase")
 	cmd.Flags().BoolVar(&skipAuthCheck, "skip-auth-check", false, "skip declared agent authentication checks before start")
 	addDryRunFlag(cmd, state)
-	addProfileFlags(cmd, &profileName, &noProfile)
+	addProfileFlags(cmd, state, &profileName, &noProfile)
 	addSetFlags(cmd, &setValues, &clearSet)
 
 	return cmd
@@ -554,6 +557,12 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 		}
 	}
 
+	if !opts.dryRun && !opts.prepareOnly && !opts.skipAuthCheck {
+		if err := checkLoginsBeforeCreate(ctx, state, ref, id); err != nil {
+			return err
+		}
+	}
+
 	resumedStoppedLab := false
 	if startIdx > 0 && (!opts.dryRun || inspectionAvailable) {
 		var err error
@@ -633,7 +642,7 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 					continue
 				}
 				fmt.Fprintf(opts.out, "  ⏵  %-20s …\n", phase)
-				if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref); err != nil {
+				if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref, false); err != nil {
 					return fmt.Errorf("phase %s failed: %w", phase, err)
 				}
 				fmt.Fprintf(opts.out, "  ✓  %-20s (ready)\n", phase)
@@ -655,6 +664,9 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 
 		fmt.Fprintf(opts.out, "  ⏵  %-20s …\n", phase)
 
+		if phase == phases.PhaseStart && opts.skipGateway {
+			warnLabGatewayOutdatedForStart(ctx, os.Stderr, state, ref)
+		}
 		var err error
 		if phase == phases.PhaseAuth {
 			err = runAuth(ctx, state, ref, false)
@@ -674,6 +686,9 @@ func runUp(ctx context.Context, state *RootState, ref config.LabRef, id, stateDi
 	if plan != nil {
 		plan.Finish()
 	}
+	// With --skip-auth-check, all phases may be cached: no script ran, so nothing else
+	// has compared them.
+	warnLabScriptsOutdated(ctx, state, ref, os.Stderr)
 
 	return nil
 }
@@ -757,7 +772,7 @@ func resumeStoppedLab(ctx context.Context, state *RootState, ref config.LabRef, 
 		}
 	}
 	if reconcileSkippedGateway {
-		if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref); err != nil {
+		if err := ensureLabLiteLLMSidecarForUp(ctx, state, ref, opts.settingsChanged); err != nil {
 			return false, fmt.Errorf("reconcile lab gateway: %w", err)
 		}
 	}
@@ -820,11 +835,7 @@ var userLookup = func() (string, error) {
 // Returns an error if the host username cannot be resolved (gastown only).
 func buildBaseEnv(repoDir string, ref config.LabRef) (map[string]string, error) {
 	orch := ref.Orch
-	env := map[string]string{
-		"TAXIWAY_ORCH": orch,
-		"TAXIWAY_LAB":  ref.Lab,
-		"TAXIWAY_ID":   idName(ref.Lab),
-	}
+	env := map[string]string{"TAXIWAY_LAB": ref.Lab}
 	if hqDir := os.Getenv("TAXIWAY_HQ_DIR"); hqDir != "" {
 		env["TAXIWAY_HQ_DIR"] = hqDir
 	}
@@ -955,15 +966,6 @@ func agentScript(repoDir, agent, script string) (string, error) {
 	return p, nil
 }
 
-func agentEnv(base map[string]string, agent string) map[string]string {
-	env := make(map[string]string, len(base)+1)
-	for k, v := range base {
-		env[k] = v
-	}
-	env["TAXIWAY_AGENT"] = agent
-	return env
-}
-
 func runAgentScripts(ctx context.Context, state *RootState, ref config.LabRef, scriptName string, baseEnv map[string]string) error {
 	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
 	if err != nil {
@@ -977,7 +979,7 @@ func runAgentScripts(ctx context.Context, state *RootState, ref config.LabRef, s
 		if script == "" {
 			return fmt.Errorf("agent %q has no agents/%s/%s", agent, agent, scriptName)
 		}
-		if err := execScriptWithRef(ctx, state, ref, script, agentEnv(baseEnv, agent)); err != nil {
+		if err := execScriptWithRef(ctx, state, ref, script, baseEnv); err != nil {
 			return fmt.Errorf("agent %q %s: %w", agent, scriptName, err)
 		}
 	}
@@ -985,6 +987,7 @@ func runAgentScripts(ctx context.Context, state *RootState, ref config.LabRef, s
 }
 
 func runDoctor(ctx context.Context, state *RootState, ref config.LabRef, fix bool) error {
+	state.checksLab = true
 	baseEnv, err := buildBaseEnv(state.RepoDir, ref)
 	if err != nil {
 		return err
@@ -1109,16 +1112,70 @@ func runPhaseWithProfile(ctx context.Context, state *RootState, ref config.LabRe
 
 // ── taxiway down ─────────────────────────────────────────────────────────────────
 
+// stopBeforeDownTimeout limits the stop of the orchestrator before its lab stops. An
+// idle Gas City city takes 7 to 8 seconds.
+var stopBeforeDownTimeout = 30 * time.Second
+
+// stopScriptBeforeDown returns the stop.sh to run before the lab stops, and whether the
+// adapter asks for it.
+func stopScriptBeforeDown(state *RootState, ref config.LabRef) (string, bool) {
+	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
+	if err != nil || manifest == nil || !manifest.StopBeforeDown {
+		return "", false
+	}
+	return config.StopScript(state.RepoDir, ref.Orch)
+}
+
+// stopOrchestratorBeforeDown gives the orchestrator a limited time to stop its agents.
+// It only warns when that fails: the lab stops anyway. It sends no events, whose reader
+// would wait longer than the limit for a script that keeps its output open, and does
+// not compare the lab's scripts with the installed ones, whose advice is to run down.
+func stopOrchestratorBeforeDown(ctx context.Context, state *RootState, ref config.LabRef, d driver.Driver, w io.Writer) {
+	script, ok := stopScriptBeforeDown(state, ref)
+	if !ok {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, stopBeforeDownTimeout)
+	defer cancel()
+	running, err := d.Running(ctx, idName(ref.Lab))
+	if err == nil && !running {
+		return
+	}
+	var labScript string
+	if err == nil {
+		labScript, err = hostScriptToLab(state.RepoDir, script)
+	}
+	if err == nil {
+		fmt.Fprintf(w, "Stopping its agents first, for up to %s\n", stopBeforeDownTimeout)
+		var res driver.ExecResult
+		res, err = d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{
+			Workdir: LabRepoRoot,
+			Argv:    []string{"env", "TAXIWAY_GUEST_KIND=" + d.GuestKind(), "TAXIWAY_LAB=" + ref.Lab, "bash", labScript},
+		})
+		switch {
+		case err != nil || res.ExitCode == 0:
+		case res.ExitCode == 127: // what bash returns for a script that does not exist
+			err = errors.New("the stop script is missing in the lab, usually because Taxiway was updated while the lab was running")
+		default:
+			err = fmt.Errorf("exit code %d", res.ExitCode)
+		}
+	}
+	switch {
+	case err == nil:
+	case ctx.Err() != nil:
+		fmt.Fprintf(w, "  WARN the agents of lab %q did not stop within %s; stopping the lab anyway\n", ref.Lab, stopBeforeDownTimeout)
+	default:
+		fmt.Fprintf(w, "  WARN the agents of lab %q could not be stopped first (%v); stopping the lab anyway\n", ref.Lab, err)
+	}
+}
+
 func newDownCmd(state *RootState) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:               "down <lab>",
 		Short:             "Stop a lab and its gateway (preserves their state)",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1146,6 +1203,7 @@ func newDownCmd(state *RootState) *cobra.Command {
 			}
 			if exists {
 				fmt.Fprintf(cmd.ErrOrStderr(), "Stopping lab %q\n", args[0])
+				stopOrchestratorBeforeDown(ctx, state, ref, d, cmd.ErrOrStderr())
 				if err := d.Stop(ctx, id); err != nil {
 					return err
 				}
@@ -1172,10 +1230,7 @@ func newShellCmd(state *RootState) *cobra.Command {
 		Short:             "Open a shell in the lab",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return validateLabArg(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {

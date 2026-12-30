@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,7 +12,6 @@ import (
 	"time"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
-	"github.com/taxiway-sh/taxiway/internal/event"
 )
 
 // MockCopyCall records a Copy invocation.
@@ -54,11 +54,14 @@ type MockDriver struct {
 	// RepoDir is set by tests so Exec can translate /lab/ lab paths back to
 	// real host paths for local script execution.
 	RepoDir string
-	// FailExec maps basename(script) → error to inject for that script execution.
+	// FailExec maps basename(script) → error to inject for that script execution,
+	// by Exec or InteractiveExec.
 	// Example: FailExec["install.sh"] = errors.New("injected failure")
 	FailExec map[string]error
 	// ExecLog records the basename of each script passed to Exec (in order).
 	ExecLog []string
+	// ExecPathLog records the whole path of each script (in order, parallel to ExecLog).
+	ExecPathLog []string
 	// ExecEnvLog records the env map passed to each Exec call (in order, parallel to ExecLog).
 	ExecEnvLog []map[string]string
 	// CopyLog records all Copy calls (in order).
@@ -124,15 +127,10 @@ func (m *MockDriver) Running(ctx context.Context, id string) (bool, error) {
 
 func (m *MockDriver) Create(_ context.Context, id string, opts CreateOptions) error {
 	m.LastCreateOptions = opts
-	dir := m.idDir(id)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
+	if err := config.EnsureCreatedAt(m.stateDir, id); err != nil {
+		return fmt.Errorf("mock: write created_at: %w", err)
 	}
-	if err := os.WriteFile(m.stateFile(id), []byte("running"), 0644); err != nil {
-		return err
-	}
-	_ = config.EnsureCreatedAt(m.stateDir, id)
-	return nil
+	return os.WriteFile(m.stateFile(id), []byte("running"), 0644)
 }
 
 func (m *MockDriver) Start(ctx context.Context, id string) error {
@@ -182,7 +180,7 @@ func (m *MockDriver) Status(ctx context.Context, id string) (Status, error) {
 	}
 	st := Status{Name: id, State: string(data), Driver: "mock"}
 	if raw, err := os.ReadFile(filepath.Join(m.idDir(id), "created_at")); err == nil {
-		st.Created, _ = time.Parse(time.RFC3339, string(raw))
+		st.Created, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(raw)))
 	}
 	return st, nil
 }
@@ -209,7 +207,7 @@ func (m *MockDriver) List(_ context.Context) ([]Status, error) {
 		}
 		st := Status{Name: config.RuntimeIDOf(lab), State: state, Driver: "mock"}
 		if raw, err := os.ReadFile(filepath.Join(idsDir, lab, "created_at")); err == nil {
-			st.Created, _ = time.Parse(time.RFC3339, string(raw))
+			st.Created, _ = time.Parse(time.RFC3339, strings.TrimSpace(string(raw)))
 		}
 		out = append(out, st)
 	}
@@ -217,12 +215,8 @@ func (m *MockDriver) List(_ context.Context) ([]Status, error) {
 }
 
 func (m *MockDriver) Shell(ctx context.Context, id, workdir string) error {
-	exists, err := m.Exists(ctx, id)
-	if err != nil {
+	if err := m.reach(ctx, id); err != nil {
 		return err
-	}
-	if !exists {
-		return fmt.Errorf("lab %q does not exist — run: taxiway up", id)
 	}
 	cmd := exec.Command("bash", "-l")
 	cmd.Dir = workdir
@@ -233,17 +227,23 @@ func (m *MockDriver) Shell(ctx context.Context, id, workdir string) error {
 	return cmd.Run()
 }
 
-// ShellExec records the call and is a no-op in tests (no real TTY to attach).
-func (m *MockDriver) ShellExec(_ context.Context, id, workdir, shellCmd string) error {
+// ShellExec records the call and opens nothing in tests (no real TTY to attach). It
+// fails when the lab is missing or stopped.
+func (m *MockDriver) ShellExec(ctx context.Context, id, workdir, shellCmd string) error {
 	m.ShellExecLog = append(m.ShellExecLog, ShellExecCall{
 		ID:      id,
 		Workdir: workdir,
 		Cmd:     shellCmd,
 	})
-	return nil
+	return m.reach(ctx, id)
 }
 
-func (m *MockDriver) InteractiveExec(_ context.Context, id string, req InteractiveExecRequest) error {
+// InteractiveExec records the call and runs nothing. It fails when the lab is missing
+// or stopped.
+func (m *MockDriver) InteractiveExec(ctx context.Context, id string, req InteractiveExecRequest) error {
+	if len(req.Argv) == 0 {
+		return fmt.Errorf("mock: InteractiveExec called with empty argv")
+	}
 	env := make(map[string]string, len(req.Env))
 	for k, v := range req.Env {
 		env[k] = v
@@ -254,17 +254,21 @@ func (m *MockDriver) InteractiveExec(_ context.Context, id string, req Interacti
 		Argv:    append([]string(nil), req.Argv...),
 		Env:     env,
 	})
-	name := "interactive"
-	if len(req.Argv) > 0 {
-		name = "interactive:" + filepath.Base(req.Argv[len(req.Argv)-1])
+	base := filepath.Base(req.Argv[len(req.Argv)-1])
+	m.CallLog = append(m.CallLog, "interactive:"+base)
+	if err := m.reach(ctx, id); err != nil {
+		return err
 	}
-	m.CallLog = append(m.CallLog, name)
-	return nil
+	return m.FailExec[base]
 }
 
-// Copy records the copy operation in the CopyLog.
-func (m *MockDriver) Copy(_ context.Context, id, srcHost, dstlab string) error {
+// Copy records the copy operation in the CopyLog. As with the Docker driver, it
+// fails when the lab is missing or stopped.
+func (m *MockDriver) Copy(ctx context.Context, id, srcHost, dstlab string) error {
 	m.CopyLog = append(m.CopyLog, MockCopyCall{ID: id, Src: srcHost, Dst: dstlab})
+	if err := m.reach(ctx, id); err != nil {
+		return err
+	}
 	if m.CopyResponder != nil {
 		return m.CopyResponder(id, srcHost, dstlab)
 	}
@@ -285,31 +289,62 @@ func (m *MockDriver) ReadLabRef(_ context.Context, id string) (config.LabRef, bo
 	return config.ReadLabRef(m.stateDir, id)
 }
 
-func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
+// unreachable returns Docker's message for a lab that is missing or stopped, or
+// an empty string when a command can run in it.
+func (m *MockDriver) unreachable(ctx context.Context, id string) (string, error) {
 	exists, err := m.Exists(ctx, id)
 	if err != nil {
-		return ExecResult{}, err
+		return "", err
 	}
 	if !exists {
-		return ExecResult{}, fmt.Errorf("lab %q does not exist — run: taxiway up", id)
+		return "Error response from daemon: No such container: " + id, nil
+	}
+	running, err := m.Running(ctx, id)
+	if err != nil || running {
+		return "", err
+	}
+	return "Error response from daemon: container " + id + " is not running", nil
+}
+
+// reach returns an error for a lab that is missing or stopped.
+func (m *MockDriver) reach(ctx context.Context, id string) error {
+	reason, err := m.unreachable(ctx, id)
+	if err == nil && reason != "" {
+		err = errors.New(reason)
+	}
+	return err
+}
+
+func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (ExecResult, error) {
+	if len(req.Argv) == 0 {
+		return ExecResult{}, fmt.Errorf("mock: Exec called with empty argv")
 	}
 
-	running, err := m.Running(ctx, id)
+	reason, err := m.unreachable(ctx, id)
 	if err != nil {
 		return ExecResult{}, err
 	}
-	if !running {
-		return ExecResult{}, fmt.Errorf("lab %q is not running — run: taxiway up", id)
+	if reason != "" { // as "docker exec": a message on stderr and exit code 1
+		if req.Stderr != nil {
+			if _, err := io.WriteString(req.Stderr, reason+"\n"); err != nil {
+				return ExecResult{}, err
+			}
+		}
+		return ExecResult{ExitCode: 1}, nil
 	}
 
 	// If a responder is registered, delegate entirely to it.
 	if m.ExecResponder != nil {
 		resp := m.ExecResponder(id, req)
 		if resp.Stdout != "" && req.Stdout != nil {
-			_, _ = io.WriteString(req.Stdout, resp.Stdout)
+			if _, err := io.WriteString(req.Stdout, resp.Stdout); err != nil {
+				return ExecResult{}, err
+			}
 		}
 		if resp.Stderr != "" && req.Stderr != nil {
-			_, _ = io.WriteString(req.Stderr, resp.Stderr)
+			if _, err := io.WriteString(req.Stderr, resp.Stderr); err != nil {
+				return ExecResult{}, err
+			}
 		}
 		return ExecResult{ExitCode: resp.ExitCode}, resp.Err
 	}
@@ -319,6 +354,7 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 		base := filepath.Base(req.Argv[len(req.Argv)-1])
 		m.CallLog = append(m.CallLog, "exec:"+base)
 		m.ExecLog = append(m.ExecLog, base)
+		m.ExecPathLog = append(m.ExecPathLog, req.Argv[len(req.Argv)-1])
 		m.ExecEnvLog = append(m.ExecEnvLog, req.Env)
 		if injErr, ok := m.FailExec[base]; ok && injErr != nil {
 			return ExecResult{ExitCode: 1}, injErr
@@ -340,7 +376,6 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 	argv := make([]string, len(req.Argv))
 	copy(argv, req.Argv)
 	if m.RepoDir != "" {
-		const labRoot = "/lab"
 		for i, arg := range argv {
 			if strings.HasPrefix(arg, labRoot+"/") || arg == labRoot {
 				rel := strings.TrimPrefix(arg, labRoot)
@@ -353,66 +388,32 @@ func (m *MockDriver) Exec(ctx context.Context, id string, req ExecRequest) (Exec
 	}
 
 	// Use real workdir for execution (not /lab which doesn't exist locally).
-	workdir := req.Workdir
-	if workdir == "/lab" && m.RepoDir != "" {
+	// Without a RepoDir, the current directory stands for it.
+	workdir := guestWorkdir(req.Workdir)
+	if workdir == labRoot {
 		workdir = m.RepoDir
 	}
 
 	// Build command with translated argv.
 	//nolint:gosec
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	if workdir != "" {
-		cmd.Dir = workdir
-	}
+	limitOutputWait(ctx, cmd)
+	cmd.Dir = workdir
+	cmd.Stdin = req.Stdin
 	cmd.Env = append(os.Environ(), "LAB_MOCK=1")
 	for k, v := range req.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 
 	if req.Events != nil {
-		// Pipe stdout through event splitter
-		pr, pw, err := os.Pipe()
-		if err != nil {
-			return ExecResult{}, err
-		}
-		cmd.Stdout = pw
 		cmd.Stderr = stderr
-
-		errCh := make(chan error, 1)
-		go func() {
-			event.SplitOutput(ctx, pr, stdout, req.Events, "stdout")
-			errCh <- pr.Close()
-		}()
-
-		runErr := cmd.Run()
-		pw.Close()
-		<-errCh
-
-		dur := time.Since(start)
-		code := 0
-		if runErr != nil {
-			if exitErr, ok := runErr.(*exec.ExitError); ok {
-				code = exitErr.ExitCode()
-			} else {
-				return ExecResult{}, runErr
-			}
-		}
-		return ExecResult{ExitCode: code, Duration: dur}, nil
+		runErr := runWithEvents(ctx, cmd, stdout, req.Events)
+		return execResult(ctx, "mock exec", runErr, time.Since(start))
 	}
 
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 
 	runErr := cmd.Run()
-	dur := time.Since(start)
-
-	code := 0
-	if runErr != nil {
-		if exitErr, ok := runErr.(*exec.ExitError); ok {
-			code = exitErr.ExitCode()
-		} else {
-			return ExecResult{}, runErr
-		}
-	}
-	return ExecResult{ExitCode: code, Duration: dur}, nil
+	return execResult(ctx, "mock exec", runErr, time.Since(start))
 }

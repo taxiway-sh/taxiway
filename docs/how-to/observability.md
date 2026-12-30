@@ -153,8 +153,10 @@ earlier calls cannot be recovered as traces. Starting observability leaves
 existing gateways running rather than restarting them automatically.
 
 Taxiway writes its own lab lifecycle events (`LAB_AGENT_EVENT` records) to the
-lab's local `events.jsonl` file. They are not sent to Langfuse. Langfuse is
-reserved for agent/model traffic collected through LiteLLM.
+lab's local `events.jsonl` file, described in
+[Events and Observability](../reference/architecture.md#events-and-observability).
+They are not sent to Langfuse. Langfuse is reserved for agent/model traffic
+collected through LiteLLM.
 
 ## Reset
 

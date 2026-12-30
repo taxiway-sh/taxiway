@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"strings"
@@ -17,10 +18,8 @@ func newDescribeCmd(state *RootState) *cobra.Command {
 		Short:             "Describe an orchestrator",
 		Args:              cobra.ExactArgs(1),
 		ValidArgsFunction: completeOrchestrators(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		Annotations:       map[string]string{"skipDriver": "true"},
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			return config.ValidateOrchName(args[0])
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -55,9 +54,7 @@ func newDescribeCmd(state *RootState) *cobra.Command {
 					if setting.Description != "" {
 						fmt.Fprintf(out, "    %s\n", setting.Description)
 					}
-					if setting.Default != "" {
-						fmt.Fprintf(out, "    Default: %s\n", setting.Default)
-					}
+					fmt.Fprintf(out, "    Default: %s\n", cmp.Or(setting.Default, setting.DefaultNote, "not documented"))
 					if len(setting.Phases) > 0 {
 						fmt.Fprintf(out, "    Phases: %s\n", strings.Join(setting.Phases, ", "))
 					}

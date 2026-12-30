@@ -124,6 +124,21 @@ func TestBuildBaseEnv_HQDirOverride(t *testing.T) {
 	require.Equal(t, "/custom/hq", env["TAXIWAY_HQ_DIR"])
 }
 
+func TestBuildBaseEnv_PassesDefaultsButNoNote(t *testing.T) {
+	_, state, _, _, _ := buildUpTestRoot(t)
+	setManifest(t, state, "gastown", `name: gastown
+settings:
+  - name: fixed
+    default: "false"
+  - name: selected
+    default_note: selected from the compatibility matrix
+`)
+	env, err := buildBaseEnv(state.RepoDir, config.LabRef{Lab: "mylab", Orch: "gastown"})
+	require.NoError(t, err)
+	require.Equal(t, "false", env["TAXIWAY_SET_FIXED"])
+	require.NotContains(t, env, "TAXIWAY_SET_SELECTED")
+}
+
 func TestGastownRuntimeScriptsIncludeLocalBinOnPATH(t *testing.T) {
 	for _, script := range []string{"workspace.sh", "start.sh", "doctor.sh", "verify.sh"} {
 		content, err := os.ReadFile(filepath.Join("..", "..", "orchestrators", "gastown", script))
@@ -386,10 +401,7 @@ func TestGastownStartRunsTownLifecycleCommands(t *testing.T) {
 	require.Contains(t, script, `gt feed`)
 	require.Contains(t, script, `DASHBOARD_SESSION="dashboard"`)
 	require.Contains(t, script, `dashboard_host_port="${TAXIWAY_DASHBOARD_HOST_PORT:-}"`)
-	require.Contains(t, script, `dashboard_port_file="$HQ_DIR/.runtime/dashboard.port"`)
-	require.Contains(t, script, `dashboard_host_port="$(<"$dashboard_port_file")"`)
 	require.NotContains(t, script, `port_in_use`)
-	require.Contains(t, script, `printf '%s\n' "$dashboard_host_port" > "$dashboard_port_file"`)
 	require.Contains(t, script, `gt dashboard --bind 127.0.0.1`)
 	require.NotContains(t, script, `gt dashboard --bind 127.0.0.1 --port`)
 	require.Contains(t, script, `dashboard_url="http://127.0.0.1:$dashboard_host_port"`)
@@ -476,7 +488,7 @@ func TestCodexStartConfiguresLiteLLMSubscriptionProvider(t *testing.T) {
 	require.NotContains(t, script, `"x-litellm-session-id"`)
 	require.NotContains(t, script, "langfuse_session_id")
 	require.NotContains(t, script, `TAXIWAY_LITELLM_SESSION_ID`)
-	require.Contains(t, script, `TAXIWAY_LITELLM_AGENT_ID`)
+	require.Contains(t, script, "\nTAXIWAY_LITELLM_AGENT_ID=codex\n")
 	require.Contains(t, script, `printf -v agent_cmd 'codex resume --last %q || codex %q'`)
 	require.Contains(t, script, `"$agent_cmd"`)
 	require.Contains(t, script, `TAXIWAY_SET_MODEL`)

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,14 @@ import (
 
 const statusHeader = "%-20s  %-14s  %-10s  %-18s  %-6s  %s\n"
 
+// Docker labels of the resources that Taxiway creates itself. Compose resources carry
+// the project label of Compose instead: once a volume exists, a label added to it in the
+// Compose file makes Compose offer to recreate it, which loses its data.
+const (
+	contextLabel   = "sh.taxiway.context"
+	contextIDLabel = "sh.taxiway.context-id"
+)
+
 type statusRow struct {
 	lab     string
 	orch    string
@@ -23,11 +32,14 @@ type statusRow struct {
 	phase   string
 	driver  string
 	created string
+	err     error // why the lab could not be inspected; its state is then unknown
 }
 
 // printList lists all labs from the state dir, regardless of which driver
-// is active for the session. Discovery uses created_at and the required
-// ref.json sidecar. Runtime state is queried via the driver recorded in ref.json.
+// is active for the session. Discovery uses created_at; a lab whose ref.json is
+// missing or unreadable is listed as unknown. Runtime state is queried via the
+// driver recorded in ref.json. A lab that cannot be inspected is also listed as
+// unknown, and its error is returned once every lab is printed.
 func printList(ctx context.Context, state *RootState, w io.Writer, onlyLabs ...string) error {
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
 	routes, err := collectLabProxyRoutes(stateDir)
@@ -58,16 +70,30 @@ func printList(ctx context.Context, state *RootState, w io.Writer, onlyLabs ...s
 		return nil
 	}
 	printLabListTable(w, rows)
+	if err := labInspectionErrors(rows); err != nil {
+		return err
+	}
 	if len(onlyLabs) > 0 {
 		return printAgentVersions(w, stateDir, onlyLabs[0])
 	}
 	return nil
 }
 
+func labInspectionErrors(rows []labRuntimeRow) error {
+	var errs []error
+	for _, row := range rows {
+		if row.err != nil {
+			errs = append(errs, fmt.Errorf("inspect lab %s: %w", row.lab, row.err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 type labRuntimeRow struct {
 	lab         string
 	orch        string
 	status      string
+	runtime     string // state of the container or VM
 	phase       string
 	driver      string
 	created     string
@@ -81,6 +107,7 @@ type labRuntimeRow struct {
 	openEnabled bool
 	uiURL       string
 	services    []proxyStatusService
+	err         error
 }
 
 func collectLabRuntimeRows(ctx context.Context, state *RootState, stateDir string, routes []proxyRoute, proxy proxyRuntime, docker dockerRuntimeStatus) ([]labRuntimeRow, error) {
@@ -121,6 +148,7 @@ func collectLabRuntimeRows(ctx context.Context, state *RootState, stateDir strin
 			lab:         lab.lab,
 			orch:        lab.orch,
 			status:      labRuntimeStatus(lab.state, lab.phase, gatewayState, ok, proxy, docker),
+			runtime:     lab.state,
 			phase:       lab.phase,
 			driver:      lab.driver,
 			created:     lab.created,
@@ -134,6 +162,7 @@ func collectLabRuntimeRows(ctx context.Context, state *RootState, stateDir strin
 			openEnabled: openEnabled,
 			uiURL:       uiURL,
 			services:    services,
+			err:         lab.err,
 		})
 	}
 	return rows, nil
@@ -163,6 +192,7 @@ func collectLabStatusRows(ctx context.Context, state *RootState, stateDir string
 	type labEntry struct {
 		id  string
 		ref config.LabRef
+		err error
 	}
 	var labs []labEntry
 	for _, e := range entries {
@@ -178,13 +208,13 @@ func collectLabStatusRows(ctx context.Context, state *RootState, stateDir string
 		}
 		id := idName(lab)
 		ref, ok, err := config.ReadLabRef(stateDir, lab)
+		if err == nil && !ok {
+			err = errors.New("missing ref.json")
+		}
 		if err != nil {
-			return nil, err
+			ref = config.LabRef{Lab: lab}
 		}
-		if !ok {
-			return nil, fmt.Errorf("lab %q is missing ref.json", lab)
-		}
-		labs = append(labs, labEntry{id: id, ref: ref})
+		labs = append(labs, labEntry{id: id, ref: ref, err: err})
 	}
 	if len(labs) == 0 {
 		return nil, nil
@@ -213,15 +243,20 @@ func collectLabStatusRows(ctx context.Context, state *RootState, stateDir string
 
 	rows := make([]statusRow, 0, len(labs))
 	for _, l := range labs {
-		d, err := getDriver(l.ref.Driver)
-		if err != nil {
-			return nil, err
+		var st driver.Status
+		err := l.err
+		if err == nil {
+			var d driver.Driver
+			if d, err = getDriver(l.ref.Driver); err == nil {
+				st, err = labStatus(ctx, stateDir, d, l.id)
+			}
 		}
-		st, err := labStatus(ctx, stateDir, d, l.id, l.ref)
 		if err != nil {
-			return nil, fmt.Errorf("inspect lab %s: %w", l.ref.Lab, err)
+			st = unknownLabStatus(stateDir, l.id, l.ref)
 		}
-		rows = append(rows, statusRowFromStatus(st, l.ref, phaseLabel(stateDir, l.id)))
+		row := statusRowFromStatus(st, l.ref, phaseLabel(stateDir, l.id))
+		row.err = err
+		rows = append(rows, row)
 	}
 	return rows, nil
 }
@@ -242,7 +277,18 @@ func labRuntimeStatus(labState, labPhase, gatewayState string, gatewayConfigured
 	return "running"
 }
 
-func labStatus(ctx context.Context, stateDir string, d driver.Driver, id string, ref config.LabRef) (driver.Status, error) {
+// unknownLabStatus describes a lab that could not be inspected from what the
+// state dir records about it.
+func unknownLabStatus(stateDir, id string, ref config.LabRef) driver.Status {
+	st := driver.Status{Name: id, State: "unknown", Driver: ref.Driver}
+	if st.Driver == "" {
+		st.Driver = "-"
+	}
+	st.Created, _ = config.ReadCreatedAt(stateDir, id)
+	return st
+}
+
+func labStatus(ctx context.Context, stateDir string, d driver.Driver, id string) (driver.Status, error) {
 	createdAt, hasCreatedAt := config.ReadCreatedAt(stateDir, id)
 	st, err := d.Status(ctx, id)
 	if err != nil {
@@ -403,7 +449,8 @@ func driverForRef(state *RootState, ref config.LabRef) (driver.Driver, error) {
 	if ref.Driver == "" {
 		return nil, fmt.Errorf("lab %q is missing driver in ref.json", ref.Lab)
 	}
-	if ref.Driver == state.Driver.Name() {
+	// A command that selects no driver still reaches a lab through its own.
+	if state.Driver != nil && ref.Driver == state.Driver.Name() {
 		return state.Driver, nil
 	}
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
@@ -485,6 +532,9 @@ func execScriptToWithRefMode(ctx context.Context, state *RootState, ref config.L
 	labScript, err := hostScriptToLab(state.RepoDir, scriptPath)
 	if err != nil {
 		return fmt.Errorf("execScript: %w", err)
+	}
+	if err := checkLabScript(ctx, state, ref, labScript, stderr); err != nil {
+		return err
 	}
 
 	// Build argv: prepend env vars as explicit `env KEY=VAL ...` arguments so
@@ -613,7 +663,9 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		}
 		if existing.Orch != "" && ref.Orch != "" && existing.Orch != ref.Orch {
 			fmt.Fprintf(logW,
-				"⚠  Lab %q already exists with --type=%s\n   Use: taxiway up %s --type=%s to re-use it, or taxiway rm %s first.\n",
+				"⚠  Lab %q already exists with --type=%s\n"+
+					"   Use: taxiway up %s --type=%s to re-use it, or create another lab: taxiway up <new-lab> --type <type>\n"+
+					"   "+labDeletionWarning+"\n",
 				ref.Lab, existing.Orch, ref.Lab, existing.Orch, ref.Lab,
 			)
 			return fmt.Errorf(
@@ -638,6 +690,12 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 			}
 		}
 		return d.Start(ctx, id)
+	}
+
+	// A lab whose context is not known has no label, rather than a wrong one.
+	var labels map[string]string
+	if owner, err := state.resolveProxyRuntime(); err == nil {
+		labels = contextLabels(owner)
 	}
 
 	fmt.Fprintf(logW, "Creating lab %q\n", ref.Lab)
@@ -665,9 +723,19 @@ func labUp(ctx context.Context, state *RootState, ref config.LabRef, logW io.Wri
 		Lab:           ref.Lab,
 		GitDir:        gitDir,
 		RecordingsDir: recordingsDir,
+		Labels:        labels,
 	}); err != nil {
 		return err
 	}
 
 	return nil
+}
+
+// contextLabels tell which Taxiway context owns a Docker resource.
+func contextLabels(runtime proxyRuntime) map[string]string {
+	labels := map[string]string{contextLabel: runtime.Context}
+	if runtime.ContextID != "" {
+		labels[contextIDLabel] = runtime.ContextID
+	}
+	return labels
 }

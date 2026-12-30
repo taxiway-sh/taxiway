@@ -1,7 +1,9 @@
 package cli
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,9 +55,8 @@ func TestFlatVerbs_AuthRunsInteractiveScript(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, mock.InteractiveExecLog, 1)
 	authArgv := strings.Join(mock.InteractiveExecLog[0].Argv, " ")
-	require.Contains(t, authArgv, "auth.sh")
-	require.Contains(t, authArgv, "TAXIWAY_ORCH=gastown")
-	require.Contains(t, authArgv, "TAXIWAY_AGENT=claude-code")
+	require.Contains(t, authArgv, "/agents/claude-code/auth.sh")
+	require.Contains(t, authArgv, "TAXIWAY_LAB=gastown")
 	require.Equal(t, LabWorkRoot, mock.InteractiveExecLog[0].Workdir)
 }
 
@@ -84,7 +85,21 @@ func TestFlatVerbs_AuthCanRunExplicitAgent(t *testing.T) {
 	_, _, err := execAlias(t, root, stdout, stderr, "auth", "gastown", "codex")
 	require.NoError(t, err)
 	require.Len(t, mock.InteractiveExecLog, 1)
-	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "TAXIWAY_AGENT=codex")
+	require.Contains(t, strings.Join(mock.InteractiveExecLog[0].Argv, " "), "/agents/codex/auth.sh")
+}
+
+func TestFlatVerbs_FailedAuthIsNotRecordedAsDone(t *testing.T) {
+	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
+	id := createAliasLab(t, state, "gastown")
+	addAuthScript(t, state, "codex")
+	mock.FailExec["auth.sh"] = errors.New("login failed")
+
+	_, _, err := execAlias(t, root, stdout, stderr, "auth", "gastown", "codex")
+	require.ErrorContains(t, err, "login failed")
+	data, err := os.ReadFile(driver.EventsJSONLPath(config.StateDir(state.Flags.StateDir, state.RepoDir), id))
+	require.NoError(t, err)
+	require.Contains(t, string(data), `"phase":"start"`)
+	require.NotContains(t, string(data), `"phase":"done"`)
 }
 
 func TestFlatVerbs_AuthInjectsAgentManifestAuthMode(t *testing.T) {
@@ -108,7 +123,6 @@ auth:
 	require.Len(t, mock.InteractiveExecLog, 1)
 	authArgv := strings.Join(mock.InteractiveExecLog[0].Argv, " ")
 	require.Contains(t, authArgv, "TAXIWAY_AUTH_MODE=subscription")
-	require.Contains(t, authArgv, "TAXIWAY_AUTH_SCOPE=litellm")
 }
 
 func TestFlatVerbs_AuthFailsWhenCodexSubscriptionAuthMissing(t *testing.T) {
@@ -139,6 +153,105 @@ auth:
 	require.Empty(t, mock.InteractiveExecLog)
 }
 
+// unavailableTestDriver is a driver whose daemon does not answer.
+type unavailableTestDriver struct{ *namedTestDriver }
+
+func (unavailableTestDriver) Exists(context.Context, string) (bool, error) {
+	return false, errors.New("daemon unavailable")
+}
+
+func TestUpChecksHostLoginBeforeCreatingLab(t *testing.T) {
+	const missingLogin = "Codex credentials are not configured"
+	for _, tc := range []struct {
+		name     string
+		orch     string // codex when empty
+		args     []string
+		existing bool
+		savedRef bool // the lab was removed outside Taxiway
+		noDriver bool // the driver cannot say whether the lab exists
+		login    bool
+		created  bool
+		wantErrs []string
+	}{
+		{name: "missing login", args: []string{"up", "codex-lab", "--type", "codex"}, wantErrs: []string{missingLogin, "taxiway credentials codex"}},
+		{name: "undeclared auth mode", orch: "claude-code", args: []string{"up", "claude-lab", "--type", "claude-code", "--set", "auth_mode=typo"}, wantErrs: []string{`auth mode "typo" is not declared`}},
+		{name: "login present", args: []string{"up", "codex-lab", "--type", "codex"}, login: true, created: true},
+		{name: "api-key mode", args: []string{"up", "codex-lab", "--type", "codex", "--set", "auth_mode=api-key"}, created: true},
+		{name: "auth check skipped", args: []string{"up", "codex-lab", "--type", "codex", "--skip-auth-check"}, created: true},
+		{name: "prepare", args: []string{"prepare", "codex-lab", "--type", "codex"}, created: true},
+		{name: "prepare only", args: []string{"up", "codex-lab", "--type", "codex", "--prepare-only"}, created: true},
+		{name: "missing login, saved lab without a runtime", args: []string{"up", "codex-lab", "--type", "codex"}, savedRef: true, wantErrs: []string{missingLogin}},
+		{name: "missing login, driver not available", args: []string{"up", "codex-lab", "--type", "codex"}, noDriver: true, wantErrs: []string{"daemon unavailable"}},
+		{name: "existing lab", args: []string{"up", "codex-lab", "--type", "codex"}, existing: true, created: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, state, mock, stdout, stderr := buildUpTestRoot(t)
+			orch := cmp.Or(tc.orch, "codex")
+			setAgents(t, state, orch, orch)
+			for _, script := range []string{"install.sh", "verify.sh", "auth.sh"} {
+				path := filepath.Join(state.RepoDir, "agents", orch, script)
+				require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+				require.NoError(t, os.WriteFile(path, []byte("#!/bin/bash\necho ok\n"), 0o755))
+			}
+			writeAgentManifest(t, state, orch, `name: `+orch+`
+command: `+orch+`
+litellm:
+  providers: [chatgpt]
+auth:
+  default_mode: subscription
+  modes:
+    subscription:
+      scope: litellm
+    api-key:
+      scope: litellm
+`)
+			require.NoError(t, os.WriteFile(liteLLMModelsAssetPath(state), []byte("models: [{name: codex, provider: chatgpt, upstream: codex}]\n"), 0o644))
+			t.Setenv("TAXIWAY_AUTH_DIR", filepath.Join(t.TempDir(), ".auth"))
+			if tc.login {
+				writeCodexGlobalAuth(t)
+			}
+			id := idName(tc.args[1])
+			if tc.existing {
+				require.NoError(t, mock.Create(testCtx(t), id, driver.CreateOptions{}))
+			}
+			// The mock takes a saved ref for a lab, so its answer is replaced.
+			named := &namedTestDriver{MockDriver: mock, name: "mock"}
+			state.Driver = named
+			if tc.savedRef {
+				named.exists = new(bool)
+			}
+			if tc.noDriver {
+				state.Driver = &unavailableTestDriver{named}
+			}
+			if tc.existing || tc.savedRef {
+				require.NoError(t, mock.WriteLabRef(testCtx(t), id, config.LabRef{Lab: "codex-lab", Orch: "codex", Driver: "mock"}))
+			}
+
+			_, _, err := execUpRoot(t, root, stdout, stderr, tc.args...)
+
+			if tc.created {
+				// An existing lab goes through its phases. The gateway is a stub here;
+				// a real one stops first, without a usable model.
+				if tc.existing {
+					require.ErrorContains(t, err, "phase auth failed: "+missingLogin)
+				} else {
+					require.NoError(t, err)
+				}
+				require.Contains(t, mock.ExecLog, "bootstrap.sh")
+				return
+			}
+			for _, want := range tc.wantErrs {
+				require.ErrorContains(t, err, want)
+			}
+			require.Empty(t, mock.ExecLog)
+			require.Empty(t, named.createCalls)
+			_, saved, readErr := mock.ReadLabRef(testCtx(t), id)
+			require.NoError(t, readErr)
+			require.Equal(t, tc.savedRef, saved, "a refusal neither adds nor removes a saved lab")
+		})
+	}
+}
+
 func TestFlatVerbs_AuthInjectsConfiguredAuthMode(t *testing.T) {
 	root, state, mock, stdout, stderr := buildAliasTestRoot(t)
 	createAliasLab(t, state, "codex-lab")
@@ -161,7 +274,6 @@ auth:
 	require.Len(t, mock.InteractiveExecLog, 1)
 	authArgv := strings.Join(mock.InteractiveExecLog[0].Argv, " ")
 	require.Contains(t, authArgv, "TAXIWAY_AUTH_MODE=api-key")
-	require.Contains(t, authArgv, "TAXIWAY_AUTH_SCOPE=litellm")
 }
 
 func TestFlatVerbs_AuthCopiesLabScopedCredentialFromHost(t *testing.T) {
@@ -269,4 +381,13 @@ auth:
 	require.NoError(t, err)
 	require.Empty(t, mock.CopyLog)
 	require.Len(t, mock.InteractiveExecLog, 1)
+}
+
+func TestAuthNamesTheInvalidAgent(t *testing.T) {
+	root, state, _, stdout, stderr := buildAliasTestRoot(t)
+	createAliasLab(t, state, "gastown")
+
+	_, _, err := execAlias(t, root, stdout, stderr, "auth", "gastown", "bad!")
+
+	require.ErrorContains(t, err, `invalid agent name "bad!"`)
 }

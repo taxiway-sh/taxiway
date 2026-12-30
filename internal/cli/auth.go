@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"sort"
@@ -39,15 +40,12 @@ func newLabAuthCmd(state *RootState) *cobra.Command {
 		Short:             "Run agent authentication interactively",
 		Args:              cobra.MinimumNArgs(1),
 		ValidArgsFunction: completeActiveLabs(state),
-		PreRunE: func(cmd *cobra.Command, args []string) error {
-			if args[0] == "help" {
-				return cmd.Help()
-			}
+		PreRunE: func(_ *cobra.Command, args []string) error {
 			if err := validateLabArg(args[0]); err != nil {
 				return err
 			}
 			for _, agent := range args[1:] {
-				if err := config.ValidateOrchName(agent); err != nil {
+				if err := config.ValidateAgentName(agent); err != nil {
 					return err
 				}
 			}
@@ -145,11 +143,7 @@ func runAuth(ctx context.Context, state *RootState, ref config.LabRef, requireAu
 			return fmt.Errorf("auth agent %q has no agents/%s/auth.sh", agent, agent)
 		}
 
-		agentEnv := make(map[string]string, len(env)+1)
-		for k, v := range env {
-			agentEnv[k] = v
-		}
-		agentEnv["TAXIWAY_AGENT"] = agent
+		agentEnv := maps.Clone(env)
 		authMode, err := injectAgentAuthEnv(state.RepoDir, agent, agentEnv)
 		if err != nil {
 			return err
@@ -163,6 +157,10 @@ func runAuth(ctx context.Context, state *RootState, ref config.LabRef, requireAu
 			return fmt.Errorf("auth agent %q: %w", agent, err)
 		}
 
+		if err := checkLabScript(ctx, state, ref, labScript, os.Stderr); err != nil {
+			return fmt.Errorf("auth agent %q: %w", agent, err)
+		}
+
 		argv := buildEnvScriptArgv(agentEnv, labScript)
 
 		var sink event.Sink = event.DiscardSink{}
@@ -173,9 +171,9 @@ func runAuth(ctx context.Context, state *RootState, ref config.LabRef, requireAu
 		_ = sink.Handle(ctx, event.Event{
 			Type:      event.TypePhase,
 			LabName:   id,
-			Source:    agent,
+			Source:    "taxiway",
 			Timestamp: time.Now().UTC(),
-			Fields:    map[string]any{"phase": "start"},
+			Fields:    map[string]any{"phase": "start", "agent": agent},
 		})
 
 		d, err := driverForRef(state, ref)
@@ -192,13 +190,15 @@ func runAuth(ctx context.Context, state *RootState, ref config.LabRef, requireAu
 			Argv:    argv,
 		})
 
-		_ = sink.Handle(ctx, event.Event{
-			Type:      event.TypePhase,
-			LabName:   id,
-			Source:    agent,
-			Timestamp: time.Now().UTC(),
-			Fields:    map[string]any{"phase": "done"},
-		})
+		if authErr == nil {
+			_ = sink.Handle(ctx, event.Event{
+				Type:      event.TypePhase,
+				LabName:   id,
+				Source:    "taxiway",
+				Timestamp: time.Now().UTC(),
+				Fields:    map[string]any{"phase": "done", "agent": agent},
+			})
+		}
 		closeSink()
 
 		if authErr != nil {
@@ -225,10 +225,52 @@ func injectAgentAuthEnv(repoDir, agent string, env map[string]string) (*config.A
 		return nil, fmt.Errorf("agent %q auth mode %q is not declared in agents/%s/manifest.yaml", agent, mode, agent)
 	}
 	env["TAXIWAY_AUTH_MODE"] = mode
-	if cfg.Scope != "" {
-		env["TAXIWAY_AUTH_SCOPE"] = cfg.Scope
-	}
 	return &cfg, nil
+}
+
+// checkLoginsBeforeCreate applies the auth phase's host checks to a lab that does
+// not exist yet, so that an auth mode that an agent does not declare, or a login
+// missing on the host, is reported before the lab is built. A login made inside
+// the lab is not checked here.
+func checkLoginsBeforeCreate(ctx context.Context, state *RootState, ref config.LabRef, id string) error {
+	loginErr := checkHostLogins(state, ref)
+	if loginErr == nil {
+		return nil
+	}
+	d, err := driverForRef(state, ref)
+	if err != nil {
+		return err
+	}
+	exists, err := d.Exists(ctx, id)
+	if err != nil {
+		return err
+	}
+	if exists {
+		return nil // the phases report it
+	}
+	return loginErr
+}
+
+func checkHostLogins(state *RootState, ref config.LabRef) error {
+	manifest, err := config.LoadOrchManifest(state.RepoDir, ref.Orch)
+	if err != nil {
+		return err
+	}
+	baseEnv, err := buildBaseEnv(state.RepoDir, ref)
+	if err != nil {
+		return err
+	}
+	for _, agent := range manifestAgents(manifest) {
+		env := maps.Clone(baseEnv)
+		authMode, err := injectAgentAuthEnv(state.RepoDir, agent, env)
+		if err != nil {
+			return err
+		}
+		if err := validateAgentAuthReadiness(state, agent, env["TAXIWAY_AUTH_MODE"], authMode); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validateAgentAuthReadiness(state *RootState, agent, mode string, cfg *config.AgentAuthMode) error {
