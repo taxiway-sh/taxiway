@@ -87,15 +87,16 @@ Phases are idempotent. If a phase already completed, Taxiway records that state
 and can resume from later phases.
 
 A setting saved by a command that fails, or that does not run the phases that apply
-it, such as `taxiway prepare <lab> --set model=<model>`, is applied by the next
+it, such as `taxiway gateway <lab> --set model=<model>`, is applied by the next
 `taxiway up <lab>`. That command runs the start phase again, as `taxiway start <lab>`
 does: a Claude Code or Codex session is restarted. For Gas Town, agents that already run
 keep their settings until they [restart or hand off](../orchestrators/gastown.md). When
 the setting selects a release, that `up` first runs the install and verify phases again:
 until the install phase is done, `verify` and `start` run on the installed release and
 are not recorded as completed. A saved setting alone does not run the workspace phase
-again. `taxiway run <lab>` does the same, but asks for `taxiway prepare <lab>` first when
-a release changed.
+again. `taxiway run <lab>` does the same, but asks for `taxiway prepare <lab> --type <type>`
+first when a release changed. Give `prepare` the type of the lab: its default is
+`claude-code`.
 
 The bootstrap phase installs Node.js 24, with npm and Corepack. A lab created
 with another major version keeps it until its bootstrap phase runs again;

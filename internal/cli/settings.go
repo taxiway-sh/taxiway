@@ -223,10 +223,10 @@ func agentVersionChanged(before, after map[string]string) bool {
 }
 
 // phasesToRunAgain returns the phases that apply a change of settings, for the next
-// `up` when the command that saves the change does not get to them. A setting that the
-// orchestrator does not declare needs none. The workspace phase is never one of them:
-// it would also refresh the lab's repository, and the one setting that declares it
-// only matters to a city that does not exist yet.
+// `up` when the command that saves the change does not get to them. Except for the
+// agent versions, a setting that the orchestrator does not declare needs none. The
+// workspace phase is never one of them: it would also refresh the lab's repository, and
+// the one setting that declares it only matters to a city that does not exist yet.
 func phasesToRunAgain(repoDir, orch string, before, after map[string]string) ([]phases.Phase, error) {
 	install := agentVersionChanged(before, after)
 	start := install

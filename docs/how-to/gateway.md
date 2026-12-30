@@ -141,7 +141,7 @@ and say so, except with `--skip-gateway` or `--prepare-only`:
   completed. `taxiway up <lab> --from <phase>` with a later phase does not run
   it again, even with `--force`
 - `taxiway up <lab>` and `taxiway run <lab>` when the `start` phase is not done,
-  for example after a failed start or a [setting that is saved but not applied
+  for example when the first start failed, or when a [saved setting is not applied
   yet](../reference/concepts.md#phases). `taxiway start <lab> --set model=<model>` and
   `taxiway up <lab> --skip-gateway --set model=<model>` complete that phase without the
   gateway: run `taxiway gateway <lab>` to update it
@@ -152,8 +152,9 @@ than about 10 more seconds can be cut. Other labs keep their own gateways. A
 gateway that already has the current configuration is not restarted, unless its
 image was pulled again.
 
-When the `gateway` phase is already done, `taxiway up` and `taxiway run` without
-these options, and `taxiway create`, do one of these for a running gateway:
+When the `gateway` phase is already done, `taxiway create`, and `taxiway up` and
+`taxiway run` in the other cases, except with `--skip-gateway` or `--prepare-only`, do
+one of these for a running gateway:
 
 - If its container definition changed, for example the LiteLLM version after a
   Taxiway update or a gateway key, they restart it and say so. The restart also
