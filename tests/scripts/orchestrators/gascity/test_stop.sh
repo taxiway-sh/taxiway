@@ -354,7 +354,7 @@ rm -f "$tmp/running"
 touch "$tmp/running"
 _process 203 bash "$tmp/work/repo"
 if out="$(run_stop env TAXIWAY_STOP_BEFORE_DOWN=true bash "$STOP_SH")" && [[ "$(_gc_stops)" == 1 && ! -f "$tmp/running" &&
-  "$out" != *"203 bash"* && "$(cat "$tmp/gc.log")" != *"sleep "* ]]; then
+  "$out" != *"203 bash"* && "$out" != *"session"* && "$(cat "$tmp/gc.log")" != *"sleep "* ]]; then
   _pass "stops the city before down without waiting for the user's own shell"
 else
   _fail "stops the city before down without waiting for the user's own shell" "$out" "$(cat "$tmp/gc.log")"
