@@ -1150,7 +1150,8 @@ func stopOrchestratorBeforeDown(ctx context.Context, state *RootState, ref confi
 		var res driver.ExecResult
 		res, err = d.Exec(ctx, idName(ref.Lab), driver.ExecRequest{
 			Workdir: LabRepoRoot,
-			Argv:    []string{"env", "TAXIWAY_GUEST_KIND=" + d.GuestKind(), "TAXIWAY_LAB=" + ref.Lab, "bash", labScript},
+			// Without the last variable, stop.sh also checks that the workspace can be deleted.
+			Argv: []string{"env", "TAXIWAY_GUEST_KIND=" + d.GuestKind(), "TAXIWAY_LAB=" + ref.Lab, "TAXIWAY_STOP_BEFORE_DOWN=true", "bash", labScript},
 		})
 		switch {
 		case err != nil || res.ExitCode == 0:

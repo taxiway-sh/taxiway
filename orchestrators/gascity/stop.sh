@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # stop.sh — stop hook for gascity.
 #
-# Stops the city, the Gas City supervisor and its deferred-nudge pollers, then closes
-# the shell session, so the workspace can be cleared. Fails while a process
-# still uses the workspace. The Lima systemd user unit stays installed until the
-# lab is removed.
+# Stops the city, the Gas City supervisor and its deferred-nudge pollers. Unless
+# `taxiway down` runs it, it then closes the shell session, so the workspace can be
+# cleared, and fails while a process still uses the workspace. The Lima systemd user
+# unit stays installed until the lab is removed.
 
 set -euo pipefail
 
@@ -22,6 +22,11 @@ log() { printf '\n\033[1;34m[gascity-stop]\033[0m %s\n' "$*"; }
 log "Stopping the Gas City session, city, supervisor and nudge pollers when present"
 taxiway_plan_detail "nothing is deleted while a process still uses /lab/work"
 if taxiway_is_plan; then
+    exit 0
+fi
+if [[ "${TAXIWAY_STOP_BEFORE_DOWN:-false}" == true ]]; then
+    # The lab stops next and keeps the workspace: a shell of the user's own is no failure.
+    gascity_stop_city
     exit 0
 fi
 # Without gc, its commands fail and what still runs decides.

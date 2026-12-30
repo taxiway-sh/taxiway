@@ -317,7 +317,8 @@ it interrupts them, then ends their sessions after a few seconds. Without it, Ga
 City takes agents that were cut off with their lab for failed ones, and after
 three such restarts in a few minutes it holds them asleep for about five minutes.
 See [`taxiway down`](../reference/commands.md#labs) for its time limit and for
-what `Ctrl-C` does.
+what `Ctrl-C` does. A shell that you left open in `/lab/work` does not hold it up,
+and ends with the lab.
 
 ## Reset
 

@@ -350,6 +350,31 @@ else
 fi
 rm -f "$tmp/running"
 
+# `taxiway down` keeps the workspace, and limits this script to 30 seconds.
+touch "$tmp/running"
+_process 203 bash "$tmp/work/repo"
+if out="$(run_stop env TAXIWAY_STOP_BEFORE_DOWN=true bash "$STOP_SH")" && [[ "$(_gc_stops)" == 1 && ! -f "$tmp/running" &&
+  "$out" != *"203 bash"* && "$(cat "$tmp/gc.log")" != *"sleep "* ]]; then
+  _pass "stops the city before down without waiting for the user's own shell"
+else
+  _fail "stops the city before down without waiting for the user's own shell" "$out" "$(cat "$tmp/gc.log")"
+fi
+touch "$tmp/running"
+if ! out="$(run_stop env bash "$STOP_SH")" && [[ "$out" == *"nothing was deleted"*"203 bash"* ]]; then
+  _pass "refuses a reset with the same shell open"
+else
+  _fail "refuses a reset with the same shell open" "$out" "$(cat "$tmp/gc.log")"
+fi
+rm -rf "$tmp/proc/"[0-9]*
+touch "$tmp/running"
+if ! out="$(run_stop env TAXIWAY_STOP_BEFORE_DOWN=true GC_SUPERVISOR_STICKY=1 bash "$STOP_SH")" &&
+  [[ "$out" == *"could not stop the running Gas City supervisor"* && "$out" != *"nothing was deleted"* ]]; then
+  _pass "fails before down when the supervisor does not stop"
+else
+  _fail "fails before down when the supervisor does not stop" "$out"
+fi
+rm -f "$tmp/running"
+
 if out="$(run_stop env TAXIWAY_EXECUTION_MODE=plan bash "$STOP_SH")" && [[ ! -s "$tmp/gc.log" ]]; then
   _pass "plan mode changes nothing"
 else
