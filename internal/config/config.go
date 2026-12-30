@@ -27,6 +27,7 @@ const (
 
 var orchNameRe = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 var portNameRe = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+var modelsEnvRe = regexp.MustCompile(`^TAXIWAY_[A-Z0-9_]+_AVAILABLE_MODELS$`)
 var labHostSlugRe = regexp.MustCompile(`[^a-z0-9-]+`)
 
 // reservedLabNames are words that Cobra treats as built-in sub-commands or
@@ -254,35 +255,6 @@ func InstallScript(repoDir, orch string) (string, error) {
 	return p, nil
 }
 
-// VerifyScript returns the path to orchestrators/<orch>/verify.sh and verifies it exists.
-func VerifyScript(repoDir, orch string) (string, error) {
-	p := filepath.Join(repoDir, "orchestrators", orch, "verify.sh")
-	if _, err := os.Stat(p); err != nil {
-		return "", fmt.Errorf("no verify.sh for orchestrator %q — expected orchestrators/%s/verify.sh", orch, orch)
-	}
-	return p, nil
-}
-
-// StartScript returns the path to orchestrators/<orch>/start.sh and verifies it exists.
-func StartScript(repoDir, orch string) (string, error) {
-	p := filepath.Join(repoDir, "orchestrators", orch, "start.sh")
-	if _, err := os.Stat(p); err != nil {
-		return "", fmt.Errorf("no start.sh for orchestrator %q — expected orchestrators/%s/start.sh", orch, orch)
-	}
-	return p, nil
-}
-
-// StopScript returns the path to the optional orchestrators/<orch>/stop.sh,
-// which stops the orchestrator's services before a reset, and before `taxiway down`
-// when the manifest sets stop_before_down, and whether it exists.
-func StopScript(repoDir, orch string) (string, bool) {
-	p := filepath.Join(repoDir, "orchestrators", orch, "stop.sh")
-	if _, err := os.Stat(p); err != nil {
-		return "", false
-	}
-	return p, true
-}
-
 // BootstrapScript returns the path to infra/commands/bootstrap.sh.
 func BootstrapScript(repoDir string) string {
 	return filepath.Join(repoDir, "infra", "commands", "bootstrap.sh")
@@ -325,13 +297,20 @@ type OrchPort struct {
 type AgentManifest struct {
 	Name    string                `yaml:"name"`
 	Command string                `yaml:"command"`
+	Model   string                `yaml:"model,omitempty"` // used when the orchestrator selects none
 	Auth    *AgentAuthManifest    `yaml:"auth,omitempty"`
 	LiteLLM *AgentLiteLLMManifest `yaml:"litellm,omitempty"`
 }
 
-// AgentLiteLLMManifest declares the LiteLLM providers an agent can consume.
+// AgentLiteLLMManifest declares what an agent needs from the lab's LiteLLM gateway.
 type AgentLiteLLMManifest struct {
 	Providers []string `yaml:"providers,omitempty"`
+	// Callbacks names files of infra/gateway/litellm/callbacks, without their suffix,
+	// among those that the gateway mounts.
+	Callbacks []string `yaml:"callbacks,omitempty"`
+	// ModelsEnv is the variable in which the scripts get the lab's models, as JSON:
+	// TAXIWAY_<AGENT>_AVAILABLE_MODELS.
+	ModelsEnv string `yaml:"models_env,omitempty"`
 }
 
 // AgentAuthManifest declares how an agent authenticates before start.
@@ -501,6 +480,10 @@ func LoadAgentManifest(repoDir, agent string) (*AgentManifest, error) {
 			if err := ValidateOrchName(provider); err != nil {
 				return nil, fmt.Errorf("config: agents/%s/manifest.yaml: invalid litellm provider %q: %w", agent, provider, err)
 			}
+		}
+		// TAXIWAY_SET_ is for the settings.
+		if name := m.LiteLLM.ModelsEnv; name != "" && (!modelsEnvRe.MatchString(name) || strings.HasPrefix(name, "TAXIWAY_SET_")) {
+			return nil, fmt.Errorf("config: agents/%s/manifest.yaml: litellm.models_env %q must match %s and not start with TAXIWAY_SET_", agent, name, modelsEnvRe)
 		}
 	}
 

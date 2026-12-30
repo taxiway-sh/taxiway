@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -338,7 +339,7 @@ func (generated liteLLMGeneratedConfig) render() ([]byte, error) {
 	return out, nil
 }
 
-func generateLiteLLMConfig(state *RootState, includeCodexModels bool, enableCodexSessionMapper bool, selectedModels []string) (liteLLMGeneratedConfig, error) {
+func generateLiteLLMConfig(state *RootState, includeCodexModels bool, agentCallbacks []string, selectedModels []string) (liteLLMGeneratedConfig, error) {
 	data, err := os.ReadFile(liteLLMModelsAssetPath(state))
 	if err != nil {
 		return liteLLMGeneratedConfig{}, fmt.Errorf("reading LiteLLM model catalog: %w", err)
@@ -416,15 +417,21 @@ func generateLiteLLMConfig(state *RootState, includeCodexModels bool, enableCode
 		return liteLLMGeneratedConfig{}, noUsableLiteLLMModels(excluded)
 	}
 
-	callbacks := []string{"langfuse_otel"}
+	var callbacks []string
+	add := func(name string) {
+		if name += ".proxy_handler_instance"; !slices.Contains(callbacks, name) {
+			callbacks = append(callbacks, name)
+		}
+	}
+	for _, name := range agentCallbacks {
+		add(name)
+	}
+	callbacks = append(callbacks, "langfuse_otel")
 	if hasAnthropic {
-		callbacks = append(callbacks, "anthropic_protocol.proxy_handler_instance")
+		add("anthropic_protocol")
 	}
 	if hasChatGPT {
-		callbacks = append(callbacks, "chatgpt_pricing.proxy_handler_instance")
-	}
-	if enableCodexSessionMapper {
-		callbacks = append([]string{"codex_session_mapper.proxy_handler_instance"}, callbacks...)
+		add("chatgpt_pricing")
 	}
 
 	generated := liteLLMGeneratedConfig{

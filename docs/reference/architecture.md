@@ -42,7 +42,7 @@ inside the lab.
 | `internal/cli/proxy.go` | Shared Caddy proxy runtime, route registry, and generated Caddyfile |
 | `internal/cli/lab_gateway.go` | Per-lab LiteLLM sidecar, Postgres, route, and gateway environment generation |
 | `orchestrators/<type>` | Adapter scripts for install, verify, workspace, auth, start, doctor |
-| `agents/<agent>` | Agent CLI install, verify, auth, and doctor scripts |
+| `agents/<agent>` | Agent CLI install, verify and auth scripts, and an optional doctor script |
 | `infra/` | Runtime assets copied or mounted into labs |
 
 ## Runtime Assets and User State
@@ -124,6 +124,32 @@ flowchart LR
 | `workspace` | Orchestrator adapter | Prepare the workspace repository |
 | `auth` | Agent scripts | Run interactive authentication when needed |
 | `start` | Orchestrator adapter | Start runtime sessions |
+
+An orchestrator can have no `verify.sh`, `workspace.sh` or `start.sh`.
+`taxiway up`, and the command of the phase alone, then say that the script is
+missing. Without `verify.sh`, the agents are still verified and the phase is done.
+Without `workspace.sh`, Taxiway still prepares the lab's copy of the repository,
+but the phase is not marked as done. Without `start.sh`, nothing runs and the
+phase is not marked as done.
+
+### Verify and doctor
+
+An orchestrator names its agents in its manifest: one or more, and an agent can
+have the name of its orchestrator, as `claude-code` and `codex` do. Each side has
+its own scripts:
+
+- `verify.sh` checks, while the lab is prepared, that the tools are installed and
+  answer. An agent must have one.
+- `doctor.sh` is optional. It looks for problems of a lab that is already set up,
+  such as a session that no longer runs. An agent has one only when it checks more
+  than its `verify.sh`.
+
+`taxiway doctor` checks the tools of the lab, then runs the orchestrator's
+`doctor.sh`, then the `verify.sh` and the `doctor.sh` of each agent. It names each
+missing `doctor.sh`, goes on after a failed check, and reports all failures at the
+end. It stops early only when the lab is down or no longer sees Taxiway's scripts.
+With `--fix`, the scripts get `TAXIWAY_DOCTOR_FIX=true`: Gas Town and Gas City
+then run their own repair, and Claude Code and Codex say that they have none.
 
 ## Driver Boundary
 
@@ -241,11 +267,12 @@ phase events.
 
 | Extension | Files to add or change |
 |---|---|
-| New orchestrator adapter | `orchestrators/<type>/manifest.yaml`, phase scripts and optional `stop.sh` |
-| New supported agent CLI | `agents/<agent>/install.sh`, `verify.sh`, `auth.sh`, `doctor.sh`, and optional `trust-workspace.sh` |
+| New orchestrator adapter | `orchestrators/<type>/manifest.yaml`, phase scripts, and optional `doctor.sh` and `stop.sh` |
+| New supported agent CLI | `agents/<agent>/install.sh`, `verify.sh`, `auth.sh`, and optional `trust-workspace.sh` and `doctor.sh` |
 | New driver | Implementation of `internal/driver.Driver` and driver selection wiring |
 | New phase behavior | `internal/phases`, corresponding CLI command, and driver/adapter calls |
 | New local event sink | `internal/event` and driver execution wiring |
+| What an agent needs from the lab's gateway | `litellm` in `agents/<agent>/manifest.yaml`: its `providers`, its LiteLLM `callbacks` among those that the gateway mounts, and `models_env`, the variable that gives its scripts the lab's models |
 
 The preferred extension path is to add narrow adapters or drivers behind
 existing interfaces rather than expanding the CLI command surface first.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 
 	"github.com/taxiway-sh/taxiway/internal/config"
@@ -18,15 +19,19 @@ type agentVersion struct {
 	Executable string `json:"executable"`
 }
 
-// versionSink keeps only bounded executable reports, alongside ordinary events.
-type versionSink struct{ versions map[string]agentVersion }
+// versionSink keeps only bounded executable reports of the lab's agents, alongside
+// ordinary events.
+type versionSink struct {
+	agents   []string
+	versions map[string]agentVersion
+}
 
 func (s *versionSink) Handle(_ context.Context, ev event.Event) error {
 	if ev.Type != "agent-version" {
 		return nil
 	}
 	agent, _ := ev.Fields["agent"].(string)
-	if agent != "claude-code" && agent != "codex" {
+	if !slices.Contains(s.agents, agent) {
 		return nil
 	}
 	requested, _ := ev.Fields["requested"].(string)
@@ -83,7 +88,7 @@ func (s *versionSink) persist(stateDir, id string) error {
 	}
 	return os.Rename(path+".tmp", path)
 }
-func printAgentVersions(w io.Writer, stateDir, id string) error {
+func printAgentVersions(w io.Writer, repoDir, stateDir, id string) error {
 	versions, err := readAgentVersions(stateDir, id)
 	if err != nil {
 		return err
@@ -92,11 +97,12 @@ func printAgentVersions(w io.Writer, stateDir, id string) error {
 	if err != nil {
 		return err
 	}
+	manifest, _ := config.LoadOrchManifest(repoDir, ref.Orch) // An unreadable one has no agents here.
 	selected := map[string]bool{}
 	for agent := range versions {
 		selected[agent] = true
 	}
-	for _, agent := range []string{"claude-code", "codex"} {
+	for _, agent := range manifestAgents(manifest) {
 		if ref.Settings[agent+"-version"] != "" {
 			selected[agent] = true
 		}

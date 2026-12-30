@@ -231,6 +231,14 @@ func TestPrepareLabLiteLLMSidecarFilesEnablesCodexSessionMapperForCodexLabs(t *t
 	stateDir := t.TempDir()
 	observabilityDir := t.TempDir()
 	ref := config.LabRef{Lab: "test-codex", Orch: "codex", Driver: "mock"}
+	for name, data := range map[string]string{
+		"orchestrators/codex": "name: codex\nagents: [codex]\n",
+		"agents/codex":        "name: codex\nlitellm: {callbacks: [codex_session_mapper]}\n",
+	} {
+		dir := filepath.Join(state.RepoDir, name)
+		require.NoError(t, os.MkdirAll(dir, 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "manifest.yaml"), []byte(data), 0o644))
+	}
 	require.NoError(t, writeLabGatewayEnv(stateDir, ref, map[string]string{
 		labLiteLLMAPIKeyEnv:            "sk-litellm-lab",
 		labLiteLLMBaseURLEnv:           "http://test-codex.litellm.localhost:4000",
@@ -244,6 +252,35 @@ func TestPrepareLabLiteLLMSidecarFilesEnablesCodexSessionMapperForCodexLabs(t *t
 	config, err := os.ReadFile(filepath.Join(labGatewayDir(stateDir, ref), "litellm_config.yaml"))
 	require.NoError(t, err)
 	assert.Contains(t, string(config), "codex_session_mapper.proxy_handler_instance")
+
+	writeAgentManifest(t, state, "codex", "name: codex\nlitellm: {callbacks: [missing]}\n")
+	_, err = prepareLabLiteLLMSidecarFiles(state, stateDir, observabilityDir, ref)
+	require.ErrorContains(t, err, `unknown LiteLLM callback "missing"`)
+}
+
+// The scripts of the agents read these names.
+func TestShippedAgentsKeepTheirGatewayDeclarations(t *testing.T) {
+	repo := filepath.Join("..", "..")
+	state := &RootState{RepoDir: repo}
+	available := map[string]string{"codex_session_mapper": liteLLMCodexSessionMapperAssetPath(state)}
+	for orch, wantMapper := range map[string]bool{"claude-code": false, "codex": true, "gastown": false, "gascity": false} {
+		ref := config.LabRef{Lab: "demo", Orch: orch}
+		callbacks, err := labAgentCallbacks(state, ref, available)
+		require.NoError(t, err)
+		require.Equal(t, wantMapper, len(callbacks) == 1, orch)
+		env, err := labModelEnv(state, ref)
+		require.NoError(t, err)
+		if wantMapper {
+			require.Empty(t, env, orch)
+			continue
+		}
+		for _, name := range []string{
+			"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+			"ANTHROPIC_DEFAULT_FABLE_MODEL", "TAXIWAY_CLAUDE_AVAILABLE_MODELS",
+		} {
+			require.NotEmpty(t, env[name], "%s: %s", orch, name)
+		}
+	}
 }
 
 func TestReadLabLiteLLMSidecarStatuses(t *testing.T) {

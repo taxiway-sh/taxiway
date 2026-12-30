@@ -10,7 +10,7 @@ ports:
     guest_port: 8372
 settings:
   - name: version
-    description: Gas City release installed in the Lab; an exact release, verified against its published checksums. A lab that holds data keeps its installed release if the default would change Dolt.
+    description: Gas City release installed in the Lab; an exact release, verified against its published checksums. A lab that holds data keeps its installed release if another one would change Dolt, unless dolt-version is set.
     default: "1.5.0"
     examples:
       - "1.5.0"

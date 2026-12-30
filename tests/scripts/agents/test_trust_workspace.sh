@@ -154,6 +154,13 @@ os.utime, os.rename, os.rmdir = interrupted_utime, interrupted_rename, interrupt
 sys.argv = sys.argv[1:]
 exec(compile(sys.stdin.read(), "hook", "exec"), {{"__name__": "__main__"}})
 """
+# Written before any thread starts: a process that another thread starts during the
+# write inherits the open file, and Linux refuses to run a file that is open for
+# writing ("Text file busy").
+interrupted_bin = root / "interrupted-bin"
+interrupted_bin.mkdir()
+(interrupted_bin / "python3").write_text(INTERRUPTED_PYTHON)
+(interrupted_bin / "python3").chmod(0o755)
 
 
 class Home:
@@ -290,11 +297,7 @@ def leaves_a_lock_that_another_takes_over():
 def leaves_a_lock_taken_during_the_takeover():
     home = Home("taken-over")
     home.lock.mkdir()
-    commands = home.path / "bin"
-    commands.mkdir()
-    (commands / "python3").write_text(INTERRUPTED_PYTHON)
-    (commands / "python3").chmod(0o755)
-    process = home.start(PATH=f"{commands}:{os.environ['PATH']}")
+    process = home.start(PATH=f"{interrupted_bin}:{os.environ['PATH']}")
     message = finish(process)
     theirs = home.path / "theirs"
     assert theirs.exists(), f"no takeover: this case proves nothing: {message}"

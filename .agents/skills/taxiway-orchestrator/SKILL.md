@@ -53,16 +53,19 @@ Derived from the categories #185 touched. `<name>` is the orchestrator type.
 
 - `orchestrators/<name>/manifest.yaml`: name, description, `docs_url`,
   supported agents and settings (examples, phases, and either a fixed `default`
-  or a `default_note` that says what an omitted setting does).
-  `stop_before_down: true` makes `taxiway down` run `stop.sh` first: set it only
-  when the orchestrator treats agents cut off with their lab as failed.
+  or a `default_note` that says what an omitted setting does). `auth-mode` comes
+  from the agent's manifest. Without a `model` setting, the lab's gateway gets
+  the `model` of `agents/<agent>/manifest.yaml`, but the scripts get no
+  `TAXIWAY_SET_MODEL`. `stop_before_down: true` makes `taxiway down` run
+  `stop.sh` first: set it only when the orchestrator treats agents cut off with
+  their lab as failed.
 - `ports` in the same manifest: the `name` and `guest_port` of a dashboard or
   API, one at most. Taxiway forwards it to the host for a Lima lab only, and
   `start.sh` gets the host port in `TAXIWAY_<PORT NAME>_HOST_PORT`, for example
   `TAXIWAY_DASHBOARD_HOST_PORT`.
 - `orchestrators/<name>/install.sh`, `verify.sh`, `workspace.sh`, `start.sh`,
-  `doctor.sh`, and `stop.sh` when the adapter starts services; shared helpers
-  in `orchestrators/<name>/lib.sh`.
+  an optional `doctor.sh`, and `stop.sh` when the adapter starts services;
+  shared helpers in `orchestrators/<name>/lib.sh`.
 - `infra/commands/reset.sh` names no orchestrator: stopping belongs in
   `stop.sh`, which `taxiway reset` runs first.
 
@@ -80,8 +83,8 @@ these)
 every adapter)
 
 - *Contract extension*, such as the `stop.sh` hook #185 added: the script
-  lookup in `internal/config/config.go` (`StopScript`), the `internal/cli`
-  command that calls the hook (`aliases.go` for `reset`) and its tests
+  lookup in `internal/cli/up.go` (`orchestratorOptionalScript`), the command
+  that calls the hook (`aliases.go` for `reset`) and its tests
   (`aliases_test.go`), the shared script tests under
   `tests/scripts/infra/commands/` (`test_reset.sh`), and the hook in existing
   adapters when they need it, with its test (`orchestrators/gastown/stop.sh`,

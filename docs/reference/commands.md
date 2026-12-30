@@ -38,7 +38,7 @@ Run `taxiway help` or `taxiway help <command>` for the live CLI reference.
 | `taxiway record rm <lab> <name> [--force]` | Remove a recording and its cast file |
 | `taxiway shell <lab>` | Attach to the lab shell or orchestrator session |
 | `taxiway shell <lab> --check` | Verify that the lab session target is ready without attaching |
-| `taxiway doctor <lab>` | Diagnose the lab environment |
+| `taxiway doctor <lab> [--fix]` | Diagnose the lab, its orchestrator and its agents; `--fix` also applies the orchestrator's own fixes, when it has some |
 | `taxiway down <lab>` | Stop a lab and its gateway, and preserve their state; `taxiway up <lab>` starts them again |
 | `taxiway rm <lab>` | Delete a lab |
 | `taxiway reset <lab> [--yes]` | Ask for confirmation, stop the agent or orchestrator, reset a lab and clear phase markers after success; `taxiway up` starts it again. `--yes` skips the question |

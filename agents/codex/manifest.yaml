@@ -3,12 +3,14 @@ command: codex
 litellm:
   providers:
     - chatgpt
+  callbacks:
+    - codex_session_mapper
 auth:
   default_mode: subscription
   modes:
     subscription:
       scope: litellm
-      description: Uses host Codex ChatGPT auth converted into LiteLLM auth before the observability stack starts.
+      description: Uses the host's Codex login, which "taxiway credentials codex" prepares for the gateway.
     api-key:
       scope: litellm
-      description: Uses provider API keys configured in LiteLLM; labs only receive the LiteLLM gateway key.
+      description: Skips the check of the credentials that "taxiway credentials codex" prepares. The gateway needs them all the same.

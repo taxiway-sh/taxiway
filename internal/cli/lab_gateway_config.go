@@ -183,8 +183,8 @@ func (plan labLiteLLMSidecarPlan) filesMissing() bool {
 
 // runningState compares the plan with the running container's label, not with the
 // files alone: a command can stop between writing them and restarting the gateway.
-// A container that keeps failing to start does not count as running: it needs the
-// current files, and there is no response to interrupt.
+// A gateway that failed to start is stopped, since its service has no restart policy:
+// it needs the current files, and there is no response to interrupt.
 func (plan labLiteLLMSidecarPlan) runningState(ctx context.Context) (labGatewayConfigState, error) {
 	container := plan.container()
 	out, err := exec.CommandContext(ctx, "docker", "ps", "--filter", "status=running", "--filter", "name=^/?"+container+"$",
@@ -276,7 +276,8 @@ func warnLabGatewayOutdated(ctx context.Context, w io.Writer, state *RootState, 
 		return
 	}
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	if !fileExists(labLiteLLMRoutePath(stateDir, ref)) {
+	// Either file shows that the lab got a gateway; the other can have been lost.
+	if !fileExists(labLiteLLMRoutePath(stateDir, ref)) && !fileExists(filepath.Join(labGatewayDir(stateDir, ref), "litellm.compose.yml")) {
 		return
 	}
 	gateway, err := func() (labGatewayConfigState, error) {

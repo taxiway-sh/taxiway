@@ -95,16 +95,22 @@ A gateway needs at least one usable model. ChatGPT models count only once
 [`taxiway credentials codex`](#codex-subscription-routing) has prepared their
 credentials. Without them, `taxiway up` refuses to create a Codex lab. With
 `--prepare-only`, it creates the lab and stops before the gateway. An existing
-lab, or one created with `--skip-auth-check` or `auth_mode=api-key`, stops at the
+lab, or one created with `--skip-auth-check` or `auth-mode=api-key`, stops at the
 `gateway` phase, and the error names the missing credentials. When no model is
 usable for other reasons, it lists why each candidate was excluded.
 
 Run `taxiway describe codex` or `taxiway describe claude-code` to inspect the
 catalog. Deprecated models show their retirement date and replacement; they
 remain routable when explicitly selected as the main model or an alias default.
-Retired models are excluded and rejected with a replacement suggestion. There
-is no silent switch to another model. ChatGPT subscription retirement dates
-apply to the `chatgpt` route and do not imply retirement from the OpenAI API.
+Retired models are excluded. `taxiway up`, `run`, `gateway` and `start` refuse a
+lab that uses one, and say how to select its replacement. When the default model
+of an alias is retired, `up`, `run` and `start` ask for an upgrade of Taxiway
+instead; `up` and `run` still accept a running lab when every phase is done and
+`--skip-auth-check` is given. The commands that use no model, such as `prepare`,
+`auth` and `doctor`, still work: `prepare`, `up --prepare-only` and `doctor`
+warn about it. There is no silent switch to another model. ChatGPT subscription
+retirement dates apply to the `chatgpt` route and do not imply retirement from
+the OpenAI API.
 
 The `chatgpt` provider uses the ChatGPT subscription endpoint. With the pinned
 LiteLLM version, a catalog model's `api_base` does not override that endpoint.
@@ -115,10 +121,11 @@ Taxiway sets Claude's alias mappings and installs a managed exact model list in
 the lab at `/etc/claude-code/managed-settings.json`, preserving other managed
 settings. This requires Claude Code 2.1.284 or later; startup reports an upgrade
 requirement for older clients. Project model lists cannot widen this policy.
-After a change to the catalog or to the lab's `model` setting, or after adding or
-removing the Codex credentials, run `taxiway gateway <lab>`, then
-`taxiway start <lab>`. For a renewed Codex login, see
-[Troubleshooting](#troubleshooting).
+After a change to the catalog, after adding or removing the Codex credentials, or
+when the lab's `model` setting names a model that the gateway does not serve yet, run
+`taxiway gateway <lab>`, then `taxiway start <lab>`. `start` names the gateway
+command when the running gateway's configuration is out of date. For a renewed Codex
+login, see [Troubleshooting](#troubleshooting).
 Codex keeps its own client catalog and capability metadata; gateway exposure
 does not replace that catalog or enable an unsupported client model.
 

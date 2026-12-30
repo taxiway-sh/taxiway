@@ -3,6 +3,7 @@ command: claude
 litellm:
   providers:
     - anthropic
+  models_env: TAXIWAY_CLAUDE_AVAILABLE_MODELS
 auth:
   default_mode: subscription
   modes:
@@ -15,4 +16,4 @@ auth:
         mode: "0600"
     api-key:
       scope: litellm
-      description: Uses provider API keys configured in LiteLLM; labs only receive the LiteLLM gateway key.
+      description: Claude Code sends the lab's gateway key instead of a login. LiteLLM must hold a provider API key, and the model catalog shipped with Taxiway has none.

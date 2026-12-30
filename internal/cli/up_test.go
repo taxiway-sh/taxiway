@@ -1038,7 +1038,7 @@ func TestResumeDryRunShowsStoppedLabRestart(t *testing.T) {
 	out, _, err := execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "start", "--dry-run")
 	require.NoError(t, err)
 	require.Contains(t, out, "Starting existing Mock lab runtime")
-	require.Contains(t, out, "Reconciling LiteLLM sidecar")
+	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its container definition changed")
 	require.Contains(t, out, "Reloading shared gateway proxy")
 	running, err := state.Driver.Running(testCtx(t), idName("gastown"))
 	require.NoError(t, err)
@@ -1046,8 +1046,15 @@ func TestResumeDryRunShowsStoppedLabRestart(t *testing.T) {
 
 	out, _, err = execUpRoot(t, root, stdout, stderr, "create", "gastown", "--type", "gastown", "--dry-run")
 	require.NoError(t, err)
-	require.Contains(t, out, "Reconciling LiteLLM sidecar")
+	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its container definition changed")
 	require.Contains(t, out, "Reloading shared gateway proxy")
+
+	// With --set, the gateway also restarts for its model list alone. This comes last:
+	// the flags of a run stay set for the next one.
+	out, _, err = execUpRoot(t, root, stdout, stderr, "up", "gastown", "--from", "start", "--set", "model=claude-opus-4-8", "--dry-run")
+	require.NoError(t, err)
+	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its configuration changed, or if Taxiway cannot tell")
+	require.NotContains(t, out, "container definition")
 }
 
 func TestPhaseCommandOnStoppedLabSaysHowToStartIt(t *testing.T) {
@@ -1391,7 +1398,7 @@ func TestRunCommandDryRunDoesNotReconcileCachedGateway(t *testing.T) {
 	out, _, err := execUpRoot(t, root, stdout, stderr, "run", "gastown", "--skip-workspace", "--skip-auth-check", "--dry-run")
 	require.NoError(t, err)
 	require.Zero(t, ensured)
-	require.Contains(t, out, "Reconciling LiteLLM sidecar")
+	require.Contains(t, out, "Reconciling LiteLLM sidecar; a running one restarts if its container definition changed")
 	require.Contains(t, out, "Reloading shared gateway proxy")
 	require.Contains(t, out, "gateway              (ready)")
 	require.Contains(t, out, "No changes were made.")
@@ -1624,22 +1631,8 @@ func TestUp_GatewayPhaseMarked(t *testing.T) {
 		"gateway phase should be marked after successful run")
 }
 
-// TestUp_StartNoScript: if an orchestrator has no start.sh, the start phase is skipped silently.
-func TestUp_StartNoScript(t *testing.T) {
-	root, state, _, stdout, stderr := buildUpTestRoot(t)
-	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
-	id := idName("codex")
-
-	// codex has no start.sh in this fixture — up should complete without error
-	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "codex", "--type", "codex")
-	require.NoError(t, err)
-
-	// The start phase marker should still be written (phase returned nil = success)
-	require.True(t, phases.Done(stateDir, id, phases.PhaseStart), "start phase should be marked even when no start.sh")
-}
-
-// TestUp_VerifyNoScript: if an orchestrator has no verify.sh, the verify phase is skipped silently
-// and the marker is still written.
+// TestUp_VerifyNoScript: without an orchestrator verify.sh, the phase says so and still
+// verifies the agents, so its marker is written.
 func TestUp_VerifyNoScript(t *testing.T) {
 	root, state, mock, stdout, stderr := buildUpTestRoot(t)
 	stateDir := config.StateDir(state.Flags.StateDir, state.RepoDir)
@@ -1648,13 +1641,14 @@ func TestUp_VerifyNoScript(t *testing.T) {
 	// Remove verify.sh from codex so it has no verify script
 	require.NoError(t, os.Remove(filepath.Join(state.RepoDir, "orchestrators", "codex", "verify.sh")))
 
-	_, _, err := execUpRoot(t, root, stdout, stderr, "up", "codex", "--type", "codex")
+	out, _, err := execUpRoot(t, root, stdout, stderr, "up", "codex", "--type", "codex")
 	require.NoError(t, err, "up should succeed even without verify.sh")
+	require.Contains(t, out, `(no verify.sh for orchestrator "codex")`)
 
 	// verify.sh should not have been executed
 	require.False(t, containsStr(mock.ExecLog, "verify.sh"), "verify.sh should not be called when absent")
 
-	// The verify phase marker should still be written (silent skip = success)
+	// Without this marker, taxiway run would refuse the lab.
 	require.True(t, phases.Done(stateDir, id, phases.PhaseVerify), "verify phase should be marked even when no verify.sh")
 }
 
