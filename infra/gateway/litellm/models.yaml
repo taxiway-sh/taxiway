@@ -144,8 +144,9 @@ models:
     provider: anthropic
     upstream: claude-opus-4-5-20251101
     forward_client_headers: true
-    status: active
+    status: deprecated
     source: https://platform.claude.com/docs/en/about-claude/model-deprecations
+    retirement_date: "2027-01-22"
 
   - name: claude-sonnet-5-5
     provider: anthropic
@@ -179,7 +180,7 @@ models:
     provider: anthropic
     upstream: claude-sonnet-4-5-20250929
     forward_client_headers: true
-    status: deprecated
+    status: retired
     retirement_date: '2026-11-30'
     replacement: claude-sonnet-5-5
     source: https://platform.claude.com/docs/en/about-claude/model-deprecations
